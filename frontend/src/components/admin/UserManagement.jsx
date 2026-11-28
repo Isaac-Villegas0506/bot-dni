@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import AlertModal from '../AlertModal';
 import ConfirmationModal from './ConfirmationModal';
@@ -27,22 +27,39 @@ export default function UserManagement() {
     const [modal, setModal] = useState({ isOpen: false, title: '', message: '', type: 'warning', action: null });
     const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: '', message: '' });
 
-    // ─── Paginación ──────────────────────────────────────────────────────────
-    // Antes se pedía `limit=100` fijo: con más usuarios, el resto era invisible.
-    // Ahora se carga por páginas y se muestra el total real.
+    // ─── Paginación + búsqueda en servidor ───────────────────────────────────
+    // Antes se pedía `limit=100` fijo y el filtro se aplicaba solo a los
+    // usuarios ya cargados: buscar a alguien de otra página devolvía "sin
+    // resultados". Ahora búsqueda, filtro y paginación van al backend.
     const POR_PAGINA = 50;
     const [pagina, setPagina] = useState(0);
     const [totalUsuarios, setTotalUsuarios] = useState(0);
+    // Texto que se escribe y texto que se consulta (con retardo para no
+    // lanzar una petición por tecla).
+    const [busquedaAplicada, setBusquedaAplicada] = useState('');
 
-    const loadUsers = useCallback(async (paginaPedida = pagina) => {
+    useEffect(() => {
+        const t = setTimeout(() => {
+            setBusquedaAplicada(searchQuery.trim());
+            setPagina(0);   // una búsqueda nueva empieza por la primera página
+        }, 350);
+        return () => clearTimeout(t);
+    }, [searchQuery]);
+
+    const loadUsers = useCallback(async () => {
         setLoading(true);
         const token = localStorage.getItem('token');
         try {
-            const offset = paginaPedida * POR_PAGINA;
-            const res = await fetch(
-                getApiUrl(`/api/admin/users?limit=${POR_PAGINA}&offset=${offset}`),
-                { headers: { 'Authorization': `Bearer ${token}` } },
-            );
+            const params = new URLSearchParams({
+                limit: String(POR_PAGINA),
+                offset: String(pagina * POR_PAGINA),
+                filtro: activeFilter,
+            });
+            if (busquedaAplicada) params.set('q', busquedaAplicada);
+
+            const res = await fetch(getApiUrl(`/api/admin/users?${params}`), {
+                headers: { 'Authorization': `Bearer ${token}` },
+            });
             const data = await res.json();
             // El endpoint devuelve { users, total }; se acepta también el array
             // pelado por compatibilidad con versiones anteriores del backend.
@@ -56,9 +73,9 @@ export default function UserManagement() {
         } catch {
             setAlert({ isOpen: true, type: 'error', title: 'No se pudo cargar', message: ERRORES_RED.sinConexion });
         } finally { setLoading(false); }
-    }, [pagina]);
+    }, [pagina, activeFilter, busquedaAplicada]);
 
-    useEffect(() => { loadUsers(pagina); }, [pagina, loadUsers]);
+    useEffect(() => { loadUsers(); }, [loadUsers]);
 
     const totalPaginas = Math.max(1, Math.ceil(totalUsuarios / POR_PAGINA));
 
@@ -76,7 +93,7 @@ export default function UserManagement() {
             headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ status: newStatus })
         });
-        loadUsers(pagina);
+        loadUsers();
     };
 
     const handleTogglePremium = async (user) => {
@@ -86,21 +103,12 @@ export default function UserManagement() {
             headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ is_premium: !user.is_premium })
         });
-        loadUsers(pagina);
+        loadUsers();
     };
 
-    const filteredUsers = useMemo(() => {
-        let list = users.filter(u => {
-            const q = searchQuery.toLowerCase();
-            return (u.full_name || '').toLowerCase().includes(q) || (u.email || '').toLowerCase().includes(q);
-        });
-
-        if (activeFilter === 'premium') list = list.filter(u => u.is_premium);
-        if (activeFilter === 'admin') list = list.filter(u => u.role === 'admin');
-        if (activeFilter === 'banned') list = list.filter(u => u.status !== 'active');
-
-        return list;
-    }, [users, searchQuery, activeFilter]);
+    // El servidor ya devuelve solo los usuarios que coinciden con la
+    // búsqueda y el filtro, así que no se vuelve a filtrar aquí.
+    const filteredUsers = users;
 
     const FILTER_CHIPS = [
         { id: 'todos', label: 'Todos', icon: 'group' },

@@ -570,14 +570,23 @@ async def get_admin_stats(admin: dict = Depends(get_current_admin)):
     return {"stats": stats, "daily_searches": daily}
 
 @app.get("/api/admin/users")
-async def get_users(limit: int = 50, offset: int = 0, admin: dict = Depends(get_current_admin)):
-    # Devuelve la página pedida y el total, para que el panel pueda paginar sin
-    # quedarse en los primeros 100 usuarios (antes el frontend pedía limit=100
-    # fijo y con más usuarios el resto era invisible).
+async def get_users(
+    limit: int = 50,
+    offset: int = 0,
+    q: str = "",
+    filtro: str = "todos",
+    admin: dict = Depends(get_current_admin),
+):
+    # Devuelve la página y el total. La búsqueda (`q`) y el filtro se aplican en
+    # SQL: antes el panel filtraba solo los usuarios ya cargados, así que buscar
+    # a alguien de otra página no devolvía nada.
     limit = max(1, min(limit, 500))
     offset = max(0, offset)
-    users = await db.get_all_users(limit, offset)
-    total = await db.count_users()
+    q = (q or "").strip()
+    if filtro not in ("todos", "premium", "admin", "banned"):
+        filtro = "todos"
+    users = await db.get_all_users(limit, offset, q, filtro)
+    total = await db.count_users(q, filtro)
     return {"users": users, "total": total, "limit": limit, "offset": offset}
 
 @app.put("/api/admin/users/{user_id}/status")
