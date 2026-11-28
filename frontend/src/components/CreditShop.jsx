@@ -142,9 +142,35 @@ function QRPaymentModal({ plan, method, onClose, onSuccess }) {
 
     return (
         <div className="fixed inset-0 z-[200] flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] bg-slate-950/40 backdrop-blur-md" onClick={onClose}>
+            {/* Zoom del QR. Va en un portal conceptual (fixed + z alto) y
+                detiene la propagación: antes, al tocar el fondo para cerrar
+                solo el QR, el click subía al modal de pago y lo cerraba
+                también, perdiendo el formulario ya rellenado. */}
             {qrZoom && (
-                <div className="fixed inset-0 z-[210] flex items-center justify-center bg-slate-950/90 px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))]" onClick={() => setQrZoom(false)}>
-                    <img src={`/payments/${method}/${method}-qr.png`} alt="QR" className="max-w-full max-h-[85dvh] object-contain rounded-xl" />
+                <div
+                    className="fixed inset-0 z-[210] flex items-center justify-center bg-slate-950/90 px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))]"
+                    onClick={(e) => { e.stopPropagation(); setQrZoom(false); }}
+                    onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setQrZoom(false); } }}
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Código QR ampliado"
+                >
+                    <button
+                        onClick={(e) => { e.stopPropagation(); setQrZoom(false); }}
+                        aria-label="Cerrar QR"
+                        className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
+                    >
+                        <span className="material-icons-round">close</span>
+                    </button>
+                    <img
+                        src={`/payments/${method}/${method}-qr.png`}
+                        alt="QR"
+                        onClick={(e) => e.stopPropagation()}
+                        className="max-w-full max-h-[85dvh] object-contain rounded-xl"
+                    />
+                    <p className="pointer-events-none absolute bottom-6 text-center text-xs text-white/70">
+                        Toca fuera del código para cerrar
+                    </p>
                 </div>
             )}
 
