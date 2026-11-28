@@ -1559,6 +1559,27 @@ async def get_titular_numero(request: Request, body: PhoneRequest, Authorization
         raise internal_server_error()
 
 
+async def _cachear_foto_permanente(dni: str, ruta: Path) -> None:
+    """
+    Sube la foto a ImgBB y guarda la URL permanente en caché, en segundo plano.
+
+    Antes esto ocurría dentro del endpoint, antes de responder: añadía hasta
+    30 s de espera aunque los datos ya estuvieran listos. Ahora el usuario
+    recibe la ficha al instante con la ruta local y la siguiente consulta ya
+    trae la URL permanente (que sobrevive a los reinicios de Render).
+    """
+    try:
+        url = await image_hosting.subir_imagen(ruta)
+        if not url:
+            return
+        cached = await db.get_dni(dni) or {}
+        cached['imagen_url'] = url
+        await db.save_dni(dni, cached)
+        logger.info(f"[IMG] Foto de {dni} guardada en ImgBB")
+    except Exception as e:
+        logger.warning(f"[IMG] No se pudo cachear la foto de {dni}: {e}")
+
+
 async def _refrescar_foto_dni(dni: str) -> None:
     """
     Recupera la foto de un DNI cacheado y la deja como URL permanente.
@@ -1708,15 +1729,21 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
 
         if img_path:
             full_img_path = Path(__file__).parent / "static" / img_path
-            for _ in range(40):
-                if full_img_path.exists(): break
+            # Espera corta: la descarga suele haber terminado ya, pero se dan
+            # 1.5 s por si el disco va lento. Antes eran 4 s completos en cada
+            # consulta, y el usuario los veía como "la web tarda en mostrar".
+            for _ in range(15):
+                if full_img_path.exists():
+                    break
                 await asyncio.sleep(0.1)
             if full_img_path.exists():
-                # Se sube a ImgBB para tener una URL permanente: el disco de
-                # Render es efímero y borra static/images en cada reinicio, así
-                # que una ruta local dejaría la ficha sin foto al repetirla.
-                url_permanente = await image_hosting.subir_imagen(full_img_path)
-                parsed['imagen_url'] = url_permanente or f"/api/static/images/{os.path.basename(img_path)}"
+                # Se responde YA con la ruta local y la subida a ImgBB sigue en
+                # segundo plano. Antes se subía antes de responder: añadía hasta
+                # 30 s de espera aunque los datos estuvieran listos.
+                parsed['imagen_url'] = f"/api/static/images/{os.path.basename(img_path)}"
+                asyncio.create_task(
+                    _cachear_foto_permanente(dni, full_img_path)
+                )
 
         parsed['documento'] = dni
         # Se cachea también la imagen si es una URL permanente; si quedó como
