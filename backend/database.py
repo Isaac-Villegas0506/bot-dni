@@ -4,6 +4,7 @@ import os
 import json
 from datetime import datetime, timedelta
 import pytz
+from time_utils import iso, iso_lista
 
 # Configuración de zona horaria
 LIMA_TZ = pytz.timezone('America/Lima')
@@ -910,8 +911,8 @@ class Database:
             res = cursor.fetchall()
             cursor.close()
             for r in res:
-                if isinstance(r['created_at'], datetime): r['created_at'] = r['created_at'].strftime("%Y-%m-%d %H:%M:%S")
-                if isinstance(r['reviewed_at'], datetime): r['reviewed_at'] = r['reviewed_at'].strftime("%Y-%m-%d %H:%M:%S")
+                r['created_at'] = iso(r['created_at'])
+                r['reviewed_at'] = iso(r['reviewed_at'])
             return res
         except Exception: return []
 
@@ -942,8 +943,8 @@ class Database:
             res = cursor.fetchall()
             cursor.close()
             for r in res:
-                if isinstance(r['created_at'], datetime): r['created_at'] = r['created_at'].strftime("%Y-%m-%d %H:%M:%S")
-                if isinstance(r['reviewed_at'], datetime): r['reviewed_at'] = r['reviewed_at'].strftime("%Y-%m-%d %H:%M:%S")
+                r['created_at'] = iso(r['created_at'])
+                r['reviewed_at'] = iso(r['reviewed_at'])
             return res
         except Exception: return []
 
@@ -995,8 +996,7 @@ class Database:
             res = cursor.fetchall()
             cursor.close()
             for r in res:
-                if isinstance(r['created_at'], datetime):
-                    r['created_at'] = r['created_at'].strftime("%Y-%m-%d %H:%M:%S")
+                r['created_at'] = iso(r['created_at'])
             return res
         except Exception: return []
 
@@ -1072,31 +1072,73 @@ class Database:
             return res
         except Exception: return []
 
-    async def get_all_users(self, limit=50, offset=0):
+    async def get_all_users(self, limit=50, offset=0, busqueda="", filtro="todos"):
+        """
+        Usuarios paginados, con búsqueda y filtros aplicados en la base de datos.
+
+        Antes el panel filtraba solo los ~50 usuarios ya cargados: buscar a
+        alguien de la página 4 no devolvía nada aunque existiera. Ahora la
+        búsqueda y los filtros van en el WHERE.
+
+        Args:
+            limit:    tamaño de página.
+            offset:   desplazamiento.
+            busqueda: texto a buscar en nombre o correo (case-insensitive).
+            filtro:   'todos' | 'premium' | 'admin' | 'banned'.
+        """
         await self._ensure_connection()
         try:
+            cond = []
+            params = []
+            if busqueda:
+                cond.append("(full_name ILIKE %s OR email ILIKE %s)")
+                patron = f"%{busqueda}%"
+                params.extend([patron, patron])
+            if filtro == "premium":
+                cond.append("is_premium = TRUE")
+            elif filtro == "admin":
+                cond.append("role = 'admin'")
+            elif filtro == "banned":
+                cond.append("status IS DISTINCT FROM 'active'")
+            where = f"WHERE {' AND '.join(cond)}" if cond else ""
+
             cursor = self.conn.cursor(cursor_factory=RealDictCursor)
-            cursor.execute("""
+            cursor.execute(f"""
             SELECT id, email, full_name, role, status, is_premium, credits, last_login, last_ip, created_at
-            FROM users 
-            ORDER BY created_at DESC 
+            FROM users
+            {where}
+            ORDER BY created_at DESC
             LIMIT %s OFFSET %s
-            """, (limit, offset))
+            """, (*params, limit, offset))
             users = cursor.fetchall()
             cursor.close()
-             # Convert datetime objects
             for u in users:
-                 if isinstance(u['created_at'], datetime): u['created_at'] = u['created_at'].strftime("%Y-%m-%d %H:%M:%S")
-                 if isinstance(u['last_login'], datetime): u['last_login'] = u['last_login'].strftime("%Y-%m-%d %H:%M:%S")
+                u['created_at'] = iso(u['created_at'])
+                u['last_login'] = iso(u['last_login'])
             return users
-        except Exception: return []
+        except Exception:
+            return []
 
-    async def count_users(self):
-        """Número total de usuarios, para paginar el panel de administración."""
+    async def count_users(self, busqueda="", filtro="todos"):
+        """Total de usuarios que cumplen la búsqueda/filtro (para paginar)."""
         await self._ensure_connection()
         try:
+            cond = []
+            params = []
+            if busqueda:
+                cond.append("(full_name ILIKE %s OR email ILIKE %s)")
+                patron = f"%{busqueda}%"
+                params.extend([patron, patron])
+            if filtro == "premium":
+                cond.append("is_premium = TRUE")
+            elif filtro == "admin":
+                cond.append("role = 'admin'")
+            elif filtro == "banned":
+                cond.append("status IS DISTINCT FROM 'active'")
+            where = f"WHERE {' AND '.join(cond)}" if cond else ""
+
             cursor = self.conn.cursor()
-            cursor.execute("SELECT COUNT(*) FROM users")
+            cursor.execute(f"SELECT COUNT(*) FROM users {where}", tuple(params))
             total = cursor.fetchone()[0]
             cursor.close()
             return total
@@ -1236,7 +1278,7 @@ class Database:
             cursor.close()
             for r in rows:
                 if hasattr(r.get('last_checked'), 'strftime'):
-                    r['last_checked'] = r['last_checked'].strftime("%Y-%m-%d %H:%M:%S")
+                    r['last_checked'] = iso(r['last_checked'])
             return rows
         except Exception as e:
             print(f"Error get_all_bots: {e}")
@@ -1319,7 +1361,7 @@ class Database:
             cursor.close()
             for r in rows:
                 if hasattr(r.get('created_at'), 'strftime'):
-                    r['created_at'] = r['created_at'].strftime("%Y-%m-%d %H:%M:%S")
+                    r['created_at'] = iso(r['created_at'])
             return rows
         except Exception as e:
             print(f"Error get_all_history: {e}")
@@ -1442,7 +1484,7 @@ class Database:
 
             for f in ('last_login', 'created_at', 'unlimited_until', 'unlimited_started_at'):
                 if isinstance(user.get(f), datetime):
-                    user[f] = user[f].strftime("%Y-%m-%d %H:%M:%S")
+                    user[f] = iso(user[f])
             user['credit_log'] = await self.get_credit_log(user_id, limit=50)
             user['search_history'] = await self.get_user_history(user_id, limit=100)
             return user
