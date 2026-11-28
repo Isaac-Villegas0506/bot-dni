@@ -20,6 +20,7 @@ from google.oauth2 import id_token
 from google.auth.transport import requests as google_requests
 import httpx
 import image_hosting
+import image_convert
 
 # --- Setup Logging ---
 logging.basicConfig(level=logging.INFO)
@@ -118,27 +119,52 @@ AUTH_ERROR_HEADERS = {"WWW-Authenticate": "Bearer"}
 # --- Security: Blacklist ---
 BANNED_DNIS = ["72928277"]
 MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024
-ALLOWED_IMAGE_CONTENT_TYPES = {"image/jpeg", "image/png"}
 
 async def read_limited_image_upload(upload: UploadFile, field_label: str) -> tuple[bytes, str]:
-    content_type = (upload.content_type or "").lower()
-    if content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
-        raise HTTPException(400, detail=f"{field_label} debe ser una imagen JPG o PNG valida.")
+    """
+    Valida y normaliza una imagen subida. Devuelve (contenido_jpeg, "jpg").
 
+    Acepta cualquier formato que Pillow abra (JPG, PNG, WebP, GIF, BMP, AVIF):
+    las imágenes generadas por IA suelen venir en AVIF o WebP y antes se
+    rechazaban con un 400 genérico porque solo se aceptaba image/jpeg y
+    image/png según el content_type.
+    """
     content = await upload.read(MAX_IMAGE_UPLOAD_BYTES + 1)
     if not content:
-        raise HTTPException(400, detail=f"{field_label} esta vacio.")
+        raise HTTPException(
+            400,
+            detail=f"{field_label} está vacío. Vuelve a seleccionar el archivo.",
+        )
     if len(content) > MAX_IMAGE_UPLOAD_BYTES:
-        raise HTTPException(413, detail=f"{field_label} supera el limite de 5 MB.")
+        raise HTTPException(
+            413,
+            detail=f"{field_label} pesa más de 5 MB. Comprime la imagen o usa una más ligera.",
+        )
 
-    if content_type == "image/png":
-        if not content.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise HTTPException(400, detail=f"{field_label} no parece ser un PNG valido.")
-        return content, "png"
+    formato = image_convert.detectar_formato(content)
+    if not formato:
+        raise HTTPException(
+            400,
+            detail=(
+                f"{field_label} no parece una imagen. "
+                "Usa JPG, PNG, WebP, AVIF, GIF o BMP."
+            ),
+        )
 
-    if not content.startswith(b"\xff\xd8\xff"):
-        raise HTTPException(400, detail=f"{field_label} no parece ser un JPG valido.")
-    return content, "jpg"
+    try:
+        # Se normaliza a JPEG: los banners se muestran con <picture> y JPEG
+        # funciona en cualquier navegador, además de pesar menos.
+        return image_convert.a_jpeg(content)
+    except Exception as e:
+        logger.warning(f"No se pudo convertir {field_label} ({formato}): {e}")
+        raise HTTPException(
+            400,
+            detail=(
+                f"{field_label} llegó en formato {formato.upper()} y no se pudo leer. "
+                "Exporta la imagen como JPG o PNG e intenta de nuevo."
+            ),
+        )
+
 
 def check_banned_dni(dni: str):
     if dni in BANNED_DNIS:
@@ -2084,38 +2110,72 @@ async def create_banner(
     user = await get_current_user(token)
     if not user or user.get("role") != "admin": raise HTTPException(403, "Acceso denegado")
     
-    async def process_image(img_file):
-        content, ext = await read_limited_image_upload(img_file, "La imagen del banner")
-        filename = f"banner_{uuid.uuid4().hex}{ext}"
-        img_url = None
-        
-        imgbb_api_key = os.getenv("IMGBB_API_KEY")
-        if imgbb_api_key:
-            try:
-                encoded_img = base64.b64encode(content).decode('utf-8')
-                async with httpx.AsyncClient() as client:
-                    resp = await client.post(
-                        "https://api.imgbb.com/1/upload",
-                        data={"key": imgbb_api_key, "image": encoded_img},
-                        timeout=15.0
-                    )
-                if resp.status_code == 200:
-                    res_data = resp.json()
-                    if res_data.get("success"):
-                        img_url = res_data["data"]["url"]
-            except Exception as e:
-                logger.error(f"Error subiendo banner a ImgBB: {e}")
-                
-        if not img_url:
-            dest = RECEIPTS_DIR / filename
-            with dest.open('wb') as f:
-                f.write(content)
-            img_url = f"/api/static/receipts/{filename}"
-            
-        return img_url
+    async def subir_a_imgbb(contenido: bytes, nombre: str) -> str | None:
+        """Sube un archivo a ImgBB y devuelve la URL, o None si falla."""
+        clave = os.getenv("IMGBB_API_KEY")
+        if not clave:
+            return None
+        try:
+            async with httpx.AsyncClient() as client:
+                resp = await client.post(
+                    "https://api.imgbb.com/1/upload",
+                    data={"key": clave,
+                          "image": base64.b64encode(contenido).decode("utf-8"),
+                          "name": nombre},
+                    timeout=30.0,
+                )
+            if resp.status_code == 200:
+                res_data = resp.json()
+                if res_data.get("success"):
+                    return res_data["data"]["url"]
+        except Exception as e:
+            logger.error(f"Error subiendo banner a ImgBB: {e}")
+        return None
 
-    desktop_url = await process_image(image_desktop)
-    mobile_url = await process_image(image_mobile)
+    async def process_image(img_file, etiqueta: str) -> str:
+        """
+        Normaliza la imagen, la sube y devuelve la URL del AVIF.
+
+        Se genera AVIF porque pesa ~50% menos que JPEG: el banner aparece
+        mucho más rápido. Si el entorno no sabe escribir AVIF, se cae a JPEG
+        sin romper la subida.
+        """
+        content, _ = await read_limited_image_upload(
+            img_file, f"{etiqueta} del banner",
+        )
+        principal, respaldo = image_convert.a_avif_y_jpeg(content)
+
+        base = uuid.uuid4().hex
+        datos_principal, ext_principal = principal
+
+        url = await subir_a_imgbb(datos_principal, f"banner_{base}.{ext_principal}")
+        if url:
+            # Si hay respaldo JPEG, se sube también y se devuelve la pareja
+            # separada por "|" para que el frontend use <picture>.
+            if respaldo:
+                datos_resp, ext_resp = respaldo
+                url_resp = await subir_a_imgbb(datos_resp, f"banner_{base}.{ext_resp}")
+                if url_resp:
+                    return f"{url}|{url_resp}"
+            return url
+
+        # Sin ImgBB: se guarda en disco (Render es efímero, pero mantiene el
+        # comportamiento anterior como último recurso).
+        nombre = f"banner_{base}.{ext_principal}"
+        with (RECEIPTS_DIR / nombre).open("wb") as fh:
+            fh.write(datos_principal)
+        relativo = f"/api/static/receipts/{nombre}"
+        if respaldo:
+            datos_resp, ext_resp = respaldo
+            nombre_resp = f"banner_{base}_fallback.{ext_resp}"
+            with (RECEIPTS_DIR / nombre_resp).open("wb") as fh:
+                fh.write(datos_resp)
+            return f"{relativo}|/api/static/receipts/{nombre_resp}"
+        return relativo
+
+
+    desktop_url = await process_image(image_desktop, "Imagen de PC")
+    mobile_url = await process_image(image_mobile, "Imagen de celular")
     
     banner = await db.create_banner(
         title=title,

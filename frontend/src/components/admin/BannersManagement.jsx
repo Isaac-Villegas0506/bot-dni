@@ -65,7 +65,17 @@ export default function BannersManagement() {
                 body: formData
             });
             
-            if (!res.ok) throw new Error('Error al subir el banner');
+            if (!res.ok) {
+                // Mostrar el motivo real del backend: "AVIF no válido",
+                // "pesa más de 5 MB", etc. Antes salía siempre el mismo texto.
+                let detalle = `Error ${res.status}`;
+                try {
+                    const err = await res.json();
+                    if (typeof err.detail === 'string') detalle = err.detail;
+                    else if (Array.isArray(err.detail)) detalle = err.detail.map((d) => d.msg).join(', ');
+                } catch { /* respuesta sin JSON */ }
+                throw new Error(detalle);
+            }
             
             await fetchBanners();
             setShowForm(false);

@@ -55,6 +55,22 @@ export default function PromoModal({ isOpen, onClose }) {
 
     const currentBanner = banners[currentIndex];
 
+  // El backend guarda el banner como "avif|jpeg" (principal|respaldo).
+  // Se separan aquí para servir AVIF cuando el navegador lo soporta y caer
+  // al JPEG en los que no. Los banners antiguos solo tienen una URL.
+  const partir = (valor) => {
+    if (!valor) return { principal: '', respaldo: '' };
+    const [principal, respaldo] = String(valor).split('|');
+    return { principal, respaldo: respaldo || principal };
+  };
+  const desk = partir(currentBanner?.image_url_desktop);
+  const mob = partir(currentBanner?.image_url_mobile);
+  const avifEscritorio = getApiUrl(desk.principal);
+  const jpegEscritorio = getApiUrl(desk.respaldo);
+  const avifMovil = getApiUrl(mob.principal);
+  const jpegMovil = getApiUrl(mob.respaldo);
+
+
     const handleBannerClick = () => {
         onClose();
         if (currentBanner.target_url) {
@@ -117,11 +133,12 @@ export default function PromoModal({ isOpen, onClose }) {
                                 className="w-full h-full"
                             >
                                 <picture className="w-full h-full block">
-                                    <source media="(max-width: 767px)" srcSet={getApiUrl(currentBanner.image_url_mobile)} />
-                                    <source media="(min-width: 768px)" srcSet={getApiUrl(currentBanner.image_url_desktop)} />
-                                    <img 
-                                        src={getApiUrl(currentBanner.image_url_desktop)} 
-                                        alt={currentBanner.title || 'Promoción'} 
+                                    <source type="image/avif" media="(max-width: 767px)" srcSet={avifMovil} />
+                                    <source type="image/avif" media="(min-width: 768px)" srcSet={avifEscritorio} />
+                                    <source type="image/jpeg" media="(max-width: 767px)" srcSet={jpegMovil} />
+                                    <img
+                                        src={jpegEscritorio}
+                                        alt={currentBanner.title || 'Promoción'}
                                         className="w-full h-full object-cover"
                                     />
                                 </picture>
