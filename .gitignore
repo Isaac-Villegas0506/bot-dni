@@ -34,6 +34,9 @@ frontend/public/guidelines/*
 !frontend/public/guidelines/primera-imagen-incorrecta.png
 !frontend/public/guidelines/segunda-imagen-incorrecta.png
 !frontend/public/guidelines/tercera-imagen-correcta.png
+!frontend/public/guidelines/primera-imagen-incorrecta.avif
+!frontend/public/guidelines/segunda-imagen-incorrecta.avif
+!frontend/public/guidelines/tercera-imagen-correcta.avif
 frontend/public/payments/receipts/*
 !frontend/public/payments/receipts/placeholder.jpg
 
