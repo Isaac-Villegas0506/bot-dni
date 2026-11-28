@@ -1091,6 +1091,18 @@ class Database:
             return users
         except Exception: return []
 
+    async def count_users(self):
+        """Número total de usuarios, para paginar el panel de administración."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute("SELECT COUNT(*) FROM users")
+            total = cursor.fetchone()[0]
+            cursor.close()
+            return total
+        except Exception:
+            return 0
+
     async def update_user_status(self, user_id, status):
         # status: 'active', 'banned'
         await self._ensure_connection()
