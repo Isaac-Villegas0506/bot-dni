@@ -4,10 +4,32 @@ import Modal from './ui/Modal';
 import { ModalButton, ModalCloseButton } from './ui/ModalElements';
 import { Z_INDEX } from '../lib/zIndex';
 
+/**
+ * ¿Este navegador puede mostrar AVIF?
+ *
+ * Los tutoriales pesaban 1137 KB en PNG; en AVIF son 251 KB (-78%). Se detecta
+ * una sola vez al cargar el módulo y se guarda el resultado, en lugar de
+ * envolver las etiquetas motion.img en <picture> (que rompería las
+ * animaciones de framer-motion).
+ */
+let soporteAvif = null;
+function puedeMostrarAvif() {
+    if (soporteAvif !== null) return soporteAvif;
+    try {
+        const img = new Image();
+        img.src = 'data:image/avif;base64,AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAADybWV0YQAAAAAAAAAoaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAGxpYmF2aWYAAAAADnBpdG0AAAAAAAEAAAAeaWxvYwAAAABEAAABAAEAAAABAAABGgAAAB0AAAAoaWluZgAAAAAAAQAAABppbmZlAgAAAAABAABhdjAxQ29sb3IAAAAAamlwcnAAAABLaXBjbwAAABRpc3BlAAAAAAAAAAIAAAACAAAAEHBpeGkAAAAAAwgICAAAAAxhdjFDgQAMAAAAABNjb2xybmNseAACAAIAAwAAAAAXaXBtYQAAAAAAAAABAAEEAQKDBAAAACVtZGF0EgAKCBgABogQEDQgMgkQAAAAFMAAACBQANAAABQ8AAgQECBQ';
+        soporteAvif = img.complete && img.naturalWidth > 0;
+    } catch {
+        soporteAvif = false;
+    }
+    return soporteAvif;
+}
+
 const slides = [
     {
         id: 1,
-        image: '/guidelines/primera-imagen-incorrecta.png',
+        avif: '/guidelines/primera-imagen-incorrecta.avif',
+        png: '/guidelines/primera-imagen-incorrecta.png',
         title: 'Incorrecto',
         description: 'No subas fotos donde se vea todo tu cuerpo o estés muy lejos de la cámara.',
         icon: 'cancel',
@@ -16,7 +38,8 @@ const slides = [
     },
     {
         id: 2,
-        image: '/guidelines/segunda-imagen-incorrecta.png',
+        avif: '/guidelines/segunda-imagen-incorrecta.avif',
+        png: '/guidelines/segunda-imagen-incorrecta.png',
         title: 'Incorrecto',
         description: 'No subas fotos borrosas, movidas o capturas de baja calidad.',
         icon: 'cancel',
@@ -25,7 +48,8 @@ const slides = [
     },
     {
         id: 3,
-        image: '/guidelines/tercera-imagen-correcta.png',
+        avif: '/guidelines/tercera-imagen-correcta.avif',
+        png: '/guidelines/tercera-imagen-correcta.png',
         title: 'Correcto',
         description: 'Sube una foto clara, de frente, con tu rostro centrado y completamente visible.',
         icon: 'check_circle',
@@ -94,7 +118,7 @@ export default function UploadGuidelinesModal({ isOpen, onComplete }) {
                 <AnimatePresence mode="wait">
                     <motion.img
                         key={slide.id}
-                        src={slide.image}
+                        src={puedeMostrarAvif() ? slide.avif : slide.png}
                         alt={`${slide.title}: ${slide.description}`}
                         initial={{ opacity: 0, scale: 0.97 }}
                         animate={{ opacity: 1, scale: 1 }}
