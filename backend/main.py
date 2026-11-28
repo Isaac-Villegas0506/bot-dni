@@ -571,7 +571,14 @@ async def get_admin_stats(admin: dict = Depends(get_current_admin)):
 
 @app.get("/api/admin/users")
 async def get_users(limit: int = 50, offset: int = 0, admin: dict = Depends(get_current_admin)):
-    return await db.get_all_users(limit, offset)
+    # Devuelve la página pedida y el total, para que el panel pueda paginar sin
+    # quedarse en los primeros 100 usuarios (antes el frontend pedía limit=100
+    # fijo y con más usuarios el resto era invisible).
+    limit = max(1, min(limit, 500))
+    offset = max(0, offset)
+    users = await db.get_all_users(limit, offset)
+    total = await db.count_users()
+    return {"users": users, "total": total, "limit": limit, "offset": offset}
 
 @app.put("/api/admin/users/{user_id}/status")
 async def update_user_status(user_id: int, status_update: UserStatusUpdate, admin: dict = Depends(get_current_admin)):

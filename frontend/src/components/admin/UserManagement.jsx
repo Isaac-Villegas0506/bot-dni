@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import AlertModal from '../AlertModal';
 import ConfirmationModal from './ConfirmationModal';
@@ -27,19 +27,40 @@ export default function UserManagement() {
     const [modal, setModal] = useState({ isOpen: false, title: '', message: '', type: 'warning', action: null });
     const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: '', message: '' });
 
-    useEffect(() => { loadUsers(); }, []);
+    // ─── Paginación ──────────────────────────────────────────────────────────
+    // Antes se pedía `limit=100` fijo: con más usuarios, el resto era invisible.
+    // Ahora se carga por páginas y se muestra el total real.
+    const POR_PAGINA = 50;
+    const [pagina, setPagina] = useState(0);
+    const [totalUsuarios, setTotalUsuarios] = useState(0);
 
-    const loadUsers = async () => {
+    const loadUsers = useCallback(async (paginaPedida = pagina) => {
         setLoading(true);
         const token = localStorage.getItem('token');
         try {
-            const res = await fetch(getApiUrl('/api/admin/users?limit=100'), { headers: { 'Authorization': `Bearer ${token}` } });
+            const offset = paginaPedida * POR_PAGINA;
+            const res = await fetch(
+                getApiUrl(`/api/admin/users?limit=${POR_PAGINA}&offset=${offset}`),
+                { headers: { 'Authorization': `Bearer ${token}` } },
+            );
             const data = await res.json();
-            setUsers(data);
+            // El endpoint devuelve { users, total }; se acepta también el array
+            // pelado por compatibilidad con versiones anteriores del backend.
+            if (Array.isArray(data)) {
+                setUsers(data);
+                setTotalUsuarios(data.length);
+            } else {
+                setUsers(data.users || []);
+                setTotalUsuarios(data.total ?? (data.users || []).length);
+            }
         } catch {
             setAlert({ isOpen: true, type: 'error', title: 'No se pudo cargar', message: ERRORES_RED.sinConexion });
         } finally { setLoading(false); }
-    };
+    }, [pagina]);
+
+    useEffect(() => { loadUsers(pagina); }, [pagina, loadUsers]);
+
+    const totalPaginas = Math.max(1, Math.ceil(totalUsuarios / POR_PAGINA));
 
     const confirmAction = (title, message, action, type = 'warning') => setModal({ isOpen: true, title, message, action, type });
 
@@ -55,7 +76,7 @@ export default function UserManagement() {
             headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ status: newStatus })
         });
-        loadUsers();
+        loadUsers(pagina);
     };
 
     const handleTogglePremium = async (user) => {
@@ -65,7 +86,7 @@ export default function UserManagement() {
             headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ is_premium: !user.is_premium })
         });
-        loadUsers();
+        loadUsers(pagina);
     };
 
     const filteredUsers = useMemo(() => {
@@ -333,6 +354,57 @@ export default function UserManagement() {
                     </motion.div>
                 ))}
             </div>
+
+            {/* Paginación: la lista se carga por páginas para no quedarse en
+                las primeras 100 (antes el resto de usuarios era invisible). */}
+            {totalPaginas > 1 && (
+                <div className="flex flex-col items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-700 dark:bg-slate-800 sm:flex-row">
+                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        Mostrando <strong className="text-slate-900 dark:text-white">{pagina * POR_PAGINA + 1}</strong>
+                        {' – '}
+                        <strong className="text-slate-900 dark:text-white">
+                            {Math.min((pagina + 1) * POR_PAGINA, totalUsuarios)}
+                        </strong>
+                        {' de '}
+                        <strong className="text-slate-900 dark:text-white">{totalUsuarios}</strong> usuarios
+                    </p>
+                    <div className="flex items-center gap-1.5">
+                        <button
+                            onClick={() => setPagina(0)}
+                            disabled={pagina === 0 || loading}
+                            aria-label="Primera página"
+                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-700"
+                        >
+                            <span className="material-icons-round text-[18px]">first_page</span>
+                        </button>
+                        <button
+                            onClick={() => setPagina((p) => Math.max(0, p - 1))}
+                            disabled={pagina === 0 || loading}
+                            className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-700"
+                        >
+                            Anterior
+                        </button>
+                        <span className="px-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                            {pagina + 1} / {totalPaginas}
+                        </span>
+                        <button
+                            onClick={() => setPagina((p) => Math.min(totalPaginas - 1, p + 1))}
+                            disabled={pagina >= totalPaginas - 1 || loading}
+                            className="flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-700"
+                        >
+                            Siguiente
+                        </button>
+                        <button
+                            onClick={() => setPagina(totalPaginas - 1)}
+                            disabled={pagina >= totalPaginas - 1 || loading}
+                            aria-label="Última página"
+                            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-700"
+                        >
+                            <span className="material-icons-round text-[18px]">last_page</span>
+                        </button>
+                    </div>
+                </div>
+            )}
 
             <AnimatePresence>
                 {selectedUserId && <UserDetailPanel userId={selectedUserId} onClose={() => setSelectedUserId(null)} onUpdate={loadUsers} />}
