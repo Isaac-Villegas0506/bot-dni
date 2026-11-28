@@ -14,6 +14,7 @@
     "@marsidev/react-turnstile": "^1.4.2",
     "@tailwindcss/postcss": "^4.1.18",
     "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.1.1",
     "axios": "^1.13.5",
     "firebase": "^12.9.0",
     "framer-motion": "^12.34.0",
