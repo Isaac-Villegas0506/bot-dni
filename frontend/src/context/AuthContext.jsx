@@ -28,29 +28,66 @@ export function AuthProvider({ children }) {
         setIsLoggedIn(false);
         setToken(null);
         localStorage.removeItem('token');
+        localStorage.removeItem('user');
         navigate('/');
     }, [navigate]);
 
     // On mount: validate stored token
     useEffect(() => {
-        if (initialToken) {
-            fetch(getApiUrl('/api/auth/me'), {
-                headers: { 'Authorization': `Bearer ${initialToken}` }
+        if (!initialToken) return;
+
+        // Solo se cierra la sesión si el servidor dice EXPLÍCITAMENTE que el
+        // token no vale (401/403). Antes se llamaba a logout() ante CUALQUIER
+        // fallo, así que un servidor dormido (Render free tarda ~50 s en
+        // despertar), un timeout o un corte de red borraban el token y el
+        // usuario tenía que volver a entrar aunque su sesión siguiera válida.
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+
+        fetch(getApiUrl('/api/auth/me'), {
+            headers: { 'Authorization': `Bearer ${initialToken}` },
+            signal: controller.signal,
+        })
+            .then(res => {
+                if (res.ok) return res.json();
+                // Token caducado o revocado: aquí sí hay que salir.
+                if (res.status === 401 || res.status === 403) {
+                    const err = new Error('Sesión inválida');
+                    err.revocada = true;
+                    throw err;
+                }
+                // 5xx o error del servidor: se conserva la sesión.
+                const err = new Error('Servidor no disponible');
+                err.temporal = true;
+                throw err;
             })
-                .then(res => {
-                    if (res.ok) return res.json();
-                    throw new Error('Sesión inválida');
-                })
-                .then(userData => {
-                    setUser(userData);
-                    setToken(initialToken);
-                    setIsLoggedIn(true);
-                })
-                .catch(() => {
+            .then(userData => {
+                setUser(userData);
+                setToken(initialToken);
+                setIsLoggedIn(true);
+                try { localStorage.setItem('user', JSON.stringify(userData)); } catch { /* cuota llena */ }
+            })
+            .catch((e) => {
+                if (e?.revocada) {
                     logout();
-                })
-                .finally(() => setAuthLoading(false));
-        }
+                    return;
+                }
+                // Fallo temporal: se mantiene el token guardado y se restaura
+                // la sesión de forma optimista, para que al recargar no tenga
+                // que volver a loguearse.
+                const guardado = localStorage.getItem('user');
+                if (guardado) {
+                    try {
+                        setUser(JSON.parse(guardado));
+                        setToken(initialToken);
+                        setIsLoggedIn(true);
+                    } catch { /* JSON corrupto: se ignora */ }
+                }
+            })
+            .finally(() => {
+                clearTimeout(timeout);
+                setAuthLoading(false);
+            });
     }, [initialToken, logout]);
 
     const openLoginModal = useCallback(() => {
@@ -107,6 +144,9 @@ export function AuthProvider({ children }) {
         const finalize = (resolvedUser) => {
             setUser(resolvedUser);
             setIsLoggedIn(true);
+            // Se guarda también el usuario: si al recargar el servidor está
+            // dormido, la sesión se restaura desde aquí sin obligar a loguearse.
+            try { localStorage.setItem('user', JSON.stringify(resolvedUser)); } catch { /* cuota llena */ }
             if (resolvedUser.role === 'admin') {
                 navigate('/admin');
             } else if (!hadPendingAction) {
