@@ -803,7 +803,7 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                 {(result.ubigeo_reniec || result.ubigeo_sunat || result.ubigeo_inei) && (
                     <div className="bg-white dark:bg-slate-900 rounded-lg p-6 shadow-sm border border-gray-200 dark:border-gray-800 transition-colors duration-300">
                         <div className="flex items-center space-x-3 mb-6 border-b border-gray-100 dark:border-gray-800 pb-3">
-                            <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-900/30">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 dark:bg-emerald-900/30">
                                 <span className="material-icons-round text-emerald-600 dark:text-emerald-400 text-2xl">map</span>
                             </div>
                             <h3 className="font-bold text-slate-900 dark:text-white text-lg">Ubigeos</h3>

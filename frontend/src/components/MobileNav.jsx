@@ -68,7 +68,7 @@ export default function MobileNav() {
         { id: '/telefono', icon: 'phone_android', label: 'Teléfonos', featureKey: 'feature_telefono' },
         { id: '/delitos', icon: 'gavel', label: 'Delitos', featureKey: 'feature_delitos', isNew: true },
         { id: '/fiscalia', icon: 'balance', label: 'Fiscalía', featureKey: 'feature_fiscalia', isNew: true },
-        { id: '/policiales', icon: 'policy', label: 'Certificados Policiales', featureKey: 'feature_policiales' },
+        { id: '/policiales', icon: 'policy', label: 'Antecedentes', featureKey: 'feature_policiales' },
         { id: '/vehiculos', icon: 'directions_car', label: 'Vehículos', featureKey: 'feature_vehiculos', isNew: true }
     ];
 
@@ -154,18 +154,8 @@ export default function MobileNav() {
                             className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white dark:bg-slate-900 rounded-t-3xl shadow-2xl pb-[env(safe-area-inset-bottom)] h-[90dvh] flex flex-col"
                             style={{ willChange: 'transform' }}
                         >
-                            <div className="flex justify-center pt-4 pb-2 shrink-0 relative">
+                            <div className="flex justify-center pt-4 pb-2 shrink-0">
                                 <div className="w-16 h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full" />
-                                {/* Botón de cierre explícito: el asa sola no se
-                                    entiende y en pantallas altas el backdrop
-                                    queda fuera de alcance con una mano. */}
-                                <button
-                                    onClick={() => setShowMobileMenu(false)}
-                                    aria-label="Cerrar menú"
-                                    className="absolute right-3 top-2 flex h-11 w-11 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-                                >
-                                    <span className="material-icons-round">close</span>
-                                </button>
                             </div>
                             <div className="px-5 pb-4 shrink-0 flex justify-between items-center border-b border-slate-100 dark:border-slate-800 mb-2">
                                 {user ? (
