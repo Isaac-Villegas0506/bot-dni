@@ -7,6 +7,7 @@ import logging
 
 from dotenv import load_dotenv
 from config.settings import settings
+import brevo_client
 
 load_dotenv()
 
@@ -106,8 +107,48 @@ async def send_promo_purchase_email(to_email: str, amount_soles: int):
         return False
 
 def _send_email_sync(msg):
+    """
+    Envía un MIMEMultipart por Brevo si está configurado; si no, por SMTP.
+
+    Brevo va por HTTPS (puerto 443), así que funciona en Render, donde los
+    puertos SMTP están bloqueados. Además evita el límite de ~500/día de Gmail.
+    """
+    if brevo_client.brevo_configurado():
+        try:
+            asunto = msg.get("Subject", "")
+            destinatario = msg.get("To", "")
+            # Extraer el cuerpo HTML del mensaje.
+            html = ""
+            if msg.is_multipart():
+                for parte in msg.walk():
+                    if parte.get_content_type() == "text/html":
+                        html = parte.get_payload(decode=True).decode(
+                            parte.get_content_charset() or "utf-8", errors="replace"
+                        )
+                        break
+            else:
+                html = msg.get_payload(decode=True).decode("utf-8", errors="replace")
+
+            ok, detalle = brevo_client.enviar(
+                destinatario=destinatario,
+                asunto=asunto,
+                html=html,
+                remitente=msg.get("From"),
+            )
+            if ok:
+                return
+            # Si el fallo es de configuración (dominio sin verificar, clave
+            # inválida), SMTP tampoco va a servir; se propaga el error.
+            logger.error(f"Brevo rechazó el envío a {destinatario}: {detalle}")
+            raise RuntimeError(f"Brevo: {detalle}")
+        except RuntimeError:
+            raise
+        except Exception as e:
+            logger.error("Error usando Brevo, se intenta SMTP", exc_info=True)
+            logger.debug(f"Detalle: {e}")
+
     if not SMTP_USER or not SMTP_PASS:
-        raise RuntimeError("Credenciales SMTP no configuradas")
+        raise RuntimeError("Credenciales de correo no configuradas")
     try:
         with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
             server.starttls()
