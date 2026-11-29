@@ -2258,10 +2258,46 @@ import email_campaign  # noqa: E402
 
 
 @app.post("/api/admin/email/campaign/start")
-async def start_email_campaign(user: dict = Depends(get_current_user)):
+async def start_email_campaign(request: Request, user: dict = Depends(get_current_user)):
+    """
+    Arranca o reanuda una campaña.
+
+    Cuerpo (todos opcionales):
+        { "plantilla": "visual"|"novedades"|"reactivacion",
+          "segmento": "todos"|"con_creditos"|"premium"|"sin_creditos",
+          "pausa": 1.0, "campana": "nombre_opcional" }
+    """
     if not user or user.get("role") != "admin":
         raise HTTPException(403, "Acceso denegado")
-    return await email_campaign.iniciar()
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    return await email_campaign.iniciar(
+        plantilla=body.get("plantilla", "visual"),
+        segmento=body.get("segmento", "todos"),
+        pausa=float(body.get("pausa", 1.0)),
+        campaña=body.get("campana") or None,
+    )
+
+
+@app.post("/api/admin/email/campaign/test")
+async def test_email_campaign(request: Request, user: dict = Depends(get_current_user)):
+    """Envía un correo de prueba (uno solo) con la plantilla elegida."""
+    if not user or user.get("role") != "admin":
+        raise HTTPException(403, "Acceso denegado")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    email = (body.get("email") or "").strip()
+    if "@" not in email:
+        raise HTTPException(400, "Indica un correo válido para la prueba")
+    return await email_campaign.probar(
+        email=email,
+        plantilla=body.get("plantilla", "visual"),
+        segmento=body.get("segmento", "todos"),
+    )
 
 
 @app.get("/api/admin/email/campaign/status")

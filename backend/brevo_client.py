@@ -64,7 +64,9 @@ def enviar(
     cuerpo = {
         "sender": {"name": _nombre(remitente), "email": _correo(remitente)},
         "to": [{"email": destinatario}],
-        "subject": asunto,
+        # str(): el asunto puede llegar como email.header.Header, que no es
+        # serializable a JSON y hacía fallar el envío.
+        "subject": str(asunto),
         "htmlContent": html,
     }
     if responder_a:

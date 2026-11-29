@@ -115,8 +115,8 @@ def _send_email_sync(msg):
     """
     if brevo_client.brevo_configurado():
         try:
-            asunto = msg.get("Subject", "")
-            destinatario = msg.get("To", "")
+            asunto = str(msg.get("Subject", ""))
+            destinatario = str(msg.get("To", ""))
             # Extraer el cuerpo HTML del mensaje.
             html = ""
             if msg.is_multipart():

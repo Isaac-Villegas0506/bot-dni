@@ -14,6 +14,7 @@ import ErrorBanner from './ErrorBanner';
 
 const UserManagement         = lazy(() => import('./UserManagement'));
 const BotManagement          = lazy(() => import('./BotManagement'));
+const EmailCampaigns = lazy(() => import('./EmailCampaigns'));
 const AnnouncementManagement = lazy(() => import('./AnnouncementManagement'));
 const PriceManagement        = lazy(() => import('./PriceManagement'));
 const HistorialAdmin         = lazy(() => import('./HistorialAdmin'));
@@ -64,6 +65,7 @@ const NAV_GROUPS = [
     {
         title: "Sistema",
         items: [
+            { id: 'correos', icon: 'forward_to_inbox', label: 'Correos', mobileLabel: 'Correos' },
             { id: 'announcements', icon: 'campaign', label: 'Anuncios', mobileLabel: 'Avisos' },
             { id: 'bots', icon: 'smart_toy', label: 'Bots', mobileLabel: 'Bots' },
             { id: 'settings', icon: 'tune', label: 'Configuración', mobileLabel: 'Ajustes' }
@@ -118,6 +120,7 @@ export default function AdminDashboard({ onBackToHome }) {
             case 'dashboard':     return <DashboardHome stats={stats} />;
             case 'users':         return <UserManagement />;
             case 'bots':          return <BotManagement />;
+            case 'correos':        return <EmailCampaigns />;
             case 'announcements': return <AnnouncementManagement />;
             case 'precios':       return <PriceManagement />;
             case 'historial':     return <HistorialAdmin />;
