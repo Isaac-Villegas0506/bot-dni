@@ -104,7 +104,7 @@ export default function UploadGuidelinesModal({ isOpen, onComplete }) {
     const slide = slides[currentSlide];
 
     return (
-        <Modal
+        <Modal showCloseButton={false}
             isOpen={isOpen}
             onClose={completeOnce}
             size="sm"

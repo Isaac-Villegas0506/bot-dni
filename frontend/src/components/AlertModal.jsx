@@ -116,7 +116,7 @@ export default function AlertModal({
     };
 
     return (
-        <Modal isOpen={show} onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove}>
+        <Modal showCloseButton={false} isOpen={show} onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove}>
             <ModalCloseButton onClick={onClose} />
 
             <div className="space-y-5 p-5 pt-6">
