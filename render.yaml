@@ -54,6 +54,13 @@ services:
       - key: FIREBASE_CREDENTIALS
         sync: false
       # ── Email (notificaciones de compra) ──
+      # Brevo va por HTTPS (443), así que funciona en Render, donde los
+      # puertos SMTP están bloqueados. Si BREVO_API_KEY está vacío, el código
+      # usa SMTP_USER/SMTP_PASS como respaldo.
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_REMITENTE
+        sync: false
       - key: SMTP_USER
         sync: false
       - key: SMTP_PASS
