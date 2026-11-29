@@ -42,9 +42,24 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from campana_contenido import CAMPAIGN, construir_correo  # noqa: E402
 from email_utils import _send_email_sync  # noqa: E402
+import brevo_client  # noqa: E402
 from email.header import Header  # noqa: E402
 from email.mime.multipart import MIMEMultipart  # noqa: E402
 from email.mime.text import MIMEText  # noqa: E402
+
+def transporte_listo() -> tuple[bool, str]:
+    """
+    ¿Hay con qué enviar? Brevo (HTTPS) o SMTP como respaldo.
+
+    Antes el script exigía SMTP_USER/SMTP_PASS aunque Brevo estuviera
+    configurado, así que no arrancaba si faltaba la contraseña de Gmail.
+    """
+    if brevo_client.brevo_configurado():
+        return True, "Brevo (API)"
+    if SMTP_USER and SMTP_PASS:
+        return True, "Gmail (SMTP)"
+    return False, "ni BREVO_API_KEY ni SMTP_USER/SMTP_PASS"
+
 
 SMTP_USER = os.getenv("SMTP_USER") or ""
 SMTP_PASS = os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS") or ""
@@ -339,9 +354,10 @@ class VentanaCampana(tk.Tk):
     def _iniciar(self):
         if self.en_marcha:
             return
-        if not SMTP_USER or not SMTP_PASS:
+        listo, medio = transporte_listo()
+        if not listo:
             messagebox.showerror("Falta configuración",
-                                 "No hay SMTP_USER / SMTP_PASS en backend/.env")
+                                 f"No hay BREVO_API_KEY ni SMTP_USER/SMTP_PASS en .env ({medio})")
             return
 
         try:
@@ -465,9 +481,11 @@ class VentanaCampana(tk.Tk):
 
 
 def main():
-    if not SMTP_USER or not SMTP_PASS:
-        print("ERROR: faltan SMTP_USER / SMTP_PASS en backend/.env")
+    listo, medio = transporte_listo()
+    if not listo:
+        print(f"ERROR: no hay transporte de correo configurado ({medio})")
         sys.exit(1)
+    print(f"[CORREO] Enviando con: {medio}")
     app = VentanaCampana()
     app.mainloop()
 

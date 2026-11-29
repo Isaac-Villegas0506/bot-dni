@@ -38,6 +38,7 @@ load_dotenv()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from email_utils import _send_email_sync  # noqa: E402
+import brevo_client
 
 from email.header import Header  # noqa: E402
 from email.mime.multipart import MIMEMultipart  # noqa: E402
@@ -51,6 +52,13 @@ CAMPAIGN = "reactivacion_2026_11"   # identificador para no repetir envíos
 # settings.smtp_user devolvía None.
 SMTP_HOST = os.getenv("SMTP_HOST") or os.getenv("SMTP_SERVER", "smtp.gmail.com")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+def transporte_listo() -> tuple[bool, str]:
+    """¿Hay con qué enviar? Brevo (HTTPS) o SMTP como respaldo."""
+    if brevo_client.brevo_configurado():
+        return True, "Brevo (API)"
+    if SMTP_USER and (os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS")):
+        return True, "Gmail (SMTP)"
+    return False, "ni BREVO_API_KEY ni SMTP_USER/SMTP_PASS"
 SMTP_USER = os.getenv("SMTP_USER") or ""
 SMTP_PASS = os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS") or ""
 
@@ -351,8 +359,9 @@ async def main() -> None:
         print("Indica un modo: --dry-run (simulacro), --solo EMAIL (prueba) o --enviar (real).")
         sys.exit(1)
 
-    if not SMTP_USER or not SMTP_PASS:
-        print("ERROR: faltan SMTP_USER / SMTP_PASS en .env")
+    listo, medio = transporte_listo()
+    if not listo:
+        print(f"ERROR: no hay transporte de correo configurado ({medio})")
         sys.exit(1)
 
     con = conectar()
@@ -370,7 +379,7 @@ async def main() -> None:
 
     total = len(destinatarios)
     print(f"Destinatarios: {total}   campaña: {CAMPAIGN}")
-    print(f"SMTP: {SMTP_USER} via {SMTP_HOST}:{SMTP_PORT}")
+    print(f"Transporte: {medio}" + ("" if medio.startswith("Brevo") else f" ({SMTP_HOST}:{SMTP_PORT})"))
     print("-" * 60)
 
     if args.dry_run:

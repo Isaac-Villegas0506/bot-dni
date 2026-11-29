@@ -28,6 +28,7 @@ load_dotenv()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from email_utils import _send_email_sync  # noqa: E402
+import brevo_client
 from email.header import Header  # noqa: E402
 from email.mime.multipart import MIMEMultipart  # noqa: E402
 from email.mime.text import MIMEText  # noqa: E402
@@ -35,6 +36,13 @@ from email.mime.text import MIMEText  # noqa: E402
 APP_URL = os.getenv("APP_URL", "https://bot-dni.vercel.app")
 CAMPAIGN = "novedades_consultas_2026_11"
 
+def transporte_listo() -> tuple[bool, str]:
+    """¿Hay con qué enviar? Brevo (HTTPS) o SMTP como respaldo."""
+    if brevo_client.brevo_configurado():
+        return True, "Brevo (API)"
+    if SMTP_USER and (os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS")):
+        return True, "Gmail (SMTP)"
+    return False, "ni BREVO_API_KEY ni SMTP_USER/SMTP_PASS"
 SMTP_USER = os.getenv("SMTP_USER") or ""
 
 
@@ -360,8 +368,9 @@ async def main() -> None:
         print("Indica un modo: --dry-run, --solo EMAIL o --enviar")
         sys.exit(1)
 
-    if not SMTP_USER or not (os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS")):
-        print("ERROR: faltan SMTP_USER / SMTP_PASS en .env")
+    listo, medio = transporte_listo()
+    if not listo:
+        print(f"ERROR: no hay transporte de correo configurado ({medio})")
         sys.exit(1)
 
     asegurar_tabla()
@@ -374,7 +383,7 @@ async def main() -> None:
 
     total = len(lista)
     print(f"Destinatarios: {total}   campaña: {CAMPAIGN}")
-    print(f"SMTP: {SMTP_USER} via {os.getenv('SMTP_HOST', 'smtp.gmail.com')}")
+    print(f"Transporte: {medio}")
     print("-" * 62)
 
     if args.dry_run:
