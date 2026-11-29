@@ -93,7 +93,7 @@ export default function DashboardHome({ stats }) {
                         <span className="hidden sm:inline-block text-[9px] md:text-[10px] font-black px-2.5 py-1 bg-slate-100 dark:bg-slate-700 rounded-full text-slate-500 dark:text-slate-400 shrink-0">
                             Últimos 7 días
                         </span>
-                        <button className="p-2 md:p-2.5 rounded-xl md:rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 transition shadow-sm active:scale-95 flex items-center justify-center shrink-0">
+                        <button className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white shadow-sm transition hover:bg-slate-50 active:scale-95 md:size-10 md:rounded-2xl dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
                             <span className="material-icons-round text-slate-400 text-lg md:text-xl">refresh</span>
                         </button>
                     </div>

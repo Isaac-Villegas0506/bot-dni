@@ -160,3 +160,77 @@ def construir_correo(nombre: str, vencido_el: str, creditos: int) -> tuple[str, 
 </body>
 </html>"""
     return asunto, html
+
+# ── Envío ────────────────────────────────────────────────────────────────────
+def _enviar_smtp_directo(destinatario: str, asunto: str, html: str) -> tuple[bool, str]:
+    """
+    Envía por SMTP de Gmail, saltándose Brevo.
+
+    Para qué: Brevo bloquea las cuentas nuevas con un 403 hasta que las activa
+    a mano, y en local sí se puede usar Gmail. Así los avisos de vencimiento
+    salen igual mientras Brevo no esté disponible.
+    """
+    import smtplib
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+    from email.header import Header
+
+    usuario = os.getenv("SMTP_USER")
+    clave = os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS")
+    if not (usuario and clave):
+        return False, "SMTP_USER / SMTP_PASS no configurados"
+
+    servidor = os.getenv("SMTP_HOST") or os.getenv("SMTP_SERVER") or "smtp.gmail.com"
+    try:
+        puerto = int(os.getenv("SMTP_PORT") or 587)
+    except ValueError:
+        puerto = 587
+
+    remitente = os.getenv("BREVO_REMITENTE") or usuario
+    msg = MIMEMultipart("alternative")
+    msg["From"] = f"Bot DNI <{remitente}>"
+    msg["To"] = destinatario
+    msg["Subject"] = Header(asunto, "utf-8")
+    msg.attach(MIMEText(html, "html", "utf-8"))
+
+    try:
+        with smtplib.SMTP(servidor, puerto, timeout=25) as server:
+            server.starttls()
+            server.login(usuario, clave)
+            server.send_message(msg)
+        return True, "enviado por SMTP"
+    except Exception as e:
+        return False, f"SMTP: {e}"
+
+
+def enviar_aviso(destinatario: str, nombre: str, vencido_el: str, creditos: int) -> tuple[bool, str]:
+    """
+    Envía el aviso de vencimiento.
+
+    Orden: SMTP directo primero (funciona en local aunque Brevo esté bloqueado)
+    y Brevo como respaldo para cuando se despliegue en Render, donde los
+    puertos SMTP están cerrados.
+    """
+    asunto, html = construir_correo(nombre, vencido_el, creditos)
+
+    ok, detalle = _enviar_smtp_directo(destinatario, asunto, html)
+    if ok:
+        return True, detalle
+    logger.warning(f"[ILIMITADO] SMTP falló ({detalle}); se intenta Brevo")
+
+    try:
+        import brevo_client
+        if brevo_client.brevo_configurado():
+            ok2, detalle2 = brevo_client.enviar(
+                destinatario=destinatario,
+                asunto=asunto,
+                html=html,
+                remitente=os.getenv("BREVO_REMITENTE") or os.getenv("SMTP_USER"),
+            )
+            if ok2:
+                return True, f"Brevo: {detalle2}"
+            return False, f"Brevo: {detalle2}"
+    except Exception as e:
+        return False, f"Brevo: {e}"
+
+    return False, f"sin transporte disponible ({detalle})"

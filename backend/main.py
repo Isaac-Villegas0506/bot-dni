@@ -1948,27 +1948,23 @@ async def get_unlimited_expired(current_user: dict = Depends(get_current_user)):
         return {"avisar": False}
 
     # Correo: solo una vez por usuario (la columna es la fuente de verdad).
+    # Va por SMTP directo primero (funciona en local) y Brevo como respaldo
+    # (para Render, donde los puertos SMTP están bloqueados).
     try:
-        from email_utils import _send_email_sync
-        from email.mime.multipart import MIMEMultipart
-        from email.mime.text import MIMEText
-        from email.header import Header as _Header
-
-        asunto, html = unlimited_expiry.construir_correo(
+        ok, detalle = await asyncio.to_thread(
+            unlimited_expiry.enviar_aviso,
+            current_user["email"],
             current_user.get("full_name") or "",
             aviso["vencido_el"],
             current_user.get("credits") or 0,
         )
-        msg = MIMEMultipart("alternative")
-        msg["From"] = f"Bot DNI <{os.getenv('BREVO_REMITENTE') or os.getenv('SMTP_USER')}>"
-        msg["To"] = current_user["email"]
-        msg["Subject"] = _Header(asunto, "utf-8")
-        msg.attach(MIMEText(html, "html", "utf-8"))
-        await asyncio.to_thread(_send_email_sync, msg)
-        logger.info(f"[ILIMITADO] Aviso de vencimiento enviado a {current_user['email']}")
+        if ok:
+            logger.info(f"[ILIMITADO] Aviso enviado a {current_user['email']} ({detalle})")
+        else:
+            logger.warning(f"[ILIMITADO] No se pudo enviar el aviso: {detalle}")
     except Exception as e:
         # Si el correo falla, el modal se muestra igual: no se bloquea al usuario.
-        logger.warning(f"[ILIMITADO] No se pudo enviar el aviso: {e}")
+        logger.warning(f"[ILIMITADO] Error enviando el aviso: {e}")
 
     unlimited_expiry.marcar_avisado(current_user["id"])
     return {"avisar": True, **aviso}

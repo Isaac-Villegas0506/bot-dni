@@ -79,7 +79,7 @@ function RequestDetailModal({ purchase, onClose, onAction, onRejectModalOpen }) 
                                 <span className="truncate">ID: {purchase.id}</span>
                             </p>
                         </div>
-                        <button onClick={onClose} className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 transition active:scale-90 shrink-0">
+                        <button onClick={onClose} className="flex size-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-100 active:scale-90 dark:hover:bg-slate-800">
                             <span className="material-icons-round text-xl">close</span>
                         </button>
                     </div>
