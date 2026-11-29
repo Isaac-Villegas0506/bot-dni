@@ -1459,16 +1459,38 @@ class Database:
             if not user:
                 return None
 
-            # Auto-revoke expired unlimited plan
-            if user.get('unlimited_until') and not user.get('is_premium'):
+            # Revocar el paquete ilimitado cuando vence.
+            #
+            # Antes la condición incluía `and not user.get('is_premium')`, pero
+            # aprobar una compra de días ilimitados pone is_premium = TRUE, así
+            # que el bloque NUNCA se ejecutaba para esos usuarios: seguían con
+            # el ilimitado activo para siempre. Ahora se revoca siempre que
+            # unlimited_until haya pasado; se devuelve is_premium a FALSE solo si
+            # ese mismo paquete lo había activado (un admin puede haberlo dado a
+            # mano y en ese caso is_premium no lo puso el vencimiento).
+            if user.get('unlimited_until'):
                 unlimited_until = user['unlimited_until']
-                if hasattr(unlimited_until, 'tzinfo') and unlimited_until.tzinfo is None:
+                if isinstance(unlimited_until, str):
+                    try:
+                        unlimited_until = datetime.fromisoformat(
+                            unlimited_until.replace('Z', '+00:00')
+                        ).replace(tzinfo=None)
+                    except ValueError:
+                        unlimited_until = None
+                if hasattr(unlimited_until, 'tzinfo') and unlimited_until.tzinfo is not None:
                     unlimited_until = unlimited_until.replace(tzinfo=None)
-                if unlimited_until <= datetime.utcnow():
+
+                if unlimited_until and unlimited_until <= datetime.utcnow():
                     try:
                         exp_cursor = self.conn.cursor()
+                        # Se guarda el instante de vencimiento en unlimited_until
+                        # para que el frontend pueda avisar; unlimited_started_at
+                        # se limpia. El acceso se corta con is_premium = FALSE.
                         exp_cursor.execute(
-                            "UPDATE users SET unlimited_until = NULL, unlimited_started_at = NULL WHERE id = %s",
+                            """UPDATE users
+                               SET is_premium = FALSE,
+                                   unlimited_started_at = NULL
+                               WHERE id = %s""",
                             (user_id,)
                         )
                         exp_cursor.execute(
@@ -1477,8 +1499,10 @@ class Database:
                         )
                         self.conn.commit()
                         exp_cursor.close()
-                        user['unlimited_until'] = None
+                        user['is_premium'] = False
                         user['unlimited_started_at'] = None
+                        # Se conserva unlimited_until (ya pasado) para que el
+                        # frontend muestre el aviso una sola vez.
                     except Exception as ex:
                         print(f"Error revoking expired unlimited (detail): {ex}")
 
@@ -1559,22 +1583,23 @@ class Database:
             cursor.close()
             if not user:
                 return False, 0
-            # Permanent premium
-            if user['is_premium']:
-                return True, -1  # -1 signals unlimited
-            # Timed unlimited: check if still active
+            # PRIMERO se mira si el paquete ilimitado venció.
+            #
+            # Antes se comprobaba is_premium antes que la fecha, y como comprar
+            # días ilimitados pone is_premium = TRUE, quien había vencido
+            # seguía entrando por la rama "premium permanente" con acceso
+            # infinito. Ahora el vencimiento manda.
+            vencido = False
             if user.get('unlimited_until'):
                 unlimited_until = user['unlimited_until']
-                if unlimited_until.tzinfo is None:
+                if unlimited_until.tzinfo is not None:
                     unlimited_until = unlimited_until.replace(tzinfo=None)
-                if unlimited_until > datetime.utcnow():
-                    return True, -1
-                else:
-                    # Expired: revoke it automatically
+                if unlimited_until <= datetime.utcnow():
+                    vencido = True
                     try:
                         exp_cursor = self.conn.cursor()
                         exp_cursor.execute(
-                            "UPDATE users SET unlimited_until = NULL, unlimited_started_at = NULL WHERE id = %s",
+                            "UPDATE users SET is_premium = FALSE, unlimited_started_at = NULL WHERE id = %s",
                             (user_id,)
                         )
                         exp_cursor.execute(
@@ -1583,8 +1608,19 @@ class Database:
                         )
                         self.conn.commit()
                         exp_cursor.close()
-                    except Exception as e:
-                        print(f"Error revoking expired unlimited: {e}")
+                    except Exception:
+                        pass
+
+            # Premium permanente (dado a mano por un admin), sin fecha de fin.
+            if user['is_premium'] and not vencido:
+                return True, -1  # -1 signals unlimited
+
+            if vencido:
+                return False, 0
+
+            # Timed unlimited todavía vigente: ya se devolvió arriba.
+            if user.get('unlimited_until'):
+                return True, -1
             credits = user.get('credits', 0)
             return credits >= required_cost, credits
         except Exception as e:

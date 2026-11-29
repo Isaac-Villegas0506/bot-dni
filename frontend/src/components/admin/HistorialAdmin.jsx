@@ -73,7 +73,7 @@ function HistoryModal({ h, onClose }) {
     }, [h.ip_address]);
 
     return (
-        <Modal isOpen onClose={onClose} size="xl" panelClassName="p-0 overflow-hidden">
+        <Modal showCloseButton={false} isOpen onClose={onClose} size="xl" panelClassName="p-0 overflow-hidden">
             <div className="flex max-h-[85dvh] flex-col">
                 {/* Modal Header */}
                 <div className="flex items-center justify-between p-5 sm:p-6 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 shrink-0">
@@ -86,7 +86,7 @@ function HistoryModal({ h, onClose }) {
                             <p className="text-sm font-medium text-slate-500 dark:text-slate-400">ID de búsqueda: {h.id || 'N/A'}</p>
                         </div>
                     </div>
-                    <button onClick={onClose} className="h-11 w-11 shrink-0 flex items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors" aria-label="Cerrar">
+                    <button onClick={onClose} className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500 transition-colors hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700" aria-label="Cerrar">
                         <span className="material-icons-round">close</span>
                     </button>
                 </div>

@@ -17,6 +17,7 @@ import { useLoading } from './context/LoadingContext';
 import { createPortal } from 'react-dom';
 import MobileNav from './components/MobileNav';
 import PromoModal from './components/PromoModal';
+import UnlimitedExpiredModal from './components/UnlimitedExpiredModal';
 import TermsModal from './components/TermsModal';
 
 import { Suspense, lazy } from 'react';
@@ -187,6 +188,8 @@ export default function App() {
                 onRegister={openRegisterModal}
             />
             <TermsModal />
+            {/* Aviso de paquete ilimitado vencido (modal + correo, una vez) */}
+            <UnlimitedExpiredModal isLoggedIn={isLoggedIn} />
             
             {/* User Notifications */}
             <PromoModal 

@@ -21,6 +21,7 @@ from google.auth.transport import requests as google_requests
 import httpx
 import image_hosting
 import image_convert
+import unlimited_expiry
 
 # --- Setup Logging ---
 logging.basicConfig(level=logging.INFO)
@@ -1931,6 +1932,46 @@ async def get_unlimited_status(current_user: dict = Depends(get_current_user)):
     """Returns the active unlimited plan status for the current user."""
     status = await db.get_unlimited_status(current_user['id'])
     return status
+
+
+@app.get("/api/user/unlimited-expired")
+async def get_unlimited_expired(current_user: dict = Depends(get_current_user)):
+    """
+    Aviso de que el paquete ilimitado terminó.
+
+    Devuelve {avisar: bool, vencido_el, dias}. La primera vez que se pide,
+    además envía el correo y marca el aviso para no repetirlo. El frontend
+    muestra el modal con estos datos.
+    """
+    aviso = unlimited_expiry.aviso_pendiente(current_user)
+    if not aviso:
+        return {"avisar": False}
+
+    # Correo: solo una vez por usuario (la columna es la fuente de verdad).
+    try:
+        from email_utils import _send_email_sync
+        from email.mime.multipart import MIMEMultipart
+        from email.mime.text import MIMEText
+        from email.header import Header as _Header
+
+        asunto, html = unlimited_expiry.construir_correo(
+            current_user.get("full_name") or "",
+            aviso["vencido_el"],
+            current_user.get("credits") or 0,
+        )
+        msg = MIMEMultipart("alternative")
+        msg["From"] = f"Bot DNI <{os.getenv('BREVO_REMITENTE') or os.getenv('SMTP_USER')}>"
+        msg["To"] = current_user["email"]
+        msg["Subject"] = _Header(asunto, "utf-8")
+        msg.attach(MIMEText(html, "html", "utf-8"))
+        await asyncio.to_thread(_send_email_sync, msg)
+        logger.info(f"[ILIMITADO] Aviso de vencimiento enviado a {current_user['email']}")
+    except Exception as e:
+        # Si el correo falla, el modal se muestra igual: no se bloquea al usuario.
+        logger.warning(f"[ILIMITADO] No se pudo enviar el aviso: {e}")
+
+    unlimited_expiry.marcar_avisado(current_user["id"])
+    return {"avisar": True, **aviso}
 
 
 
