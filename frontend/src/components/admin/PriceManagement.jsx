@@ -68,91 +68,200 @@ const CAT_ICONS = {
 };
 const CATEGORIES = ['Sistema', 'RENIEC', 'Familiares', 'Teléfonos', 'Denuncias', 'Vehículos', 'Facial', 'Certificados'];
 
-const PackageCard = ({ pkg, index, onChange, onSave }) => (
-    <motion.div 
-        initial={{ opacity: 0, y: 15 }} 
-        animate={{ opacity: 1, y: 0 }} 
-        transition={{ delay: index * 0.05 }}
-        className={`bg-white dark:bg-slate-800 rounded-2xl md:rounded-3xl border-2 shadow-lg flex flex-col relative overflow-hidden transition duration-300 group
-            ${pkg.is_active 
-                ? 'border-violet-100 dark:border-violet-900/30 ring-2 md:ring-4 ring-violet-50/20 dark:ring-violet-900/5' 
-                : 'border-slate-100 dark:border-slate-800 opacity-60 grayscale-[0.3]'}`}
-    >
-        {/* Decorative elements */}
-        <div className={`absolute -top-16 -right-16 w-48 h-48 rounded-full blur-[60px] opacity-15 transition duration-500 group-hover:opacity-25 group-hover:scale-110
-            ${pkg.is_premium ? 'bg-amber-400' : 'bg-violet-400'}`} />
+/**
+ * Tarjeta de un paquete de créditos.
+ *
+ * Rediseño: antes cada tarjeta tenía cabecera + 4 campos apilados +
+ * botón destacado, ocupando ~340 px de alto en móvil. Ahora el resumen
+ * (nombre, precio, créditos) va arriba y el resto se despliega con
+ * "Editar", así se ven 6 tarjetas donde antes cabían 2.
+ */
+const PackageCard = ({ pkg, index, onChange, onSave, onDelete }) => {
+    const [editando, setEditando] = useState(false);
 
-        <div className="px-4 md:px-6 py-3 md:py-4 border-b border-slate-50 dark:border-slate-700/50 flex justify-between items-center relative z-10">
-            <div className="flex items-center gap-2.5 md:gap-3.5 min-w-0 flex-1">
-                <div className={`w-10 h-10 md:w-11 md:h-11 rounded-xl md:rounded-2xl flex items-center justify-center shadow-md transition duration-300 group-hover:scale-105 group-hover:rotate-3 shrink-0
-                    ${pkg.is_premium 
-                        ? 'bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-orange-500/20' 
-                        : 'bg-gradient-to-br from-violet-500 to-indigo-600 text-white shadow-violet-500/20'}`}>
-                    <span className="material-icons-round text-xl md:text-2xl">{pkg.is_premium ? 'workspace_premium' : 'shopping_bag'}</span>
+    const campo = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white';
+
+    return (
+        <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: index * 0.04 }}
+            className={`flex flex-col rounded-2xl border bg-white transition-shadow hover:shadow-md dark:bg-slate-800 ${
+                pkg.is_active
+                    ? 'border-slate-200 dark:border-slate-700'
+                    : 'border-dashed border-slate-300 opacity-70 dark:border-slate-600'
+            }`}
+        >
+            {/* ── Resumen ─────────────────────────────────────────────── */}
+            <div className="flex items-start gap-3 p-4">
+                <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                    pkg.is_premium
+                        ? 'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400'
+                        : 'bg-primary/10 text-primary dark:bg-primary-dark/15 dark:text-primary-dark'
+                }`}>
+                    <span className="material-icons-round text-[22px]">
+                        {pkg.is_premium ? 'workspace_premium' : 'toll'}
+                    </span>
                 </div>
+
                 <div className="min-w-0 flex-1">
-                    <h3 className="font-black text-[8px] md:text-[9px] text-slate-400 dark:text-slate-500 mb-0.5 leading-none truncate">{pkg.plan_key}</h3>
-                    <p className="font-extrabold text-slate-900 dark:text-white text-sm md:text-base tracking-tight leading-tight truncate">{pkg.name}</p>
-                </div>
-            </div>
-            
-            <button onClick={() => { onChange(pkg.id, 'is_active', !pkg.is_active); onSave({...pkg, is_active: !pkg.is_active}); }} 
-                className={`px-2.5 md:px-3.5 py-1.5 rounded-lg md:rounded-xl text-[9px] md:text-[10px] font-black transition active:scale-95 shadow-sm shrink-0
-                    ${pkg.is_active 
-                        ? 'bg-emerald-500 text-white shadow-emerald-500/20' 
-                        : 'bg-slate-100 dark:bg-slate-700 text-slate-400 shadow-none'}`}>
-                <span className="hidden xs:inline">{pkg.is_active ? '● ACTIVO' : '○ PAUSADO'}</span>
-                <span className="xs:hidden">{pkg.is_active ? '●' : '○'}</span>
-            </button>
-        </div>
+                    <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                            <p className="truncate text-sm font-bold leading-tight text-slate-900 dark:text-white">
+                                {pkg.name}
+                            </p>
+                            <p className="mt-0.5 truncate font-mono text-[10px] text-slate-400">{pkg.plan_key}</p>
+                        </div>
+                        <button
+                            onClick={() => { onChange(pkg.id, 'is_active', !pkg.is_active); onSave({ ...pkg, is_active: !pkg.is_active }); }}
+                            role="switch"
+                            aria-checked={pkg.is_active}
+                            aria-label={pkg.is_active ? 'Pausar paquete' : 'Activar paquete'}
+                            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                                pkg.is_active ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                            }`}
+                        >
+                            <span className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                pkg.is_active ? 'translate-x-6' : 'translate-x-1'
+                            }`} />
+                        </button>
+                    </div>
 
-        <div className="p-3 md:p-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5 md:gap-4 relative z-10">
-            <div className="space-y-1.5">
-                <label className="text-[9px] md:text-[10px] font-extrabold text-slate-400 dark:text-slate-500 ml-0.5">Nombre Comercial</label>
-                <input type="text" value={pkg.name} onChange={e => onChange(pkg.id, 'name', e.target.value)} onBlur={() => onSave(pkg)}
-                    className="w-full px-3 md:px-4 py-2 bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-700/50 rounded-xl text-xs md:text-sm font-semibold focus:border-violet-500 focus:bg-white dark:focus:bg-slate-900 outline-none transition dark:text-white placeholder-slate-300" />
-            </div>
-            
-            <div className="space-y-1.5">
-                <label className="text-[9px] md:text-[10px] font-extrabold text-slate-400 dark:text-slate-500 ml-0.5">Precio Unitario</label>
-                <div className="relative group/input">
-                    <span className="absolute left-3 md:left-4 top-1/2 -translate-y-1/2 text-slate-400 font-extrabold text-[11px] md:text-xs transition-colors group-focus-within/input:text-violet-500">S/</span>
-                    <input type="number" step="0.5" value={pkg.price_soles} onChange={e => onChange(pkg.id, 'price_soles', e.target.value)} onBlur={() => onSave(pkg)}
-                        className="w-full pl-8 md:pl-9 pr-3 md:pr-4 py-2 bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-700/50 rounded-xl text-xs md:text-sm font-semibold focus:border-violet-500 focus:bg-white dark:focus:bg-slate-900 outline-none transition dark:text-white" />
-                </div>
-            </div>
-
-            <div className="space-y-1.5">
-                <label className="text-[9px] md:text-[10px] font-extrabold text-slate-400 dark:text-slate-500 ml-0.5">Bolsa de Créditos</label>
-                <div className="relative group/input">
-                    <span className="absolute right-3 md:right-4 top-1/2 -translate-y-1/2 material-icons-round text-slate-300 text-base md:text-lg transition-colors group-focus-within/input:text-violet-500">toll</span>
-                    <input type="number" value={pkg.credits} onChange={e => onChange(pkg.id, 'credits', e.target.value)} onBlur={() => onSave(pkg)}
-                        className="w-full pl-3 md:pl-4 pr-8 md:pr-9 py-2 bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-700/50 rounded-xl text-xs md:text-sm font-semibold focus:border-violet-500 focus:bg-white dark:focus:bg-slate-900 outline-none transition dark:text-white" />
+                    <div className="mt-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                        <span className="text-xl font-black leading-none text-slate-900 dark:text-white">
+                            S/ {parseFloat(pkg.price_soles || 0).toFixed(2)}
+                        </span>
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            {pkg.unlimited_days
+                                ? `${pkg.unlimited_days} días ilimitados`
+                                : `${pkg.credits} créditos`}
+                        </span>
+                    </div>
                 </div>
             </div>
 
-            <div className="space-y-1.5">
-                <label className="text-[9px] md:text-[10px] font-extrabold text-slate-400 dark:text-slate-500 ml-0.5">Días Ilimitados</label>
-                <div className="relative group/input">
-                    <span className="absolute right-3 md:right-4 top-1/2 -translate-y-1/2 material-icons-round text-slate-300 text-base md:text-lg transition-colors group-focus-within/input:text-violet-500">all_inclusive</span>
-                    <input type="number" value={pkg.unlimited_days || ''} placeholder="0 días" onChange={e => onChange(pkg.id, 'unlimited_days', e.target.value)} onBlur={() => onSave(pkg)}
-                        className="w-full pl-3 md:pl-4 pr-8 md:pr-9 py-2 bg-slate-50 dark:bg-slate-900/40 border border-slate-100 dark:border-slate-700/50 rounded-xl text-xs md:text-sm font-semibold focus:border-violet-500 focus:bg-white dark:focus:bg-slate-900 outline-none transition dark:text-white" />
-                </div>
+            {/* ── Badges ──────────────────────────────────────────────── */}
+            <div className="flex flex-wrap gap-1.5 px-4 pb-3">
+                {pkg.is_premium && (
+                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
+                        Destacado
+                    </span>
+                )}
+                {pkg.unlimited_days ? (
+                    <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:bg-sky-900/30 dark:text-sky-400">
+                        Ilimitado
+                    </span>
+                ) : (
+                    <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-700 dark:text-slate-300">
+                        Créditos
+                    </span>
+                )}
+                {!pkg.is_active && (
+                    <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700 dark:bg-red-900/30 dark:text-red-400">
+                        Pausado
+                    </span>
+                )}
             </div>
 
-            <button onClick={() => { onChange(pkg.id, 'is_premium', !pkg.is_premium); onSave({...pkg, is_premium: !pkg.is_premium}); }} 
-                className={`col-span-full flex items-center justify-center gap-2 py-2 md:py-2.5 rounded-xl border border-dashed transition font-black text-[9px] md:text-[10px] active:scale-[0.98]
-                    ${pkg.is_premium 
-                        ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-400 shadow-sm' 
-                        : 'bg-slate-50 dark:bg-slate-900/30 border-slate-200 dark:border-slate-700 text-slate-400 hover:border-slate-300 dark:hover:border-slate-600'}`}>
-                <span className="material-icons-round text-base md:text-lg">{pkg.is_premium ? 'star' : 'star_outline'}</span>
-                <span className="hidden xs:inline">{pkg.is_premium ? 'PAQUETE DESTACADO' : 'MARCAR COMO DESTACADO'}</span>
-                <span className="xs:hidden">{pkg.is_premium ? 'DESTACADO' : 'DESTACAR'}</span>
-            </button>
-        </div>
+            {/* ── Acciones ────────────────────────────────────────────── */}
+            <div className="mt-auto flex gap-2 border-t border-slate-100 px-4 py-3 dark:border-slate-700">
+                <button
+                    onClick={() => setEditando((v) => !v)}
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                    <span className="material-icons-round text-[16px]">{editando ? 'expand_less' : 'edit'}</span>
+                    {editando ? 'Cerrar' : 'Editar'}
+                </button>
+                <button
+                    onClick={() => { onChange(pkg.id, 'is_premium', !pkg.is_premium); onSave({ ...pkg, is_premium: !pkg.is_premium }); }}
+                    aria-label={pkg.is_premium ? 'Quitar destacado' : 'Marcar como destacado'}
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                        pkg.is_premium
+                            ? 'border-amber-300 bg-amber-50 text-amber-600 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-400'
+                            : 'border-slate-200 text-slate-400 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-700'
+                    }`}
+                >
+                    <span className="material-icons-round text-[18px]">{pkg.is_premium ? 'star' : 'star_outline'}</span>
+                </button>
+                {onDelete && (
+                    <button
+                        onClick={() => onDelete(pkg)}
+                        aria-label="Eliminar paquete"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-400 transition-colors hover:border-red-300 hover:bg-red-50 hover:text-red-600 dark:border-slate-700 dark:hover:bg-red-900/20"
+                    >
+                        <span className="material-icons-round text-[18px]">delete_outline</span>
+                    </button>
+                )}
+            </div>
 
-    </motion.div>
-);
+            {/* ── Edición (se despliega) ──────────────────────────────── */}
+            <AnimatePresence initial={false}>
+                {editando && (
+                    <motion.div
+                        initial={{ height: 0, opacity: 0 }}
+                        animate={{ height: 'auto', opacity: 1 }}
+                        exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.2 }}
+                        className="overflow-hidden border-t border-slate-100 dark:border-slate-700"
+                    >
+                        <div className="grid grid-cols-2 gap-3 p-4">
+                            <label className="col-span-2 block">
+                                <span className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">Nombre comercial</span>
+                                <input
+                                    type="text"
+                                    value={pkg.name}
+                                    onChange={(e) => onChange(pkg.id, 'name', e.target.value)}
+                                    onBlur={() => onSave(pkg)}
+                                    className={campo}
+                                />
+                            </label>
+
+                            <label className="block">
+                                <span className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">Precio (S/)</span>
+                                <input
+                                    type="number"
+                                    step="0.5"
+                                    min="0"
+                                    value={pkg.price_soles}
+                                    onChange={(e) => onChange(pkg.id, 'price_soles', e.target.value)}
+                                    onBlur={() => onSave(pkg)}
+                                    className={campo}
+                                />
+                            </label>
+
+                            <label className="block">
+                                <span className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">Créditos</span>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    value={pkg.credits}
+                                    onChange={(e) => onChange(pkg.id, 'credits', e.target.value)}
+                                    onBlur={() => onSave(pkg)}
+                                    className={campo}
+                                />
+                            </label>
+
+                            <label className="col-span-2 block">
+                                <span className="mb-1 block text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                    Días ilimitados <span className="font-normal text-slate-400">(0 = no aplica)</span>
+                                </span>
+                                <input
+                                    type="number"
+                                    min="0"
+                                    value={pkg.unlimited_days || ''}
+                                    placeholder="Sin límite de días"
+                                    onChange={(e) => onChange(pkg.id, 'unlimited_days', e.target.value)}
+                                    onBlur={() => onSave(pkg)}
+                                    className={campo}
+                                />
+                            </label>
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </motion.div>
+    );
+};
 
 export default function PriceManagement() {
     const [costs, setCosts] = useState({});
@@ -249,7 +358,7 @@ export default function PriceManagement() {
                             <span className="material-icons-round text-violet-500 text-sm">monetization_on</span>
                             <h3 className="text-[9px] md:text-[10px] font-black text-slate-400 ">Paquetes de Créditos</h3>
                         </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                             <AnimatePresence>
                                 {packages.filter(p => !p.unlimited_days).map((pkg, i) => (
                                     <PackageCard key={pkg.id} pkg={pkg} index={i} 
@@ -266,7 +375,7 @@ export default function PriceManagement() {
                             <span className="material-icons-round text-amber-500 text-sm">all_inclusive</span>
                             <h3 className="text-[9px] md:text-[10px] font-black text-slate-400 ">Planes Ilimitados</h3>
                         </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6">
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                             <AnimatePresence>
                                 {packages.filter(p => p.unlimited_days > 0).map((pkg, i) => (
                                     <PackageCard key={pkg.id} pkg={pkg} index={i} 
