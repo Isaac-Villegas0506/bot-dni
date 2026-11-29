@@ -1,0 +1,344 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import { getApiUrl } from '../../utils/api';
+import { ERRORES_RED } from '../../utils/mensajes';
+import AlertModal from '../AlertModal';
+
+/**
+ * Envío de campañas de correo desde el panel admin.
+ *
+ * El backend manda por Brevo (HTTPS, 300/día gratis) y reanuda solo si el
+ * proceso se reinicia: la tabla email_log marca lo ya entregado, así que
+ * volver a pulsar "Iniciar" continúa donde quedó sin repetir a nadie.
+ */
+export default function EmailCampaigns() {
+    const [estado, setEstado] = useState(null);
+    const [cargando, setCargando] = useState(true);
+    const [trabajando, setTrabajando] = useState(false);
+    const [plantilla, setPlantilla] = useState('visual');
+    const [segmento, setSegmento] = useState('todos');
+    const [pausa, setPausa] = useState(1);
+    const [correoPrueba, setCorreoPrueba] = useState('');
+    const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: '', message: '' });
+    const sondeo = useRef(null);
+
+    const avisar = (title, message, type = 'info') => setAlert({ isOpen: true, title, message, type });
+
+    const cargarEstado = useCallback(async () => {
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(getApiUrl('/api/admin/email/campaign/status'), {
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            if (res.ok) setEstado(await res.json());
+        } catch {
+            /* silencioso: el sondeo no debe llenar la pantalla de errores */
+        } finally {
+            setCargando(false);
+        }
+    }, []);
+
+    useEffect(() => {
+        cargarEstado();
+    }, [cargarEstado]);
+
+    // Sondeo mientras hay un envío en curso.
+    useEffect(() => {
+        const activo = estado?.corriendo;
+        if (!activo) {
+            if (sondeo.current) { clearInterval(sondeo.current); sondeo.current = null; }
+            return;
+        }
+        if (!sondeo.current) {
+            sondeo.current = setInterval(cargarEstado, 2000);
+        }
+        return () => {
+            if (sondeo.current) { clearInterval(sondeo.current); sondeo.current = null; }
+        };
+    }, [estado?.corriendo, cargarEstado]);
+
+    const iniciar = async () => {
+        setTrabajando(true);
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(getApiUrl('/api/admin/email/campaign/start'), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ plantilla, segmento, pausa: Number(pausa) || 1 }),
+            });
+            const data = await res.json();
+            avisar(
+                data.ok ? 'Envío iniciado' : 'No se pudo iniciar',
+                data.mensaje || ERRORES_RED.generico,
+                data.ok ? 'success' : 'warning',
+            );
+            await cargarEstado();
+        } catch {
+            avisar('Sin conexión', ERRORES_RED.sinConexion, 'error');
+        } finally {
+            setTrabajando(false);
+        }
+    };
+
+    const detener = async () => {
+        setTrabajando(true);
+        try {
+            const token = localStorage.getItem('token');
+            await fetch(getApiUrl('/api/admin/email/campaign/stop'), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            await cargarEstado();
+        } catch {
+            avisar('Sin conexión', ERRORES_RED.sinConexion, 'error');
+        } finally {
+            setTrabajando(false);
+        }
+    };
+
+    const enviarPrueba = async () => {
+        if (!correoPrueba.includes('@')) {
+            avisar('Falta el correo', 'Escribe una dirección válida para la prueba.', 'warning');
+            return;
+        }
+        setTrabajando(true);
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(getApiUrl('/api/admin/email/campaign/test'), {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ email: correoPrueba.trim(), plantilla }),
+            });
+            const data = await res.json();
+            avisar(
+                data.ok ? 'Prueba enviada' : 'La prueba falló',
+                data.mensaje || ERRORES_RED.generico,
+                data.ok ? 'success' : 'error',
+            );
+        } catch {
+            avisar('Sin conexión', ERRORES_RED.sinConexion, 'error');
+        } finally {
+            setTrabajando(false);
+        }
+    };
+
+    if (cargando) {
+        return (
+            <div className="space-y-4">
+                <div className="h-32 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+                <div className="h-48 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+            </div>
+        );
+    }
+
+    const plantillas = estado?.plantillas || { visual: 'Consultas y novedades' };
+    const segmentos = estado?.segmentos || { todos: 'Todos los usuarios con correo' };
+    const enviados = estado?.enviados ?? 0;
+    const total = estado?.total ?? 0;
+    const pendientes = estado?.pendientes ?? 0;
+    const porcentaje = total > 0 ? Math.min(100, Math.round((enviados / total) * 100)) : 0;
+    const restantesHoy = estado?.restantes_hoy ?? 0;
+    const limiteDia = estado?.limite_dia ?? 300;
+    const sinCupo = restantesHoy < pendientes && pendientes > 0;
+
+    return (
+        <div className="space-y-5">
+            {/* Cabecera */}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-white">Campañas de correo</h2>
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                        Envía a tus usuarios y sigue el progreso en vivo.
+                    </p>
+                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                    {estado?.transporte || 'Brevo (API)'}
+                </span>
+            </div>
+
+            {/* Cupo diario */}
+            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+                <div className="flex items-baseline justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Cupo de hoy
+                    </span>
+                    <span className="text-sm font-bold text-slate-900 tabular-nums dark:text-white">
+                        {restantesHoy} / {limiteDia}
+                    </span>
+                </div>
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
+                    <div
+                        className={`h-full rounded-full transition-all ${sinCupo ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                        style={{ width: `${limiteDia ? (restantesHoy / limiteDia) * 100 : 0}%` }}
+                    />
+                </div>
+                {sinCupo && (
+                    <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+                        El cupo diario no alcanza para los {pendientes} pendientes. El envío se detendrá solo y
+                        continúa mañana con el mismo botón.
+                    </p>
+                )}
+            </div>
+
+            {/* Configuración */}
+            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <label className="block">
+                        <span className="mb-1.5 block text-xs font-bold text-slate-600 dark:text-slate-300">
+                            Plantilla
+                        </span>
+                        <select
+                            value={plantilla}
+                            onChange={(e) => setPlantilla(e.target.value)}
+                            disabled={estado?.corriendo}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                            {Object.entries(plantillas).map(([clave, etiqueta]) => (
+                                <option key={clave} value={clave}>{etiqueta}</option>
+                            ))}
+                        </select>
+                    </label>
+
+                    <label className="block">
+                        <span className="mb-1.5 block text-xs font-bold text-slate-600 dark:text-slate-300">
+                            Destinatarios
+                        </span>
+                        <select
+                            value={segmento}
+                            onChange={(e) => setSegmento(e.target.value)}
+                            disabled={estado?.corriendo}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        >
+                            {Object.entries(segmentos).map(([clave, etiqueta]) => (
+                                <option key={clave} value={clave}>{etiqueta}</option>
+                            ))}
+                        </select>
+                    </label>
+
+                    <label className="block">
+                        <span className="mb-1.5 block text-xs font-bold text-slate-600 dark:text-slate-300">
+                            Pausa entre envíos (s)
+                        </span>
+                        <input
+                            type="number"
+                            min="0.5"
+                            max="10"
+                            step="0.5"
+                            value={pausa}
+                            onChange={(e) => setPausa(e.target.value)}
+                            disabled={estado?.corriendo}
+                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                    </label>
+                </div>
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                    <button
+                        onClick={iniciar}
+                        disabled={trabajando || estado?.corriendo || pendientes === 0}
+                        className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-bold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
+                    >
+                        <span className="material-icons-round text-[18px]">
+                            {estado?.corriendo ? 'hourglass_top' : 'send'}
+                        </span>
+                        {estado?.corriendo ? 'Enviando…' : pendientes === 0 ? 'Nada pendiente' : `Iniciar (${pendientes})`}
+                    </button>
+                    <button
+                        onClick={detener}
+                        disabled={trabajando || !estado?.corriendo}
+                        className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-slate-200 px-4 text-sm font-bold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                        <span className="material-icons-round text-[18px]">stop_circle</span>
+                        Detener
+                    </button>
+                </div>
+            </div>
+
+            {/* Progreso */}
+            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+                <div className="flex items-baseline justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Progreso
+                    </span>
+                    <span className="text-sm font-bold text-slate-900 tabular-nums dark:text-white">
+                        {enviados} / {total}
+                    </span>
+                </div>
+                <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
+                    <motion.div
+                        className="h-full rounded-full bg-primary"
+                        initial={false}
+                        animate={{ width: `${porcentaje}%` }}
+                        transition={{ duration: 0.3 }}
+                    />
+                </div>
+
+                <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+                    <div>
+                        <p className="text-lg font-bold text-slate-900 tabular-nums dark:text-white">{enviados}</p>
+                        <p className="text-[10px] font-bold uppercase text-slate-400">Enviados</p>
+                    </div>
+                    <div>
+                        <p className="text-lg font-bold text-slate-900 tabular-nums dark:text-white">{estado?.fallidos ?? 0}</p>
+                        <p className="text-[10px] font-bold uppercase text-slate-400">Fallidos</p>
+                    </div>
+                    <div>
+                        <p className="text-lg font-bold text-slate-900 tabular-nums dark:text-white">{pendientes}</p>
+                        <p className="text-[10px] font-bold uppercase text-slate-400">Pendientes</p>
+                    </div>
+                </div>
+
+                {estado?.ultimo && (
+                    <p className="mt-3 truncate text-[11px] text-slate-400">
+                        Último: {estado.ultimo}
+                    </p>
+                )}
+                {estado?.motivo_parada && (
+                    <p className={`mt-2 rounded-lg px-3 py-2 text-xs font-semibold ${
+                        estado.corriendo
+                            ? 'bg-sky-50 text-sky-700 dark:bg-sky-900/20 dark:text-sky-400'
+                            : 'bg-slate-50 text-slate-600 dark:bg-slate-900/40 dark:text-slate-300'
+                    }`}>
+                        {estado.motivo_parada}
+                    </p>
+                )}
+            </div>
+
+            {/* Prueba */}
+            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+                <p className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    Enviar prueba
+                </p>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                    <input
+                        type="email"
+                        value={correoPrueba}
+                        onChange={(e) => setCorreoPrueba(e.target.value)}
+                        placeholder="tu@correo.com"
+                        className="min-h-[44px] flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                    <button
+                        onClick={enviarPrueba}
+                        disabled={trabajando}
+                        className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-slate-200 px-4 text-sm font-bold text-slate-700 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                        <span className="material-icons-round text-[18px]">science</span>
+                        Probar
+                    </button>
+                </div>
+                <p className="mt-2 text-[11px] text-slate-400">
+                    Se envía un solo correo con la plantilla elegida. No cuenta como campaña.
+                </p>
+            </div>
+
+            <AlertModal
+                isOpen={alert.isOpen}
+                onClose={() => setAlert((a) => ({ ...a, isOpen: false }))}
+                title={alert.title}
+                message={alert.message}
+                type={alert.type}
+            />
+        </div>
+    );
+}

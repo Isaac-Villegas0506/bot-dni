@@ -1,39 +1,77 @@
 """
-Envío masivo de correos desde el servidor, reanudable.
+Envío masivo de correos desde el servidor, con control desde el panel admin.
 
-Diseño: el trabajo avanza en tandas cortas (BATCH_SIZE correos) dentro de una
-tarea de fondo. Si Render reinicia el proceso (deploy, suspensión del plan
-free), la tabla `email_log` marca lo ya enviado y la siguiente llamada a
-`reanudar()` continúa donde quedó, sin repetir a nadie.
+Diseño
+------
+El trabajo avanza en tandas cortas dentro de una tarea de fondo. Si Render
+reinicia el proceso (deploy, suspensión del plan free), `email_log` marca lo ya
+enviado y la siguiente llamada a `iniciar()` continúa donde quedó, sin repetir
+a nadie.
 
-Endpoints (en main.py):
-    POST /api/admin/email/campaign/start   -> arranca o reanuda
-    GET  /api/admin/email/campaign/status  -> progreso
-    POST /api/admin/email/campaign/stop    -> detiene (lo enviado queda)
+Transporte
+----------
+`_send_email_sync` usa Brevo (HTTPS) si hay BREVO_API_KEY, y Gmail SMTP como
+respaldo. Brevo permite 300/día en el plan free; el envío se detiene solo al
+acercarse al límite para no provocar un rechazo en cascada.
+
+Plantillas
+----------
+Cada plantilla es un módulo con `construir_correo(nombre, creditos, premium)`
+que devuelve (asunto, preheader, html) o (asunto, html).
 """
 from __future__ import annotations
 
 import asyncio
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 
 import psycopg2
 from dotenv import load_dotenv
-
-from email_utils import _send_email_sync
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from email.header import Header
 
+from email_utils import _send_email_sync
+import brevo_client
+
 load_dotenv()
 
 APP_URL = os.getenv("APP_URL", "https://bot-dni.vercel.app")
-CAMPAIGN = "reactivacion_2026_11"
-
 SMTP_USER = os.getenv("SMTP_USER") or ""
 
-# Estado en memoria del proceso actual (se pierde al reiniciar: por eso
-# email_log es la fuente de verdad de lo enviado).
+BATCH_SIZE = 50          # correos por tanda antes de soltar el proceso
+PAUSA_DEFECTO = 1.0      # segundos entre envíos (Brevo no necesita 5 s)
+
+# Límite diario del plan free de Brevo. Se deja margen para no chocar.
+LIMITE_BREVO_DIA = 300
+MARGEN_SEGURIDAD = 10
+
+# ── Plantillas disponibles ───────────────────────────────────────────────────
+# clave -> (etiqueta para el panel, nombre del módulo, id de campaña)
+PLANTILLAS = {
+    "visual": {
+        "etiqueta": "Consultas y novedades",
+        "modulo": "campana_contenido",
+    },
+    "novedades": {
+        "etiqueta": "Novedades de consultas",
+        "modulo": "enviar_novedades",
+    },
+    "reactivacion": {
+        "etiqueta": "Reactivación (volvimos)",
+        "modulo": "enviar_reactivacion",
+    },
+}
+
+# Segmentos de destinatarios
+SEGMENTOS = {
+    "todos": "Todos los usuarios con correo",
+    "con_creditos": "Solo con créditos disponibles",
+    "premium": "Solo Premium",
+    "sin_creditos": "Solo sin créditos (para reactivar)",
+}
+
+# Estado en memoria del proceso actual.
 _estado = {
     "corriendo": False,
     "enviados": 0,
@@ -42,308 +80,248 @@ _estado = {
     "ultimo": None,
     "iniciado": None,
     "terminado": False,
+    "plantilla": None,
+    "segmento": None,
+    "pausa": PAUSA_DEFECTO,
+    "motivo_parada": None,
 }
 _lock = asyncio.Lock()
 
 
-# ── Plantilla ────────────────────────────────────────────────────────────────
-def construir_correo(nombre: str, creditos: int, es_premium: bool) -> tuple[str, str]:
-    """Devuelve (asunto, html) personalizado para el usuario."""
-    nombre = (nombre or "").strip()
-    primer_nombre = nombre.split()[0].capitalize() if nombre else ""
-    titular_hero = f"{primer_nombre}, volvimos a estar en línea" if primer_nombre \
-        else "Volvimos a estar en línea"
+# ── Conexión ─────────────────────────────────────────────────────────────────
+def _conectar():
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL no configurada")
+    return psycopg2.connect(url)
 
-    if es_premium:
-        saldo_titulo = "Sigues siendo Premium"
-        saldo_detalle = "Tu acceso Premium está intacto. No pagaste de más ni perdiste nada."
-        saldo_num = "∞"
-        saldo_label = "ACCESO PREMIUM"
-        saldo_color = "#059669"
-        saldo_bg = "#ecfdf5"
-        saldo_borde = "#a7f3d0"
-        subject = f"Volvimos 🚀 {primer_nombre}, tu Premium sigue activo" if primer_nombre \
-            else "Volvimos 🚀 tu Premium sigue activo"
-        preheader = "Volvimos. Tu acceso Premium sigue intacto y las consultas ya funcionan."
-    elif creditos > 0:
-        saldo_titulo = "Tus créditos te están esperando"
-        saldo_detalle = "No caducaron. Siguen ahí, listos para usar."
-        saldo_num = str(creditos)
-        saldo_label = "CRÉDITOS DISPONIBLES"
-        saldo_color = "#2563eb"
-        saldo_bg = "#eff6ff"
-        saldo_borde = "#bfdbfe"
-        subject = f"Volvimos 🚀 {primer_nombre}, tus {creditos} créditos siguen intactos" if primer_nombre \
-            else f"Volvimos 🚀 tus {creditos} créditos siguen intactos"
-        preheader = f"Volvimos. Tus {creditos} créditos siguen ahi y las consultas ya funcionan."
+
+def asegurar_tabla(con) -> None:
+    with con.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS email_log (
+                id SERIAL PRIMARY KEY,
+                email TEXT NOT NULL,
+                campaign TEXT NOT NULL,
+                estado TEXT NOT NULL,
+                error TEXT,
+                enviado_at TIMESTAMPTZ DEFAULT NOW()
+            )
+        """)
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS idx_email_log_campaign
+            ON email_log (campaign, estado)
+        """)
+        cur.execute("""
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_email_log_unico
+            ON email_log (email, campaign)
+        """)
+    con.commit()
+
+
+# ── Destinatarios ────────────────────────────────────────────────────────────
+_FILTROS = {
+    "todos": "",
+    "con_creditos": "AND u.credits > 0",
+    "premium": "AND u.is_premium = TRUE",
+    "sin_creditos": "AND u.credits = 0 AND u.is_premium = FALSE",
+}
+
+
+def contar(con, campaña: str, segmento: str = "todos") -> dict:
+    filtro = _FILTROS.get(segmento, "")
+    with con.cursor() as cur:
+        cur.execute(f"""
+            SELECT COUNT(*) FROM users u
+            WHERE u.email IS NOT NULL AND u.email <> '' AND u.email LIKE '%%@%%'
+              AND COALESCE(u.status, 'active') = 'active'
+              {filtro}
+        """)
+        total = cur.fetchone()[0]
+        cur.execute("""
+            SELECT COUNT(*) FROM email_log WHERE campaign = %s AND estado = 'ok'
+        """, (campaña,))
+        enviados = cur.fetchone()[0]
+        cur.execute("""
+            SELECT COUNT(*) FROM email_log WHERE campaign = %s AND estado = 'error'
+        """, (campaña,))
+        fallidos = cur.fetchone()[0]
+    return {
+        "total": total,
+        "enviados": enviados,
+        "fallidos": fallidos,
+        "pendientes": max(0, total - enviados),
+    }
+
+
+def _pendientes(con, campaña: str, segmento: str, limite: int) -> list[tuple]:
+    filtro = _FILTROS.get(segmento, "")
+    with con.cursor() as cur:
+        cur.execute(f"""
+            SELECT u.email, u.full_name, u.credits, u.is_premium
+            FROM users u
+            WHERE u.email IS NOT NULL AND u.email <> '' AND u.email LIKE '%%@%%'
+              AND COALESCE(u.status, 'active') = 'active'
+              {filtro}
+              AND NOT EXISTS (
+                  SELECT 1 FROM email_log l
+                  WHERE l.email = u.email AND l.campaign = %s AND l.estado = 'ok'
+              )
+            ORDER BY u.created_at DESC
+            LIMIT %s
+        """, (campaña, limite))
+        return cur.fetchall()
+
+
+def _registrar(con, email: str, campaña: str, estado: str, error: str | None = None) -> None:
+    with con.cursor() as cur:
+        cur.execute("""
+            INSERT INTO email_log (email, campaign, estado, error)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (email, campaign) DO UPDATE
+            SET estado = EXCLUDED.estado, error = EXCLUDED.error, enviado_at = NOW()
+        """, (email, campaña, estado, error))
+    con.commit()
+
+
+# ── Plantillas ───────────────────────────────────────────────────────────────
+def _cargar_plantilla(clave: str):
+    """Importa el módulo de la plantilla y devuelve su construir_correo."""
+    import importlib
+
+    datos = PLANTILLAS.get(clave)
+    if not datos:
+        raise ValueError(f"Plantilla desconocida: {clave}")
+    modulo = importlib.import_module(datos["modulo"])
+    if not hasattr(modulo, "construir_correo"):
+        raise ValueError(f"{datos['modulo']} no expone construir_correo")
+    return modulo.construir_correo
+
+
+def _asunto_html(nombre: str, creditos: int, premium: bool, clave: str) -> tuple[str, str]:
+    """Normaliza la salida de las plantillas: 2 o 3 valores."""
+    construir = _cargar_plantilla(clave)
+    salida = construir(nombre, creditos, premium)
+    if len(salida) == 3:
+        asunto, _preheader, html = salida
     else:
-        saldo_titulo = "Tu cuenta sigue activa"
-        saldo_detalle = "Entra con el mismo correo de Google, sin registrarte otra vez."
-        saldo_num = "✓"
-        saldo_label = "CUENTA VERIFICADA"
-        saldo_color = "#0f766e"
-        saldo_bg = "#f0fdfa"
-        saldo_borde = "#99f6e4"
-        subject = f"Volvimos 🚀 {primer_nombre}, tu cuenta te espera" if primer_nombre \
-            else "Volvimos 🚀 tu cuenta te espera"
-        preheader = "Volvimos. Tu cuenta sigue activa y las consultas ya funcionan otra vez."
-
-    funciones = [
-        ("Datos RENIEC completos", "Nombres, filiación, domicilio y ubigeo"),
-        ("DNI virtual y C4", "Azul, amarillo, electrónico y ficha de inscripción"),
-        ("Teléfonos asociados", "Todas las líneas a nombre del titular"),
-        ("Denuncias y certificados", "Policiales, judiciales y fiscales"),
-    ]
-    filas_funciones = ""
-    for titulo, detalle in funciones:
-        filas_funciones += f"""
-        <tr>
-          <td style="padding:9px 0;vertical-align:top;width:26px;">
-            <span style="color:#16a34a;font-size:15px;font-weight:700;">✓</span>
-          </td>
-          <td style="padding:9px 0;">
-            <span style="font-size:14px;font-weight:600;color:#0f172a;">{titulo}</span><br>
-            <span style="font-size:13px;color:#64748b;">{detalle}</span>
-          </td>
-        </tr>"""
-
-    html = f"""<!DOCTYPE html>
-<html lang="es">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
-</head>
-<body style="margin:0;padding:0;background:#eef2f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
-  <div style="display:none;max-height:0;overflow:hidden;opacity:0;">{preheader}</div>
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f7;padding:32px 12px;">
-    <tr><td align="center">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;background:#ffffff;border-radius:18px;overflow:hidden;box-shadow:0 6px 24px rgba(15,23,42,0.08);border:1px solid #e2e8f0;">
-        <tr><td style="background:#2563eb;padding:16px 32px;">
-          <table role="presentation" width="100%"><tr>
-            <td style="font-size:16px;font-weight:800;color:#ffffff;letter-spacing:-0.2px;">Bot DNI</td>
-            <td align="right" style="font-size:11px;font-weight:700;color:#bfdbfe;letter-spacing:0.8px;">PLATAFORMA ACTIVA</td>
-          </tr></table>
-        </td></tr>
-        <tr><td style="padding:34px 32px 10px;">
-          <div style="display:inline-block;background:#dcfce7;color:#15803d;font-size:11px;font-weight:800;letter-spacing:1px;padding:6px 12px;border-radius:99px;margin-bottom:16px;">
-            ● ESTAMOS DE VUELTA
-          </div>
-          <h1 style="margin:0 0 12px;font-size:27px;line-height:1.25;color:#0f172a;font-weight:800;letter-spacing:-0.6px;">
-            {titular_hero}
-          </h1>
-          <p style="margin:0;font-size:15px;line-height:1.65;color:#475569;">
-            La plataforma estuvo pausada y entendemos que dejaras de entrar.
-            La buena noticia: <strong style="color:#0f172a;">ya funciona otra vez</strong>
-            y no perdiste nada de lo que tenías.
-          </p>
-        </td></tr>
-        <tr><td style="padding:22px 32px 0;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:{saldo_bg};border:1px solid {saldo_borde};border-radius:14px;">
-            <tr><td style="padding:20px 22px;">
-              <div style="font-size:10px;font-weight:800;letter-spacing:1.1px;color:{saldo_color};margin-bottom:4px;">{saldo_label}</div>
-              <div style="font-size:34px;line-height:1;font-weight:800;color:{saldo_color};letter-spacing:-1px;">{saldo_num}</div>
-              <div style="margin-top:14px;padding-top:14px;border-top:1px solid {saldo_borde};">
-                <div style="font-size:14px;font-weight:700;color:#0f172a;">{saldo_titulo}</div>
-                <div style="margin-top:3px;font-size:13px;line-height:1.55;color:#475569;">{saldo_detalle}</div>
-              </div>
-            </td></tr>
-          </table>
-        </td></tr>
-        <tr><td style="padding:26px 32px 8px;" align="center">
-          <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
-            <tr><td align="center" style="border-radius:12px;background:#2563eb;box-shadow:0 4px 14px rgba(37,99,235,0.32);">
-              <a href="{APP_URL}" style="display:block;padding:16px 28px;font-size:16px;font-weight:800;color:#ffffff;text-decoration:none;border-radius:12px;letter-spacing:-0.2px;">
-                Entrar a mi cuenta →
-              </a>
-            </td></tr>
-          </table>
-          <p style="margin:12px 0 0;font-size:12.5px;color:#94a3b8;">
-            Con tu mismo correo de Google. Sin registrarte de nuevo.
-          </p>
-        </td></tr>
-        <tr><td style="padding:24px 32px 0;">
-          <div style="font-size:11px;font-weight:800;letter-spacing:1.1px;color:#94a3b8;margin-bottom:6px;">YA DISPONIBLE</div>
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{filas_funciones}</table>
-        </td></tr>
-        <tr><td style="padding:22px 32px 30px;">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;border-radius:12px;border:1px solid #eef2f7;">
-            <tr><td style="padding:16px 18px;">
-              <p style="margin:0;font-size:13.5px;line-height:1.6;color:#475569;">
-                <strong style="color:#0f172a;">Un detalle:</strong> si tuviste problemas
-                para entrar en algún momento, prueba de nuevo ahora — los accesos
-                con Google quedaron restablecidos.
-              </p>
-            </td></tr>
-          </table>
-          <p style="margin:18px 0 0;font-size:13.5px;line-height:1.6;color:#475569;">
-            Nos alegra tenerte de vuelta.<br>
-            <strong style="color:#0f172a;">El equipo de Bot DNI</strong>
-          </p>
-        </td></tr>
-        <tr><td style="padding:16px 32px 24px;border-top:1px solid #eef2f7;background:#fafbfc;">
-          <p style="margin:0 0 6px;font-size:11.5px;line-height:1.6;color:#94a3b8;">
-            Recibes este correo porque tienes una cuenta registrada en Bot DNI.
-          </p>
-          <p style="margin:0;font-size:11.5px;line-height:1.6;color:#94a3b8;">
-            ¿No quieres más avisos? Responde con la palabra <strong>BAJA</strong>
-            y eliminamos tu correo de la lista.
-          </p>
-        </td></tr>
-      </table>
-      <p style="margin:18px 0 0;font-size:11px;color:#94a3b8;">
-        Si el botón no abre, copia este enlace:<br>
-        <a href="{APP_URL}" style="color:#2563eb;word-break:break-all;">{APP_URL}</a>
-      </p>
-    </td></tr>
-  </table>
-</body>
-</html>"""
-    return subject, html
+        asunto, html = salida
+    return asunto, html
 
 
 def construir_msg(email: str, subject: str, html: str) -> MIMEMultipart:
-    msg = MIMEMultipart()
-    msg["From"] = f"Bot DNI <{SMTP_USER}>"
+    """MIMEMultipart listo para _send_email_sync (que extrae el HTML)."""
+    msg = MIMEMultipart("alternative")
+    remitente = os.getenv("BREVO_REMITENTE") or SMTP_USER
+    msg["From"] = f"Bot DNI <{remitente}>"
     msg["To"] = email
     msg["Subject"] = Header(subject, "utf-8")
     msg.attach(MIMEText(html, "html", "utf-8"))
     return msg
 
 
-# ── Base de datos ────────────────────────────────────────────────────────────
-def _conectar():
-    return psycopg2.connect(os.getenv("DATABASE_URL"))
-
-
-def asegurar_tabla(con) -> None:
-    cur = con.cursor()
-    cur.execute("""
-        CREATE TABLE IF NOT EXISTS email_log (
-            id SERIAL PRIMARY KEY,
-            email VARCHAR(320) NOT NULL,
-            campaign VARCHAR(80) NOT NULL,
-            estado VARCHAR(20) NOT NULL,
-            error TEXT,
-            enviado_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-            UNIQUE (email, campaign)
-        )
-    """)
-    con.commit()
-
-
-def contar(con) -> dict:
-    """Progreso global de la campaña."""
-    cur = con.cursor()
-    cur.execute("SELECT estado, COUNT(*) FROM email_log WHERE campaign=%s GROUP BY estado", (CAMPAIGN,))
-    por_estado = dict(cur.fetchall())
-    cur.execute("""
-        SELECT COUNT(*) FROM users
-        WHERE email IS NOT NULL AND email <> '' AND email LIKE '%%@%%'
-          AND COALESCE(status,'active') = 'active'
-    """)
-    total = cur.fetchone()[0]
-    ok = por_estado.get("ok", 0)
-    err = por_estado.get("error", 0)
-    return {
-        "total": total,
-        "enviados": ok,
-        "fallidos": err,
-        "pendientes": max(total - ok - err, 0),
-        "porcentaje": round(100 * (ok + err) / total, 1) if total else 0.0,
-    }
-
-
-def _pendientes(con, limite: int) -> list[tuple[str, str, int, bool]]:
-    """Siguientes destinatarios que aún no tienen registro 'ok'."""
-    cur = con.cursor()
-    cur.execute("""
-        SELECT u.email,
-               COALESCE(NULLIF(TRIM(u.full_name),''), '') AS nombre,
-               COALESCE(u.credits, 0) AS creditos,
-               COALESCE(u.is_premium, false) AS es_premium
-        FROM users u
-        WHERE u.email IS NOT NULL AND u.email <> '' AND u.email LIKE '%%@%%'
-          AND COALESCE(u.status,'active') = 'active'
-          AND NOT EXISTS (
-              SELECT 1 FROM email_log l
-              WHERE l.email = u.email AND l.campaign = %s AND l.estado = 'ok'
-          )
-        ORDER BY u.id
-        LIMIT %s
-    """, (CAMPAIGN, limite))
-    return cur.fetchall()
-
-
-def _registrar(con, email: str, estado: str, error: str | None = None) -> None:
-    cur = con.cursor()
-    cur.execute("""
-        INSERT INTO email_log (email, campaign, estado, error)
-        VALUES (%s, %s, %s, %s)
-        ON CONFLICT (email, campaign) DO UPDATE
-        SET estado = EXCLUDED.estado, error = EXCLUDED.error, enviado_at = NOW()
-    """, (email, CAMPAIGN, estado, error))
-    con.commit()
-
-
-# ── Motor del envío ──────────────────────────────────────────────────────────
-BATCH_SIZE = 50      # correos por tanda antes de soltar el proceso
-PAUSA = 5.0          # segundos entre correos (ritmo aceptado por Gmail)
-
-
-async def _bucle_envio() -> None:
-    """Envía en tandas hasta terminar o hasta que se pida parar."""
-    global _estado
-    con = _conectar()
-    asegurar_tabla(con)
-    _estado["iniciado"] = datetime.utcnow().isoformat()
-    _estado["terminado"] = False
-
+# ── Bucle de envío ───────────────────────────────────────────────────────────
+def _correos_enviados_hoy() -> int:
     try:
+        con = _conectar()
+        with con.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM email_log WHERE estado='ok' AND enviado_at::date = CURRENT_DATE")
+            n = cur.fetchone()[0]
+        con.close()
+        return n
+    except Exception:
+        return 0
+
+
+async def _bucle_envio(campaña: str, plantilla: str, segmento: str, pausa: float) -> None:
+    global _estado
+    con = None
+    try:
+        con = _conectar()
+        asegurar_tabla(con)
+        _estado["iniciado"] = datetime.now(timezone.utc).isoformat()
+        _estado["terminado"] = False
+        _estado["motivo_parada"] = None
+
+        tope = LIMITE_BREVO_DIA - MARGEN_SEGURIDAD
         while _estado["corriendo"]:
-            lote = _pendientes(con, BATCH_SIZE)
+            # Cortar si ya se alcanzó el tope diario de Brevo.
+            if _correos_enviados_hoy() >= tope:
+                _estado["motivo_parada"] = (
+                    f"Alcanzado el límite diario ({tope}). Continúa mañana con el mismo botón."
+                )
+                break
+
+            lote = _pendientes(con, campaña, segmento, BATCH_SIZE)
             if not lote:
+                _estado["motivo_parada"] = "No quedan destinatarios pendientes."
                 break
 
             for email, nombre, creditos, premium in lote:
                 if not _estado["corriendo"]:
+                    _estado["motivo_parada"] = "Detenido por el administrador."
                     break
-                subject, html = construir_correo(nombre, creditos, premium)
-                msg = construir_msg(email, subject, html)
+                if _correos_enviados_hoy() >= tope:
+                    _estado["motivo_parada"] = f"Alcanzado el límite diario ({tope})."
+                    _estado["corriendo"] = False
+                    break
+
                 try:
+                    asunto, html = _asunto_html(nombre or "", creditos or 0, bool(premium), plantilla)
+                    msg = construir_msg(email, asunto, html)
                     await asyncio.to_thread(_send_email_sync, msg)
-                    _registrar(con, email, "ok")
+                    _registrar(con, email, campaña, "ok")
                     _estado["enviados"] += 1
                     _estado["ultimo"] = email
                 except Exception as e:
-                    _registrar(con, email, "error", str(e)[:500])
+                    _registrar(con, email, campaña, "error", str(e)[:500])
                     _estado["fallidos"] += 1
-                await asyncio.sleep(PAUSA)
 
-            progreso = contar(con)
-            _estado["total"] = progreso["total"]
+                await asyncio.sleep(max(0.2, pausa))
+
+            _estado["total"] = contar(con, campaña, segmento)["total"]
+    except Exception as e:
+        _estado["motivo_parada"] = f"Error: {e}"
     finally:
-        try:
-            con.close()
-        except Exception:
-            pass
+        if con is not None:
+            try:
+                con.close()
+            except Exception:
+                pass
         _estado["corriendo"] = False
         _estado["terminado"] = True
 
 
-async def iniciar() -> dict:
+# ── API pública ──────────────────────────────────────────────────────────────
+async def iniciar(
+    plantilla: str = "visual",
+    segmento: str = "todos",
+    pausa: float = PAUSA_DEFECTO,
+    campaña: str | None = None,
+) -> dict:
     """Arranca (o reanuda) el envío. Idempotente: si ya corre, no duplica."""
     async with _lock:
         if _estado["corriendo"]:
             return {"ok": False, "mensaje": "Ya hay un envío en curso", **_estado}
 
+        if plantilla not in PLANTILLAS:
+            return {"ok": False, "mensaje": f"Plantilla desconocida: {plantilla}"}
+        if segmento not in SEGMENTOS:
+            return {"ok": False, "mensaje": f"Segmento desconocido: {segmento}"}
+
+        campaña = campaña or f"admin_{plantilla}_{datetime.now().strftime('%Y%m')}"
+
         con = _conectar()
         asegurar_tabla(con)
-        progreso = contar(con)
+        progreso = contar(con, campaña, segmento)
         con.close()
 
         if progreso["pendientes"] == 0:
             return {"ok": False, "mensaje": "No quedan destinatarios pendientes", **progreso}
+
+        # Aviso claro si no hay transporte.
+        if not brevo_client.brevo_configurado() and not (SMTP_USER and os.getenv("SMTP_PASS")):
+            return {"ok": False, "mensaje": "No hay transporte de correo configurado"}
 
         _estado.update({
             "corriendo": True,
@@ -352,22 +330,78 @@ async def iniciar() -> dict:
             "fallidos": 0,
             "total": progreso["total"],
             "ultimo": None,
+            "plantilla": plantilla,
+            "segmento": segmento,
+            "pausa": pausa,
+            "motivo_parada": None,
         })
-        asyncio.create_task(_bucle_envio())
-        return {"ok": True, "mensaje": f"Envío iniciado: {progreso['pendientes']} pendientes", **progreso}
+        asyncio.create_task(_bucle_envio(campaña, plantilla, segmento, pausa))
+        return {
+            "ok": True,
+            "mensaje": f"Envío iniciado: {progreso['pendientes']} pendientes",
+            "campaña": campaña,
+            **progreso,
+        }
+
+
+async def probar(
+    email: str,
+    plantilla: str = "visual",
+    segmento: str = "todos",
+) -> dict:
+    """Envía un solo correo de prueba con datos reales del usuario si existe."""
+    if plantilla not in PLANTILLAS:
+        return {"ok": False, "mensaje": f"Plantilla desconocida: {plantilla}"}
+
+    nombre, creditos, premium = "", 0, False
+    try:
+        con = _conectar()
+        with con.cursor() as cur:
+            cur.execute(
+                "SELECT full_name, credits, is_premium FROM users WHERE email = %s",
+                (email,),
+            )
+            fila = cur.fetchone()
+        con.close()
+        if fila:
+            nombre, creditos, premium = fila[0] or "", fila[1] or 0, bool(fila[2])
+    except Exception:
+        pass
+
+    try:
+        asunto, html = _asunto_html(nombre, creditos, premium, plantilla)
+        msg = construir_msg(email, f"[PRUEBA] {asunto}", html)
+        await asyncio.to_thread(_send_email_sync, msg)
+        return {"ok": True, "mensaje": f"Correo de prueba enviado a {email}"}
+    except Exception as e:
+        return {"ok": False, "mensaje": f"No se pudo enviar: {e}"}
 
 
 async def detener() -> dict:
     _estado["corriendo"] = False
+    _estado["motivo_parada"] = "Detenido por el administrador."
     return {"ok": True, "mensaje": "Detención solicitada; lo enviado queda registrado", **_estado}
 
 
 def estado_actual() -> dict:
+    """Progreso actual + información del transporte."""
+    campaña = f"admin_{_estado.get('plantilla') or 'visual'}_{datetime.now().strftime('%Y%m')}"
     try:
         con = _conectar()
         asegurar_tabla(con)
-        progreso = contar(con)
+        progreso = contar(con, campaña, _estado.get("segmento") or "todos")
         con.close()
-    except Exception as e:
-        return {**_estado, "error": str(e)}
-    return {**progreso, "corriendo": _estado["corriendo"], "ultimo": _estado["ultimo"]}
+    except Exception:
+        progreso = {"total": 0, "enviados": 0, "fallidos": 0, "pendientes": 0}
+
+    hoy = _correos_enviados_hoy()
+    return {
+        **_estado,
+        **progreso,
+        "hoy": hoy,
+        "limite_dia": LIMITE_BREVO_DIA,
+        "restantes_hoy": max(0, LIMITE_BREVO_DIA - hoy),
+        "transporte": "Brevo (API)" if brevo_client.brevo_configurado() else "Gmail (SMTP)",
+        "plantillas": {k: v["etiqueta"] for k, v in PLANTILLAS.items()},
+        "segmentos": SEGMENTOS,
+    }
