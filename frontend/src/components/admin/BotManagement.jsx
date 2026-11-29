@@ -191,7 +191,7 @@ export default function BotManagement() {
                                         <div className="min-w-0">
                                             <div className="flex items-center gap-1">
                                                 <p className="font-black text-sm truncate text-slate-900 dark:text-white tracking-tight">@{bot.username.replace(/^@/, '')}</p>
-                                                <button onClick={() => copyToClipboard(bot.username)} className="p-1 text-slate-300 hover:text-primary opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                                <button onClick={() => copyToClipboard(bot.username)} className="flex size-6 items-center justify-center text-slate-300 opacity-0 transition-opacity hover:text-primary group-hover:opacity-100">
                                                     <span className="material-icons-round text-[14px]">content_copy</span>
                                                 </button>
                                             </div>

@@ -193,7 +193,7 @@ export default function AdminDashboard({ onBackToHome }) {
                     <h2 className="text-base font-bold text-primary dark:text-primary-dark">
                         Admin Panel
                     </h2>
-                    <button onClick={logout} className="p-2 rounded-xl text-red-500 hover:bg-red-50 dark:hover:bg-red-900/10 transition-colors">
+                    <button onClick={logout} className="flex size-9 items-center justify-center rounded-xl text-red-500 transition-colors hover:bg-red-50 dark:hover:bg-red-900/10">
                         <span className="material-icons-round text-xl">logout</span>
                     </button>
                 </div>

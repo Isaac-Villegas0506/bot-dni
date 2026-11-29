@@ -198,7 +198,7 @@ function QRPaymentModal({ plan, method, onClose, onSuccess }) {
                             <p className="text-xs text-slate-500">{plan.name} — S/{parseFloat(plan.price_soles).toFixed(2)}</p>
                         </div>
                     </div>
-                    <button onClick={onClose} className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 transition-colors">
+                    <button onClick={onClose} className="flex size-9 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800">
                         <span className="material-icons-round">close</span>
                     </button>
                 </div>

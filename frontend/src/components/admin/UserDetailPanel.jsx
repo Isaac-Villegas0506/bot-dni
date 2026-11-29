@@ -45,7 +45,7 @@ function CreditHistoryModal({ logs, onClose }) {
                         <span className="material-icons-round text-primary text-[20px]">receipt_long</span>
                         Historial de Créditos
                     </h3>
-                    <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 transition-colors">
+                    <button onClick={onClose} className="flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800">
                         <span className="material-icons-round text-xl">close</span>
                     </button>
                 </div>
@@ -135,7 +135,7 @@ function ManageCreditsModal({ user, onClose, onUpdate }) {
             <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} onClick={e => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 max-h-[85dvh] flex flex-col">
                 <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                     <h3 className="font-bold text-lg flex items-center gap-2 text-slate-900 dark:text-white"><span className="material-icons-round text-primary">settings_suggest</span>Gestionar Créditos</h3>
-                    <button onClick={onClose} className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 transition-colors"><span className="material-icons-round">close</span></button>
+                    <button onClick={onClose} className="flex size-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"><span className="material-icons-round">close</span></button>
                 </div>
                 <div className="p-4 sm:p-6 space-y-6 overflow-y-auto flex-1">
                     <div className="flex p-1 bg-slate-100 dark:bg-slate-800 rounded-2xl">
@@ -264,7 +264,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
 
                 <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
                     <h2 className="text-lg font-bold text-slate-900 dark:text-white">Detalle de Usuario</h2>
-                    <button onClick={onClose} className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 transition-colors">
+                    <button onClick={onClose} className="flex size-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800">
                         <span className="material-icons-round">close</span>
                     </button>
                 </div>
