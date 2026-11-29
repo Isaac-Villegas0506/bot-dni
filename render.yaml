@@ -41,7 +41,7 @@ services:
       # El frontend está en Vercel, no en Render. Sin esto, CORS en
       # producción bloquea todas las peticiones de la SPA.
       - key: ALLOWED_ORIGINS
-        value: "https://bot-dni.vercel.app"
+        value: "https://bot-dni.vercel.app,https://www.infodni.online,https://infodni.online"
       - key: ENFORCE_TURNSTILE
         value: "true"
       - key: TURNSTILE_SECRET_KEY
