@@ -145,16 +145,33 @@ export default function MobileNav() {
                             className="md:hidden fixed inset-0 z-40 bg-slate-900/60 backdrop-blur-sm"
                             style={{ willChange: 'opacity' }}
                         />
-                        {/* Sheet */}
+                        {/* Sheet. Se puede cerrar con el botón X, tocando el
+                            fondo o arrastrando el asa hacia abajo. */}
                         <motion.div
                             initial={{ y: '100%' }}
                             animate={{ y: 0 }}
                             exit={{ y: '100%' }}
                             transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+                            drag="y"
+                            dragDirectionLock
+                            dragConstraints={{ top: 0, bottom: 0 }}
+                            dragElastic={{ top: 0, bottom: 0.5 }}
+                            onDragEnd={(_, info) => {
+                                // Si lo arrastró más de 120 px o con velocidad
+                                // suficiente hacia abajo, se cierra.
+                                if (info.offset.y > 120 || info.velocity.y > 500) {
+                                    setShowMobileMenu(false);
+                                }
+                            }}
                             className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white dark:bg-slate-900 rounded-t-3xl shadow-2xl pb-[env(safe-area-inset-bottom)] h-[90dvh] flex flex-col"
                             style={{ willChange: 'transform' }}
                         >
-                            <div className="flex justify-center pt-4 pb-2 shrink-0">
+                            {/* El asa es la zona de arrastre: así el gesto no
+                                compite con el scroll del contenido. */}
+                            <div
+                                className="flex justify-center pt-4 pb-3 shrink-0 cursor-grab active:cursor-grabbing touch-none"
+                                aria-label="Arrastra hacia abajo para cerrar"
+                            >
                                 <div className="w-16 h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full" />
                             </div>
                             <div className="px-5 pb-4 shrink-0 flex justify-between items-center border-b border-slate-100 dark:border-slate-800 mb-2">

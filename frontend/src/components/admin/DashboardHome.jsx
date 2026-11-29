@@ -32,7 +32,9 @@ export function StatCard({ title, value, icon, color = 'blue' }) {
             whileHover={{ y: -2 }}
             className="bg-white dark:bg-slate-800 p-5 rounded-3xl border-2 border-slate-200 dark:border-slate-700 shadow-sm flex items-center gap-4 hover:shadow-md transition duration-200 group"
         >
-            <div className={`p-3 rounded-xl shrink-0 transition-transform group-hover:scale-110 ${COLOR_MAP[color] || COLOR_MAP.blue}`}>
+            {/* Tamaño fijo, no padding: con `p-3` el flex lo estiraba en
+                vertical y la sombra/borde se veían como un huevo. */}
+            <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl transition-transform group-hover:scale-110 ${COLOR_MAP[color] || COLOR_MAP.blue}`}>
                 <span className="material-icons-round text-2xl">{icon}</span>
             </div>
             <div className="min-w-0 flex-1">
