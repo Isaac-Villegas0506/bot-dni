@@ -6,7 +6,7 @@ export default function AnnouncementModal({ announcement, onClose }) {
     if (!announcement) return null;
 
     return (
-        <Modal isOpen={!!announcement} onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove}>
+        <Modal showCloseButton={false} isOpen={!!announcement} onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove}>
             <ModalCloseButton onClick={onClose} label="Cerrar anuncio" />
 
             <div className="space-y-5 p-5 pt-6">

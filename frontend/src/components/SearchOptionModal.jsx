@@ -11,7 +11,7 @@ export default function SearchOptionModal({ isOpen, onClose, onConfirm, user, ta
     };
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose} size="md" panelClassName="overflow-hidden">
+        <Modal showCloseButton={false} isOpen={isOpen} onClose={onClose} size="md" panelClassName="overflow-hidden">
             <ModalCloseButton onClick={onClose} />
 
             <div className="space-y-5 p-5 pt-6">

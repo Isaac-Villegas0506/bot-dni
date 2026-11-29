@@ -27,7 +27,7 @@ export default function ConfirmationModal({ isOpen, onClose, onConfirm, title, m
     };
 
     return (
-        <Modal isOpen={isOpen} onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove}>
+        <Modal showCloseButton={false} isOpen={isOpen} onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove}>
             <ModalCloseButton onClick={onClose} />
 
             <div className="space-y-5 p-5 pt-6">

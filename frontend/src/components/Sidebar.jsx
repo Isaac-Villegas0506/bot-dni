@@ -4,7 +4,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
-import { toast } from 'sonner';
 
 // ─── Countdown Timer ─────────────────────────────────────────────────────────
 const CountdownTimer = ({ lastSearch }) => {
@@ -49,40 +48,35 @@ const CountdownTimer = ({ lastSearch }) => {
 };
 
 // ─── MenuItem ─────────────────────────────────────────────────────────────────
-function MenuItem({ icon, label, active, onClick, disabled, isNew }) {
+function MenuItem({ icon, label, active, onClick, isNew, disabled }) {
+    // Si la función está desactivada desde el panel admin, no se muestra: antes
+    // aparecía igual con opacidad baja y un candado, así que el usuario veía
+    // opciones que no podía usar (y en móvil no se distinguían hasta tocarlas).
+    if (disabled) return null;
+
     return (
         <button
-            onClick={(e) => {
-                if (disabled) {
-                    e.preventDefault();
-                    toast.info('Esta función está en mantenimiento o deshabilitada temporalmente.');
-                    return;
-                }
-                onClick(e);
-            }}
+            onClick={onClick}
             className={`
                 w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-xl font-medium
                 transition-all duration-150 focus-ring
-                ${disabled
-                    ? 'opacity-60 cursor-not-allowed bg-slate-50/50 dark:bg-slate-800/30 text-slate-400 dark:text-slate-500'
-                    : active
-                        ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                ${active
+                    ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
                 }
             `}
         >
             <div className="flex items-center gap-3 flex-1 min-w-0">
-                <span className={`material-icons-round text-[20px] shrink-0 ${active && !disabled ? 'text-white' : 'text-slate-400'}`}>
+                <span className={`material-icons-round text-[20px] shrink-0 ${active ? 'text-white' : 'text-slate-400'}`}>
                     {icon}
                 </span>
                 <span className="text-sm truncate">{label}</span>
             </div>
-            {isNew && !disabled && (
+            {isNew && (
                 <span className={`text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-black shrink-0 ${active ? 'bg-white/20 text-white' : 'bg-yellow-200/50 dark:bg-yellow-800/50 text-yellow-800 dark:text-yellow-300'}`}>
                     NUEVO
                 </span>
             )}
-            {disabled && <span className="material-icons-round text-[16px] opacity-70 shrink-0">lock</span>}
         </button>
     );
 }

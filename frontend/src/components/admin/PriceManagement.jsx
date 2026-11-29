@@ -163,7 +163,7 @@ function PackageEditModal({ pkg, onClose, onSave, guardando }) {
     const campo = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white';
 
     return (
-        <Modal isOpen onClose={onClose} size="md">
+        <Modal showCloseButton={false} isOpen onClose={onClose} size="md">
             <div className="flex items-start justify-between gap-4 border-b border-slate-100 p-5 dark:border-slate-800">
                 <div className="min-w-0">
                     <h2 className="text-base font-bold text-slate-900 dark:text-white">Editar paquete</h2>

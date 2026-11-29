@@ -3,7 +3,7 @@ import { ModalButton, ModalCloseButton, ModalHeader, ModalSection } from './ui/M
 
 export default function HelpModal({ isOpen, onClose, title, description, details = [] }) {
     return (
-        <Modal isOpen={isOpen} onClose={onClose} size="sm" panelClassName="overflow-hidden">
+        <Modal showCloseButton={false} isOpen={isOpen} onClose={onClose} size="sm" panelClassName="overflow-hidden">
             <ModalCloseButton onClick={onClose} />
 
             <div className="space-y-5 p-5 pt-6">

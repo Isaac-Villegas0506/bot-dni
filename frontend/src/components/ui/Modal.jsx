@@ -26,6 +26,8 @@ const SIZE_MAP = {
  *   closeOnOverlay  boolean (default true)
  *   zIndex          number (default Z_INDEX.modal)
  *   panelClassName  clases extra para el panel
+ *   showCloseButton boolean (default true). Ponlo en false si el contenido
+ *                   ya incluye un ModalCloseButton, para no duplicar la X.
  *   children        contenido. Para a11y completa, dentro coloca un elemento
  *                   con `id` y referencialo desde aria-labelledby (Headless UI
  *                   ya pone aria-labelledby automáticamente si usas DialogTitle).
@@ -38,6 +40,9 @@ export default function Modal({
     closeOnOverlay = true,
     zIndex = Z_INDEX.modal,
     panelClassName = '',
+    // Algunos modales ya colocan su propia X (ModalCloseButton) en el
+    // contenido; con esto se evita que aparezcan dos.
+    showCloseButton = true,
     children,
 }) {
     const sizeCls = SIZE_MAP[size] || SIZE_MAP.md;
@@ -76,6 +81,20 @@ export default function Modal({
                         }
                         ${panelClassName}`}
                 >
+                    {/* Botón de cerrar siempre visible. Antes el Modal no
+                        renderizaba ninguna X (la prop `title` se ignoraba), así
+                        que en modales sin botón propio no había forma de cerrar
+                        salvo con ESC o tocando el fondo. */}
+                    {showCloseButton && onClose && (
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            aria-label="Cerrar"
+                            className="absolute right-2 top-2 z-10 flex size-10 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 focus-ring dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                        >
+                            <span className="material-icons-round text-[20px]">close</span>
+                        </button>
+                    )}
                     {children}
                 </DialogPanel>
             </div>

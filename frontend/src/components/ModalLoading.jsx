@@ -173,7 +173,7 @@ export default function ModalLoading({ loading, showDonation, onClose, onCancel,
 
     return (
         <>
-            <Modal
+            <Modal showCloseButton={false}
                 isOpen={loading || showDonation}
                 onClose={onClose}
                 size="sm"
@@ -306,7 +306,7 @@ export default function ModalLoading({ loading, showDonation, onClose, onCancel,
                 </div>
             </Modal>
 
-            <Modal
+            <Modal showCloseButton={false}
                 isOpen={showQRViewer}
                 onClose={() => setShowQRViewer(false)}
                 size="sm"

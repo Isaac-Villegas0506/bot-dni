@@ -256,7 +256,12 @@ export default function MobileNav() {
                                 <div>
                                     <p className="px-2 mb-2 text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-widest">Servicios</p>
                                     <div className="grid grid-cols-2 gap-2">
-                                        {menuItems.map(item => (
+                                        {/* Solo se muestran las funciones activas: antes
+                                            las desactivadas seguían en la lista y el aviso
+                                            de "no disponible" aparecía al tocarlas. */}
+                                        {menuItems
+                                            .filter(item => !item.featureKey || isFeatureEnabled(item.featureKey))
+                                            .map(item => (
                                             <button
                                                 key={item.id}
                                                 onClick={() => handleMenuClick(item.id, item.featureKey)}

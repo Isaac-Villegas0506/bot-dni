@@ -15,7 +15,7 @@ const STATUS_INFO = {
 // ─── Payment Method Modal ──────────────────────────────────────────────────
 function PaymentMethodModal({ plan, onSelect, onClose }) {
     return (
-        <Modal isOpen onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove}>
+        <Modal showCloseButton={false} isOpen onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove}>
             <ModalCloseButton onClick={onClose} />
             <div className="space-y-5 p-5 pt-6">
                 <ModalHeader
@@ -265,7 +265,7 @@ function QRPaymentModal({ plan, method, onClose, onSuccess }) {
 // ─── Warning Modal ──────────────────────────────────────────────────────────
 function WarningModal({ onConfirm, onClose }) {
     return (
-        <Modal isOpen onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove + 1}>
+        <Modal showCloseButton={false} isOpen onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove + 1}>
             <ModalCloseButton onClick={onClose} />
             <div className="space-y-5 p-5 pt-6">
                 <ModalHeader
