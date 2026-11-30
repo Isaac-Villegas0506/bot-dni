@@ -222,6 +222,21 @@ class BotClient:
         """Ficha C4 Azul — /c4a"""
         return await self._bitx("c4_azul", str(dni))
 
+    # ── Certificados de antecedentes ─────────────────────────────────────
+    # Devuelven los datos del titular en el texto y un PDF con el certificado.
+
+    async def generate_ant_policiales(self, dni) -> dict:
+        """Certificado de Antecedentes Policiales — /antpol"""
+        return await self._bitx("ant_policiales", str(dni))
+
+    async def generate_ant_penales(self, dni) -> dict:
+        """Certificado de Antecedentes Penales — /antpen"""
+        return await self._bitx("ant_penales", str(dni))
+
+    async def generate_ant_judiciales(self, dni) -> dict:
+        """Certificado de Antecedentes Judiciales — /antjud"""
+        return await self._bitx("ant_judiciales", str(dni))
+
     async def generate_c4_inscripcion(self, dni) -> dict:
         """Ficha C4 Inscripción — /c4i"""
         return await self._bitx("c4_inscripcion", str(dni))

@@ -65,6 +65,10 @@ BOT_COMMANDS: dict[str, dict] = {
     # Denuncias
     "denuncias":        {"cmd": "/denuncias",    "timeout": 120, "label": "DENUNCIAS DNI"},
     "denuncias_placa":  {"cmd": "/pladenuncias", "timeout": 120, "label": "DENUNCIAS PLACA"},
+    # Certificados de antecedentes (devuelven un PDF + datos del titular)
+    "ant_policiales":   {"cmd": "/antpol", "timeout": 150, "label": "ANTECEDENTES POLICIALES"},
+    "ant_penales":      {"cmd": "/antpen", "timeout": 150, "label": "ANTECEDENTES PENALES"},
+    "ant_judiciales":   {"cmd": "/antjud", "timeout": 150, "label": "ANTECEDENTES JUDICIALES"},
     # Facial (envía foto, no texto)
     "facial":           {"cmd": "/reco",  "timeout": 150, "label": "REPORTE FACIAL"},
 }
@@ -89,6 +93,10 @@ _FILE_KINDS = {
     "DENUNCIA-":           ("files", "pdf"),
     "PLA-DENUNCIA-":       ("files", "pdf"),
     "REPORTE_FACIAL":      ("files", "pdf"),
+    # Certificados de antecedentes
+    "AntPoliciales_":      ("files", "pdf"),
+    "AntPenales_":         ("files", "pdf"),
+    "AntJudiciales_":      ("files", "pdf"),
     "DNI_Elect_Frontal":   ("images", "png"),
     "DNI_Elect_Reverso":   ("images", "png"),
     "DNI_Virtual_Frontal": ("images", "png"),
