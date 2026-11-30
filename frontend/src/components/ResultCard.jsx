@@ -7,6 +7,7 @@ import AlertModal from './AlertModal';
 import { BackButton } from './ui/ConsultSurface';
 import { getApiUrl } from '../utils/api';
 import { ERRORES_RED } from '../utils/mensajes';
+import { piePromocional, WEB_URL } from '../utils/pdfMarca';
 
 export default function ResultCard({ result: incomingResult, searchType, onOpenDonation, onBack }) {
     const [previewData, setPreviewData] = useState(null);
@@ -180,13 +181,15 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                 y += 13 + lineas.length * 13 + 8;
             }
 
-            // Pie
-            pdf.setFontSize(8);
-            pdf.setTextColor(140);
+            // Pie con la marca y el enlace a la web
+            piePromocional(pdf, { y: H - 56, linea: true });
+            pdf.setFont('helvetica', 'normal');
+            pdf.setFontSize(7);
+            pdf.setTextColor(148, 163, 184);
             pdf.text(
-                `Generado el ${new Date().toLocaleString('es-PE')}`,
+                `Generado el ${new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' })}`,
                 M,
-                H - 24,
+                H - 20,
             );
 
             pdf.save(`dni_${result.documento || 'consulta'}.pdf`);
@@ -348,6 +351,11 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
             pdf.setFontSize(8);
             const now = new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' });
             pdf.text(`Registro Nacional de Identificación y Estado Civil - RENIEC© 2016 ${now}`, pageWidth/2, pageHeight - 12, { align: 'center' });
+            // Enlace de la web, discreto y dentro de la misma barra: este PDF
+            // imita un documento oficial y no admite un bloque publicitario.
+            pdf.setFontSize(6.5);
+            pdf.setTextColor(200, 210, 225);
+            pdf.text(WEB_URL, pageWidth - 12, pageHeight - 12, { align: 'right' });
 
             pdf.save(`C4_PREMIUM_${result.documento}.pdf`);
             setC4Loading(false);
