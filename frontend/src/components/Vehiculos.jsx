@@ -12,6 +12,7 @@ import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { mensajeDeError , ERRORES_CONSULTA} from '../utils/mensajes';
 import PdfViewer from './PdfViewer';
 import { OptionCard } from './ui/ConsultSurface';
+import VehiculoResult from './VehiculoResult';
 
 function parseRecord(rawText) {
   if (!rawText) return [];
@@ -124,8 +125,72 @@ export default function Vehiculos() {
         'Reporte de sanciones',
         'Documento en formato PDF si está disponible'
       ]
+    },
+    {
+      id: 'vehiculo_placa',
+      title: 'Consulta Vehicular',
+      icon: 'directions_car',
+      color: 'bg-sky-700',
+      desc: 'Datos registrales del vehículo por placa',
+      credits: getCost('vehiculo_placa', 2),
+      placeholder: 'Ej: P2G636',
+      helpDesc: 'Consulta los datos de identificación y registro del vehículo en SUNARP ingresando su número de placa.',
+      helpDetails: [
+        'Placa, partida registral y sede',
+        'Prefijo y datos de inscripción',
+        'Imagen referencial de la placa',
+      ]
+    },
+    {
+      id: 'soat',
+      title: 'Certificado SOAT',
+      icon: 'health_and_safety',
+      color: 'bg-emerald-700',
+      desc: 'SOAT vigente del vehículo por placa',
+      credits: getCost('soat', 3),
+      placeholder: 'Ej: P2G636',
+      helpDesc: 'Verifica el Seguro Obligatorio de Accidentes de Tránsito del vehículo: compañía, estado y vigencia de la póliza.',
+      helpDetails: [
+        'Compañía aseguradora y número de póliza',
+        'Estado del SOAT (vigente o vencido)',
+        'Fecha de inicio y fin de cobertura',
+        'Certificado en PDF',
+      ]
+    },
+    {
+      id: 'revitec',
+      title: 'Revisión Técnica',
+      icon: 'fact_check',
+      color: 'bg-amber-700',
+      desc: 'Certificados de revisión técnica del vehículo',
+      credits: getCost('revitec', 3),
+      placeholder: 'Ej: P2G636',
+      helpDesc: 'Historial de revisiones técnicas del vehículo registradas por el Ministerio de Transportes.',
+      helpDetails: [
+        'Todos los certificados disponibles por año',
+        'Imágenes de cada certificado',
+      ]
+    },
+    {
+      id: 'tiveg',
+      title: 'Tarjeta TIVE',
+      icon: 'badge',
+      color: 'bg-indigo-700',
+      desc: 'Tarjeta de identificación vehicular',
+      credits: getCost('tiveg', 3),
+      placeholder: 'Ej: C3M-695',
+      helpDesc: 'Tarjeta de Identificación Vehicular (TIVE): datos técnicos del vehículo y propietarios registrados.',
+      helpDetails: [
+        'Placa, partida y oficina registral',
+        'Marca, modelo, color, motor y serie',
+        'Combustible y datos del propietario',
+        'Documento en PDF',
+      ]
     }
   ], [getCost]);
+
+  // Las consultas de vehículo piden placa; el récord pide DNI.
+  const esConsultaPorPlaca = selectedOption?.id && selectedOption.id !== 'record';
 
   const location = useLocation();
   const hasAutoTriggered = useRef(false);
@@ -193,7 +258,19 @@ export default function Vehiculos() {
 
     try {
       const token = localStorage.getItem('token');
-      const res = await queryFetch('/api/vehiculos/record', {
+
+      // Cada opción tiene su endpoint. 'record' usa el pool gratis; las demás
+      // van a @Bitxdatabot con la placa como argumento.
+      const ENDPOINTS = {
+        record: '/api/vehiculos/record',
+        vehiculo_placa: '/api/vehiculos/placa',
+        soat: '/api/vehiculos/soat',
+        revitec: '/api/vehiculos/revitec',
+        tiveg: '/api/vehiculos/tiveg',
+      };
+      const endpoint = ENDPOINTS[selectedOption.id] || ENDPOINTS.record;
+
+      const res = await queryFetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -207,9 +284,15 @@ export default function Vehiculos() {
         throw new Error(data.detail || 'Error al generar la búsqueda');
       }
 
+      const paths = data.file_paths
+        || (data.file_path ? [data.file_path] : []);
+
       setGeneratedData({
         ...data.data,
-        parsedRecord: parseRecord(data.data.raw_text),
+        archivos: paths,
+        // parseRecord solo aplica al récord vehicular: las demás opciones
+        // traen campos ya estructurados desde el backend.
+        parsedRecord: selectedOption.id === 'record' ? parseRecord(data.data.raw_text) : [],
         queryTarget: finalTargetId,
         queryType: selectedOption.id,
         file_path: data.file_path
@@ -307,6 +390,14 @@ export default function Vehiculos() {
       )}
 
       {view === 'result' && generatedData && (
+        selectedOption?.id !== 'record' ? (
+          <VehiculoResult
+            datos={generatedData}
+            tipo={selectedOption?.id}
+            onBack={handleBackClick}
+            onDownload={() => setHasDownloaded(true)}
+          />
+        ) : (
         <motion.div
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
@@ -393,6 +484,7 @@ export default function Vehiculos() {
             </div>
           </div>
         </motion.div>
+        )
       )}
 
       {/* INPUT MODAL (PORTAL) */}
@@ -421,23 +513,32 @@ export default function Vehiculos() {
                 </div>
 
                 <input
-                  inputMode="numeric"
-                  maxLength={8}
+                  inputMode={esConsultaPorPlaca ? 'text' : 'numeric'}
+                  maxLength={esConsultaPorPlaca ? 8 : 8}
                   placeholder={selectedOption.placeholder}
                   className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border-none ring-1 ring-slate-200 dark:ring-slate-700 focus:ring-2 focus:ring-primary outline-none transition-colors font-mono text-lg text-center mb-6 text-slate-900 dark:text-white uppercase"
                   type="text"
                   value={targetId}
                   onChange={(e) => {
-                    const val = e.target.value.replace(/\D/g, '');
+                    // Placas: letras, números y el guion (C3M-695).
+                    // DNI: solo dígitos.
+                    const val = esConsultaPorPlaca
+                      ? e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '')
+                      : e.target.value.replace(/\D/g, '');
                     setTargetId(val);
-                    if (/^\d{8}$/.test(val)) {
+                    if (esConsultaPorPlaca) {
+                      // Se dispara al completar una placa (ABC123 o C3M-695).
+                      if (/^[A-Z0-9]{3}-?[A-Z0-9]{3}$/.test(val)) handleGenerate(val);
+                    } else if (/^\d{8}$/.test(val)) {
                       handleGenerate(val);
                     }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
-                      const isDni = /^\d{8}$/.test(targetId);
-                      if (isDni) handleGenerate();
+                      const listo = esConsultaPorPlaca
+                        ? /^[A-Z0-9]{3}-?[A-Z0-9]{3}$/.test(targetId)
+                        : /^\d{8}$/.test(targetId);
+                      if (listo) handleGenerate();
                     }
                   }}
                   autoFocus

@@ -196,6 +196,29 @@ class BotClient:
         await self._ensure_connection()
         return await _query_record(self.client, target, _static_dir())
 
+    # ── Vehículos por placa (BitxData) ───────────────────────────────────
+
+    async def query_vehiculo_placa(self, placa: str) -> dict:
+        """Datos registrales del vehículo — /implaca"""
+        return await self._bitx("vehiculo_placa", str(placa).upper())
+
+    async def query_soat(self, placa: str) -> dict:
+        """Certificado SOAT — /soatpdf (devuelve PDF + datos de la póliza)"""
+        return await self._bitx("soat", str(placa).upper())
+
+    async def query_revitec(self, placa: str) -> dict:
+        """
+        Revisión técnica — /revitecpdf
+
+        El bot manda una imagen PNG por cada año de revisión y, al final,
+        un texto con el resumen. El texto puede llegar en varios mensajes.
+        """
+        return await self._bitx("revitec", str(placa).upper())
+
+    async def query_tiveg(self, placa: str) -> dict:
+        """TIVE (tarjeta de identificación vehicular) — /tiveg"""
+        return await self._bitx("tiveg", str(placa).upper())
+
     # ── Métodos PREMIUM (BitxData) ───────────────────────────────────────
 
     async def search_premium_group(self, dni) -> dict:
