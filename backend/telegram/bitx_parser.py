@@ -338,6 +338,11 @@ _FIELD_ALIASES: dict[str, str] = {
     "f_emision":     "fecha_emision",
     "f_inscripcion": "fecha_inscripcion",
     "f_caducidad":   "fecha_caducidad",
+    # La Ñ se pierde al convertir la etiqueta en slug ASCII: "COMPAÑÍA" llega
+    # como "compa_ia". Se mapean las variantes a un nombre usable.
+    "compañia":      "compania",
+    "compa_ia":      "compania",
+    "compania":      "compania",
     "dni":           "documento",
     "documento":     "documento",
     "ap_paterno":    "apellido_paterno",

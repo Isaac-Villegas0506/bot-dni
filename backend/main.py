@@ -2267,6 +2267,119 @@ async def generate_record_api(request: Request, body_data: dict = Body(...), use
 
 # ─── Banners Endpoints ────────────────────────────────────────────────────────
 
+# --- Vehiculos por placa -----------------------------------------------------
+
+import re as _re
+
+# Formato de placa peruana: 3 letras + 3 digitos (ABC123) o el formato antiguo
+# con guion (C3M-695). Se acepta cualquier combinacion alfanumerica de 5-8
+# caracteres con un guion opcional, para no rechazar placas especiales.
+_PLACA_RE = _re.compile(r"^[A-Z0-9]{2,4}-?[A-Z0-9]{2,4}$")
+
+
+def _normalizar_placa(valor: str) -> str:
+    """Mayusculas y sin espacios. Conserva el guion si el usuario lo escribio."""
+    return (valor or "").strip().upper().replace(" ", "")
+
+
+async def _consulta_vehiculo(
+    request: Request,
+    body_data: dict,
+    user: dict,
+    *,
+    opcion: str,
+    metodo: str,
+    etiqueta_log: str,
+):
+    """Logica comun de las consultas de vehiculo por placa."""
+    placa = _normalizar_placa(body_data.get("target") or body_data.get("placa") or "")
+    if not placa:
+        raise HTTPException(status_code=400, detail="Placa requerida")
+    if not _PLACA_RE.match(placa):
+        raise HTTPException(
+            status_code=400,
+            detail=f"La placa '{placa}' no parece valida. Ejemplo: ABC123 o C3M-695.",
+        )
+
+    try:
+        user_id = user["id"]
+        cost = await db.get_cost_for_option(opcion)
+        cost = cost if cost is not None else 2
+
+        es_admin = user.get("role") == "admin"
+        es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
+        if not es_admin and not es_ilimitado:
+            if user.get("credits", 0) < cost:
+                raise HTTPException(status_code=402, detail="Creditos insuficientes")
+
+        res = await getattr(bot_client, metodo)(placa)
+
+        # Se cobra solo si el bot devolvio algo util. _bitx() entrega los
+        # campos planos (placa, partida, sede...), sin clave "data".
+        tiene_campos = any(
+            k not in ("raw_text", "file_path", "file_paths", "image_paths")
+            and not k.startswith("_")
+            and v
+            for k, v in res.items()
+        )
+        if not tiene_campos and not res.get("file_path") and not res.get("file_paths"):
+            raise SinResultadosError(
+                f"No se encontraron datos para la placa {placa}. Verifica el numero."
+            )
+
+        if not es_admin and not es_ilimitado:
+            await db.deduct_credits(user_id, cost)
+
+        await api_log_search(request, user_id, placa, etiqueta_log)
+
+        paths = res.get("file_paths") or ([res["file_path"]] if res.get("file_path") else [])
+        return {
+            "status": "success",
+            "message": "Consulta realizada correctamente",
+            "file_path": res.get("file_path"),
+            "file_paths": paths,
+            "data": {k: v for k, v in res.items() if not k.startswith("_")},
+        }
+
+    except HTTPException:
+        raise
+    except SinResultadosError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        if "UNKNOWN_RESPONSE" in str(e) or "No se encontraron datos" in str(e):
+            raise HTTPException(status_code=404, detail="No se encontraron datos para esa placa.")
+        logger.error(f"Error {etiqueta_log}: {e}")
+        raise internal_server_error()
+
+
+@app.post("/api/vehiculos/placa")
+async def consulta_vehiculo_placa(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Datos registrales del vehiculo (SUNARP) - /implaca"""
+    return await _consulta_vehiculo(request, body_data, user,
+        opcion="vehiculo_placa", metodo="query_vehiculo_placa", etiqueta_log="vehiculo_placa")
+
+
+@app.post("/api/vehiculos/soat")
+async def consulta_soat(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Certificado SOAT del vehiculo - /soatpdf"""
+    return await _consulta_vehiculo(request, body_data, user,
+        opcion="soat", metodo="query_soat", etiqueta_log="vehiculo_soat")
+
+
+@app.post("/api/vehiculos/revitec")
+async def consulta_revitec(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Revision tecnica del vehiculo - /revitecpdf"""
+    return await _consulta_vehiculo(request, body_data, user,
+        opcion="revitec", metodo="query_revitec", etiqueta_log="vehiculo_revitec")
+
+
+@app.post("/api/vehiculos/tiveg")
+async def consulta_tiveg(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """TIVE: tarjeta de identificacion vehicular - /tiveg"""
+    return await _consulta_vehiculo(request, body_data, user,
+        opcion="tiveg", metodo="query_tiveg", etiqueta_log="vehiculo_tiveg")
+
+
 @app.get("/api/banners")
 async def get_banners():
     banners = await db.get_active_banners()

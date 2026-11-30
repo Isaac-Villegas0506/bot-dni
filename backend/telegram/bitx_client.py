@@ -72,6 +72,11 @@ BOT_COMMANDS: dict[str, dict] = {
     # Medidas de protección (SIDPOL): el bot parte la respuesta en varios
     # mensajes cuando hay muchas medidas, con el rango en el encabezado.
     "medidas_proteccion": {"cmd": "/medprotec", "timeout": 180, "label": "SIDPOL MEDIDAS"},
+    # Vehículos
+    "vehiculo_placa":   {"cmd": "/implaca",    "timeout": 150, "label": "SUNARP VEHICULAR"},
+    "soat":             {"cmd": "/soatpdf",    "timeout": 180, "label": "CERTIFICADO SOAT"},
+    "revitec":          {"cmd": "/revitecpdf", "timeout": 210, "label": "REVISION TECNICA"},
+    "tiveg":            {"cmd": "/tiveg",      "timeout": 180, "label": "TIVE VEHICULAR"},
     # Facial (envía foto, no texto)
     "facial":           {"cmd": "/reco",  "timeout": 150, "label": "REPORTE FACIAL"},
 }
@@ -108,6 +113,11 @@ _FILE_KINDS = {
     "AntPoliciales_":      ("files", "pdf"),
     "AntPenales_":         ("files", "pdf"),
     "AntJudiciales_":      ("files", "pdf"),
+    # Vehículos
+    "TIVEG_":              ("files", "pdf"),
+    "SOAT_":               ("files", "pdf"),
+    "REVITEC_":            ("files", "png"),
+    "Placa_Img_":          ("images", "jpg"),
     "DNI_Elect_Frontal":   ("images", "png"),
     "DNI_Elect_Reverso":   ("images", "png"),
     "DNI_Virtual_Frontal": ("images", "png"),
