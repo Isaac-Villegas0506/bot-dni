@@ -341,7 +341,11 @@ export default function Delitos() {
   };
 
   const handleBackClick = () => {
-    if (!hasDownloaded && generatedData?.archivos?.length > 0) {
+    // En medidas el PDF lo genera el frontend, así que `archivos` viene vacío
+    // pero el aviso de "no has descargado" debe salir igual.
+    const tieneAlgoQueDescargar = generatedData?.archivos?.length > 0
+      || (generatedData?.medidas?.length > 0);
+    if (!hasDownloaded && tieneAlgoQueDescargar) {
       setShowExitModal(true);
     } else {
       setView('selection');
@@ -391,6 +395,7 @@ export default function Delitos() {
             <MedidasProteccion
               datos={generatedData}
               onBack={handleBackClick}
+              onDownload={() => setHasDownloaded(true)}
             />
           ) : selectedOption?.id === 'antper' ? (
             <div className="p-1 sm:p-2 flex flex-col items-center relative">
