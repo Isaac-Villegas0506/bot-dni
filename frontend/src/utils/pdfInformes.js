@@ -8,6 +8,8 @@
  * parte de la misma app.
  */
 
+import { piePromocional, ALTO_PIE } from './pdfMarca';
+
 const TINTA = [15, 23, 42];
 const GRIS = [100, 116, 139];
 const GRIS_CLARO = [148, 163, 184];
@@ -46,26 +48,38 @@ function cabecera(doc, titulo, subtitulo) {
     return 108;
 }
 
-/** Pie con fecha y paginación en todas las páginas. */
+/**
+ * Pie de todas las páginas: marca, enlace a la web y paginación.
+ *
+ * Sustituye al pie antiguo, que solo llevaba la fecha. Ahora cada PDF que
+ * genera la web invita a visitar el sitio.
+ */
 function pie(doc) {
     const W = doc.internal.pageSize.getWidth();
     const H = doc.internal.pageSize.getHeight();
     const total = doc.internal.getNumberOfPages();
     const fecha = new Date().toLocaleDateString('es-PE', { timeZone: 'America/Lima' });
+
     for (let p = 1; p <= total; p += 1) {
         doc.setPage(p);
+
+        // Bloque de marca + enlace
+        piePromocional(doc, { y: H - 52, linea: true });
+
+        // Paginación y fecha, debajo del bloque
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(7);
+        doc.setFontSize(6.5);
         doc.setTextColor(...GRIS_CLARO);
-        doc.text(`Bot DNI · ${fecha} · Pág. ${p}/${total}`, M, H - 26);
-        doc.text('Documento informativo', W - M, H - 26, { align: 'right' });
+        doc.text(`Documento informativo · ${fecha} · Pág. ${p}/${total}`, M, H - 16);
     }
 }
 
 /** Salta de página si no cabe `alto` a partir de `y`. */
 function asegurar(doc, y, alto) {
     const H = doc.internal.pageSize.getHeight();
-    if (y + alto > H - 52) {
+    // Se reserva el alto del pie promocional para que el contenido
+    // nunca quede debajo del enlace.
+    if (y + alto > H - ALTO_PIE - 24) {
         doc.addPage();
         return 52;
     }

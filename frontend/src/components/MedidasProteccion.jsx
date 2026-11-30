@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
+import { piePromocional, ALTO_PIE } from '../utils/pdfMarca';
 
 /**
  * Resultado de la consulta SIDPOL MEDIDAS.
@@ -105,7 +106,8 @@ export default function MedidasProteccion({ datos, onBack, onDownload }) {
             medidas.forEach((medida) => {
                 const agresores = medida.agresores || [];
                 const alto = 58 + agresores.length * 40;
-                if (y + alto > H - 70) {
+                // Se reserva el pie promocional para que no se solapen.
+                if (y + alto > H - ALTO_PIE - 24) {
                     doc.addPage();
                     y = 52;
                 }
@@ -154,16 +156,16 @@ export default function MedidasProteccion({ datos, onBack, onDownload }) {
                 y += 12;
             });
 
-            // ── Pie en cada página ──
+            // ── Pie en cada página: marca, enlace y paginación ──
             const paginas = doc.internal.getNumberOfPages();
+            const fecha = new Date().toLocaleDateString('es-PE', { timeZone: 'America/Lima' });
             for (let p = 1; p <= paginas; p += 1) {
                 doc.setPage(p);
-                doc.setFontSize(7);
+                piePromocional(doc, { y: H - 52, linea: true });
+                doc.setFont('helvetica', 'normal');
+                doc.setFontSize(6.5);
                 doc.setTextColor(...GRIS);
-                doc.text(
-                    `Bot DNI · SIDPOL · ${new Date().toLocaleDateString('es-PE', { timeZone: 'America/Lima' })} · Pág. ${p}/${paginas}`,
-                    M, H - 28,
-                );
+                doc.text(`SIDPOL · ${fecha} · Pág. ${p}/${paginas}`, M, H - 16);
             }
 
             doc.save(`medidas_proteccion_${dni}.pdf`);
