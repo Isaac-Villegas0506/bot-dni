@@ -270,24 +270,40 @@ export default function CertificadosPoliciales() {
     }
   };
 
+  /**
+   * Convierte el texto del bot en pares etiqueta → valor.
+   *
+   * El formato real de @Bitxdatabot es:
+   *   • DNI ➮ 72928277
+   *   • NOMBRES ➮ YERFESON ISAAC
+   *
+   * Antes se partía por ":" y no se encontraba nada, así que la ficha salía
+   * vacía aunque el bot hubiera respondido. Ahora se parte por ➮ y se
+   * descartan las líneas de cuenta (CUENTA:, USUARIO:, ID:) y el encabezado.
+   */
   const parseAntecedentesText = (text) => {
     if (!text) return {};
-    const lines = text.split('\n').map(l => l.trim()).filter(l => l);
     const data = {};
-    lines.forEach(line => {
-      if (line.includes(':')) {
-        let [k, ...v] = line.split(':');
-        k = k.replace(/\*/g, '').replace(/_/g, '').trim();
-        let val = v.join(':').replace(/\*/g, '').replace(/_/g, '').trim();
-        
-        // Remove markdown links like [Ivi](tg://user?id=...)
-        val = val.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+    const RUIDO = ['CUENTA', 'USUARIO', 'CRÉDITO', 'CREDITO', 'ID:', 'TOTAL'];
 
-        const key = k.toUpperCase();
-        if (!key.includes('USUARIO') && !key.includes('CRÉDITOS') && !key.includes('CREDITOS') && !key.startsWith('TOTAL')) {
-          data[key] = val;
-        }
-      }
+    text.split('\n').forEach((linea) => {
+      const limpia = linea.trim();
+      if (!limpia) return;
+
+      // Separador del bot: ➮ (U+27AE). Se aceptan variantes por si cambia.
+      const m = limpia.match(/^[•·\-\s]*(.+?)\s*[➮➾➟➡:]\s*(.+)$/);
+      if (!m) return;
+
+      const clave = m[1].replace(/[*_`]/g, '').trim().toUpperCase();
+      let valor = m[2].replace(/[*_`]/g, '').trim();
+      valor = valor.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+
+      if (!clave || !valor) return;
+      if (RUIDO.some((r) => clave.includes(r))) return;
+      // Encabezado del bot: "⟨ #BITX DATA BOT ⟩ ANTECEDENTES POLICIALES"
+      if (clave.startsWith('#') || clave.includes('BITX')) return;
+
+      data[clave] = valor;
     });
     return data;
   };

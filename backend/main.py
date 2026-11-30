@@ -1120,13 +1120,123 @@ async def set_credit_cost(option_id: str, body: CreditCostUpdate, Authorization:
 class DniRequest(BaseModel):
     dni: str
 
+async def _certificado_antecedentes(
+    request: Request,
+    dni_data: dict,
+    user: dict,
+    *,
+    opcion: str,
+    metodo: str,
+    etiqueta_log: str,
+    mensaje_error: str,
+):
+    """
+    Lógica común de los tres certificados de antecedentes.
+
+    El bot (@Bitxdatabot) responde con los datos del titular en texto y un PDF
+    adjunto. Se devuelven ambos: `data` con los campos y `file_path` con el PDF.
+    """
+    dni = (dni_data.get("dni") or "").strip()
+    if not dni:
+        raise HTTPException(status_code=400, detail="DNI requerido")
+    if not dni.isdigit() or len(dni) != 8:
+        raise HTTPException(status_code=400, detail="El DNI debe tener 8 dígitos")
+    check_banned_dni(dni)
+
+    try:
+        user_id = user["id"]
+        cost = await db.get_cost_for_option(opcion)
+        cost = cost if cost is not None else 1
+        eligible, user_credits = await db.check_credits_for_option(user_id, cost)
+        if not eligible:
+            raise HTTPException(
+                402,
+                detail=f"Créditos insuficientes: necesitas {cost} y tienes {user_credits}.",
+            )
+
+        result = await getattr(bot_client, metodo)(dni)
+
+        # `_bitx()` devuelve los campos PLANOS (nombres, apellido_paterno,
+        # file_path...), no dentro de una clave "data". Antes se buscaba en
+        # result["data"], que no existe, y todo daba 404 aunque el bot
+        # respondiera bien.
+        sin_datos = not (
+            result.get("nombres")
+            or result.get("apellido_paterno")
+            or result.get("file_path")
+        )
+        if sin_datos:
+            raise SinResultadosError(
+                f"No se encontró el certificado para el DNI {dni}. "
+                "Verifica que el número esté bien escrito."
+            )
+
+        await db.deduct_credits(user_id, cost)
+        await api_log_search(request, user_id, dni, etiqueta_log)
+
+        # El PDF se devuelve aparte y los datos limpios en `data`, quitando las
+        # claves internas del parser (_root_*, _sections) que el frontend no usa.
+        datos = {k: v for k, v in result.items() if not k.startswith("_")}
+        return {
+            "status": "success",
+            "message": "Certificado generado correctamente",
+            "file_path": result.get("file_path"),
+            "data": datos,
+        }
+    except HTTPException:
+        raise
+    except SinResultadosError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error {etiqueta_log} ({mensaje_error}): {e}")
+        raise internal_server_error()
+
+
+@app.post("/api/policiales/antpol")
+async def generate_antpol_api(
+    request: Request,
+    dni_data: dict = Body(...),
+    user: dict = Depends(get_current_user),
+):
+    """Certificado de Antecedentes Policiales — /antpol"""
+    return await _certificado_antecedentes(
+        request, dni_data, user,
+        opcion="antecedentes_policiales",
+        metodo="generate_ant_policiales",
+        etiqueta_log="antecedentes_policiales",
+        mensaje_error="Antecedentes Policiales",
+    )
+
+
 @app.post("/api/penales/antpen")
-async def generate_antpen_api(request: Request, dni_data: dict = Body(...), user: dict = Depends(get_current_user)):
-    # BitxData (@Bitxdatabot) no ofrece comando de antecedentes penales.
-    # El antiguo proveedor (@Infordata1_bot) dejó de dar servicio el 2026-11-26.
-    raise HTTPException(
-        status_code=503,
-        detail="El certificado de antecedentes penales no está disponible con el proveedor actual.",
+async def generate_antpen_api(
+    request: Request,
+    dni_data: dict = Body(...),
+    user: dict = Depends(get_current_user),
+):
+    """Certificado de Antecedentes Penales — /antpen"""
+    return await _certificado_antecedentes(
+        request, dni_data, user,
+        opcion="antecedentes_penales",
+        metodo="generate_ant_penales",
+        etiqueta_log="antecedentes_penales",
+        mensaje_error="Antecedentes Penales",
+    )
+
+
+@app.post("/api/judiciales/antjud")
+async def generate_antjud_api(
+    request: Request,
+    dni_data: dict = Body(...),
+    user: dict = Depends(get_current_user),
+):
+    """Certificado de Antecedentes Judiciales — /antjud"""
+    return await _certificado_antecedentes(
+        request, dni_data, user,
+        opcion="antecedentes_judiciales",
+        metodo="generate_ant_judiciales",
+        etiqueta_log="antecedentes_judiciales",
+        mensaje_error="Antecedentes Judiciales",
     )
 
 @app.post("/api/delitos/search")
@@ -1161,22 +1271,6 @@ async def search_delitos_api(request: Request, data: dict = Body(...), user: dic
     except Exception as e:
         logger.error(f"Error Delitos API: {e}")
         raise internal_server_error()
-
-@app.post("/api/judiciales/antjud")
-async def generate_antjud_api(request: Request, dni_data: dict = Body(...), user: dict = Depends(get_current_user)):
-    # BitxData (@Bitxdatabot) no ofrece comando de antecedentes judiciales.
-    raise HTTPException(
-        status_code=503,
-        detail="El certificado de antecedentes judiciales no está disponible con el proveedor actual.",
-    )
-
-@app.post("/api/policiales/antpol")
-async def generate_antpol_api(request: Request, dni_data: dict = Body(...), user: dict = Depends(get_current_user)):
-    # BitxData (@Bitxdatabot) no ofrece comando de antecedentes policiales.
-    raise HTTPException(
-        status_code=503,
-        detail="El certificado de antecedentes policiales no está disponible con el proveedor actual.",
-    )
 
 @app.post("/api/facial/search")
 async def search_facial_api(
