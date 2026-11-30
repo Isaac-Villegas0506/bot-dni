@@ -181,16 +181,10 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                 y += 13 + lineas.length * 13 + 8;
             }
 
-            // Pie con la marca y el enlace a la web
-            piePromocional(pdf, { y: H - 56, linea: true });
-            pdf.setFont('helvetica', 'normal');
-            pdf.setFontSize(7);
-            pdf.setTextColor(148, 163, 184);
-            pdf.text(
-                `Generado el ${new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' })}`,
-                M,
-                H - 20,
-            );
+            // Banda de pie con la web en grande
+            piePromocional(pdf, {
+                nota: `Generado el ${new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' })}`,
+            });
 
             pdf.save(`dni_${result.documento || 'consulta'}.pdf`);
         } catch (e) {

@@ -8,7 +8,7 @@
  * parte de la misma app.
  */
 
-import { piePromocional, ALTO_PIE } from './pdfMarca';
+import { cabeceraPromocional, piePromocional, ALTO_PIE } from './pdfMarca';
 
 const TINTA = [15, 23, 42];
 const GRIS = [100, 116, 139];
@@ -24,28 +24,12 @@ async function cargar() {
     return jsPDF;
 }
 
-/** Cabecera oscura con título y subtítulo. Devuelve la Y donde continuar. */
+/**
+ * Cabecera del documento. Usa la banda promocional compartida para que todos
+ * los informes lleven el mismo encabezado con la web destacada.
+ */
 function cabecera(doc, titulo, subtitulo) {
-    const W = doc.internal.pageSize.getWidth();
-    doc.setFillColor(...TINTA);
-    doc.rect(0, 0, W, 88, 'F');
-
-    doc.setTextColor(245, 158, 11);
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
-    doc.text('BOT DNI', M, 32);
-
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(17);
-    doc.text(titulo, M, 56);
-
-    if (subtitulo) {
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9);
-        doc.setTextColor(...GRIS_CLARO);
-        doc.text(subtitulo, M, 72);
-    }
-    return 108;
+    return cabeceraPromocional(doc, titulo, subtitulo);
 }
 
 /**
@@ -64,13 +48,9 @@ function pie(doc) {
         doc.setPage(p);
 
         // Bloque de marca + enlace
-        piePromocional(doc, { y: H - 52, linea: true });
-
-        // Paginación y fecha, debajo del bloque
-        doc.setFont('helvetica', 'normal');
-        doc.setFontSize(6.5);
-        doc.setTextColor(...GRIS_CLARO);
-        doc.text(`Documento informativo · ${fecha} · Pág. ${p}/${total}`, M, H - 16);
+        piePromocional(doc, {
+            nota: `Documento informativo · ${fecha} · Pág. ${p}/${total}`,
+        });
     }
 }
 
@@ -79,7 +59,7 @@ function asegurar(doc, y, alto) {
     const H = doc.internal.pageSize.getHeight();
     // Se reserva el alto del pie promocional para que el contenido
     // nunca quede debajo del enlace.
-    if (y + alto > H - ALTO_PIE - 24) {
+    if (y + alto > H - ALTO_PIE - 8) {
         doc.addPage();
         return 52;
     }
