@@ -69,6 +69,9 @@ BOT_COMMANDS: dict[str, dict] = {
     "ant_policiales":   {"cmd": "/antpol", "timeout": 150, "label": "ANTECEDENTES POLICIALES"},
     "ant_penales":      {"cmd": "/antpen", "timeout": 150, "label": "ANTECEDENTES PENALES"},
     "ant_judiciales":   {"cmd": "/antjud", "timeout": 150, "label": "ANTECEDENTES JUDICIALES"},
+    # Medidas de protección (SIDPOL): el bot parte la respuesta en varios
+    # mensajes cuando hay muchas medidas, con el rango en el encabezado.
+    "medidas_proteccion": {"cmd": "/medprotec", "timeout": 180, "label": "SIDPOL MEDIDAS"},
     # Facial (envía foto, no texto)
     "facial":           {"cmd": "/reco",  "timeout": 150, "label": "REPORTE FACIAL"},
 }
@@ -82,6 +85,14 @@ STABLE_CYCLES = 2
 # Si ya hay archivos pero aún no texto, se espera más: el bot manda los PDF
 # primero y el listado (denuncias, líneas) unos segundos después.
 STABLE_CYCLES_SIN_TEXTO = 6
+
+# Comandos que el bot parte en varios mensajes numerados ("(1-3/4)", "(4-4/4)").
+# Para estos no se corta al recibir el primer texto: se espera hasta que no
+# lleguen mensajes nuevos, o hasta que el conteo de páginas indique el final.
+COMANDOS_PAGINADOS = {"medidas_proteccion"}
+# Ciclos quietos que se toleran en un comando paginado (más alto que el normal:
+# el bot tarda en mandar el segundo mensaje).
+STABLE_CYCLES_PAGINADO = 8
 
 # Prefijos de archivo que devuelve el bot → carpeta destino y extensión
 _FILE_KINDS = {
@@ -321,12 +332,19 @@ async def run_command(
                 #    ("DENUNCIA-...-3.pdf ⟨ #BITX ⟩ ➟ DENUNCIAS (1-3/5)").
                 if texto and "➮" in texto:
                     parsed = parse_bitx_response(texto)
+                    # Comandos paginados: el bot manda varios mensajes con el
+                    # mismo título ("(1-3/4)", "(4-4/4)"). Se concatenan para
+                    # no perder las medidas de las páginas siguientes.
+                    if command_key in COMANDOS_PAGINADOS:
+                        texto_final = f"{texto_final}\n\n{texto}".strip() if texto_final else texto
+                        result.raw_text = texto_final
+                        result.data.update(dict(parsed))
                     # El bot cierra con su propio encabezado. Solo se acepta
                     # si lo trae: un texto suelto sin cabecera pertenece a una
                     # respuesta anterior. No se filtra por DNI porque hay
                     # respuestas que no lo incluyen (/denuncias lista números
                     # de denuncia de 8 cifras y se confundirían con un DNI).
-                    if "_title" in parsed:
+                    elif "_title" in parsed:
                         if not texto_final:
                             texto_final = texto
                             result.raw_text = texto
@@ -363,12 +381,29 @@ async def run_command(
             #   - sin mensajes nuevos durante N ciclos -> terminado. N es mayor
             #     si aún no llegó el texto: en /denuncias el bot manda primero
             #     los PDF (DENUNCIA-*.pdf) y el listado de denuncias después.
-            if texto_final and (result.files or result.photos):
+            paginado = command_key in COMANDOS_PAGINADOS
+
+            # En paginados NO se corta por tener texto: el bot manda la última
+            # página en un segundo mensaje. Se espera a que el conteo "(X-Y/Z)"
+            # indique Y >= Z, o a que pase el margen de quietud.
+            if not paginado and texto_final and (result.files or result.photos):
                 break
+
+            if paginado and texto_final:
+                conteos = re.findall(r"\((\d+)\s*-\s*(\d+)\s*/\s*(\d+)\)", texto_final)
+                if conteos:
+                    _, ultimo, total = (int(x) for x in conteos[-1])
+                    if ultimo >= total:
+                        break
+
             if texto_final or result.files or result.photos:
                 if nuevos == 0:
                     quietos += 1
-                    limite = STABLE_CYCLES if texto_final else STABLE_CYCLES_SIN_TEXTO
+                    if paginado:
+                        # Margen amplio: el bot tarda en enviar el 2.º mensaje.
+                        limite = STABLE_CYCLES_PAGINADO
+                    else:
+                        limite = STABLE_CYCLES if texto_final else STABLE_CYCLES_SIN_TEXTO
                     if quietos >= limite:
                         break
                 else:

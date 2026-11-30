@@ -237,6 +237,22 @@ class BotClient:
         """Certificado de Antecedentes Judiciales — /antjud"""
         return await self._bitx("ant_judiciales", str(dni))
 
+    async def query_medidas_proteccion(self, dni) -> dict:
+        """
+        Medidas de protección (SIDPOL) — /medprotec
+
+        El bot responde con un formato jerárquico (medida → agresores) y lo
+        parte en varios mensajes según la cantidad. El parser plano no sirve
+        aquí, así que se usa medidas_parser para reconstruir la estructura.
+        """
+        result = await self._bitx("medidas_proteccion", str(dni))
+        crudo = result.get("raw_text") or ""
+
+        from telegram.medidas_parser import parse_medidas
+        datos = parse_medidas(crudo)
+        datos["dni_consultado"] = str(dni)
+        return datos
+
     async def generate_c4_inscripcion(self, dni) -> dict:
         """Ficha C4 Inscripción — /c4i"""
         return await self._bitx("c4_inscripcion", str(dni))

@@ -1242,21 +1242,46 @@ async def generate_antjud_api(
 @app.post("/api/delitos/search")
 async def search_delitos_api(request: Request, data: dict = Body(...), user: dict = Depends(get_current_user)):
     target = data.get("target")
-    query_type = data.get("type") # 'dni' or 'placa'
-    if not target or query_type not in ['dni', 'placa', 'antper']:
+    query_type = data.get("type")  # 'dni' | 'placa' | 'antper' | 'medidas'
+    if not target or query_type not in ['dni', 'placa', 'antper', 'medidas']:
         raise HTTPException(status_code=400, detail="Target (dni/placa) y tipo requeridos")
     client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
-    
-    if query_type == 'dni':
-        check_banned_dni(target)
-    
+
+    # El resto de consultas por DNI pasan el filtro de DNI bloqueados.
+    # 'medidas' también, porque es una consulta por documento.
+    if query_type in ('dni', 'medidas'):
+        check_banned_dni(str(target))
+
     try:
         user_id = user['id']
         cost = await db.get_cost_for_option(query_type)
         cost = cost if cost is not None else (1 if query_type == 'antper' else 2)
         eligible, user_credits = await db.check_credits_for_option(user_id, cost)
         if not eligible:
-            raise HTTPException(402, detail="Créditos insuficientes")
+            raise HTTPException(
+                402,
+                detail=f"Créditos insuficientes: necesitas {cost} y tienes {user_credits}.",
+            )
+
+        # ── Medidas de protección (SIDPOL) ────────────────────────────────
+        if query_type == 'medidas':
+            dni_limpio = str(target).strip()
+            if not dni_limpio.isdigit() or len(dni_limpio) != 8:
+                raise HTTPException(400, detail="El DNI debe tener 8 dígitos")
+
+            datos = await bot_client.query_medidas_proteccion(dni_limpio)
+            if not datos.get("medidas"):
+                raise SinResultadosError(
+                    f"No se encontraron medidas de protección para el DNI {dni_limpio}."
+                )
+
+            await db.deduct_credits(user_id, cost)
+            await api_log_search(request, user_id, dni_limpio, 'delitos_medidas')
+            return {
+                "status": "success",
+                "message": "Medidas de protección consultadas correctamente",
+                "data": datos,
+            }
 
         result = await bot_client.query_delitos(query_type, target)
         await db.deduct_credits(user_id, cost)
@@ -1266,6 +1291,8 @@ async def search_delitos_api(request: Request, data: dict = Body(...), user: dic
             "message": "Denuncias consultadas correctamente",
             "data": result
         }
+    except HTTPException:
+        raise
     except SinResultadosError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:

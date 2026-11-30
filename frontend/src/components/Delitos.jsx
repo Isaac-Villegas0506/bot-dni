@@ -12,6 +12,7 @@ import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { mensajeDeError , ERRORES_CONSULTA} from '../utils/mensajes';
 import PdfViewer from './PdfViewer';
 import { OptionCard } from './ui/ConsultSurface';
+import MedidasProteccion from './MedidasProteccion';
 
 /**
  * Parser de denuncias para el formato de BitxData:
@@ -170,6 +171,23 @@ export default function Delitos() {
         'Fechas y jurisdicciones',
         'Formato de denuncias completas'
       ]
+    },
+    {
+      id: 'medidas',
+      title: 'Medidas de Protección',
+      icon: 'shield',
+      color: 'bg-violet-800',
+      desc: 'Medidas de protección judicial registradas en SIDPOL',
+      credits: getCost('medidas', 2),
+      placeholder: 'Ej: 74733022',
+      helpDesc:
+        'Consulta el historial de medidas de protección dictadas por un juez y registradas en el sistema SIDPOL de la Policía Nacional del Perú.',
+      helpDetails: [
+        'Rol de la persona: víctima protegida o agresor denunciado',
+        'Tipo de restricción ordenada por el juez',
+        'Número de expediente, juzgado y comisaría a cargo',
+        'Datos de los agresores vinculados a cada medida',
+      ],
     }
   ], [getCost]);
 
@@ -201,7 +219,9 @@ export default function Delitos() {
       isOpen: true,
       title: opt.title,
       description: opt.helpDesc,
-      details: opt.helpDetails
+      details: opt.helpDetails,
+      // Aviso adicional (p. ej. la nota de confidencialidad de SIDPOL).
+      note: opt.helpNote,
     });
   };
 
@@ -367,7 +387,12 @@ export default function Delitos() {
           animate={{ opacity: 1, scale: 1 }}
           className={selectedOption?.id === 'antper' ? "w-full max-w-3xl relative" : "w-full max-w-5xl"}
         >
-          {selectedOption?.id === 'antper' ? (
+          {selectedOption?.id === 'medidas' ? (
+            <MedidasProteccion
+              datos={generatedData}
+              onBack={handleBackClick}
+            />
+          ) : selectedOption?.id === 'antper' ? (
             <div className="p-1 sm:p-2 flex flex-col items-center relative">
               {/* Back button (Arrow) */}
               <button
