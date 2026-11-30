@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { piePromocional, ALTO_PIE } from '../utils/pdfMarca';
+import { cabeceraPromocional, piePromocional, ALTO_PIE } from '../utils/pdfMarca';
 
 /**
  * Resultado de la consulta SIDPOL MEDIDAS.
@@ -70,21 +70,12 @@ export default function MedidasProteccion({ datos, onBack, onDownload }) {
             const H = doc.internal.pageSize.getHeight();
             let y = 0;
 
-            // ── Cabecera ──
-            doc.setFillColor(...TINTA);
-            doc.rect(0, 0, W, 92, 'F');
-            doc.setTextColor(245, 158, 11);
-            doc.setFont('helvetica', 'bold');
-            doc.setFontSize(9);
-            doc.text('BOT DNI', M, 34);
-            doc.setTextColor(255, 255, 255);
-            doc.setFontSize(18);
-            doc.text('Medidas de Protección', M, 60);
-            doc.setFont('helvetica', 'normal');
-            doc.setFontSize(9);
-            doc.setTextColor(148, 163, 184);
-            doc.text(`SIDPOL · DNI ${dni} · ${medidas.length} de ${total} medidas`, M, 76);
-            y = 118;
+            // ── Cabecera promocional (con la web destacada) ──
+            y = cabeceraPromocional(
+                doc,
+                'Medidas de Protección',
+                `SIDPOL · DNI ${dni} · ${medidas.length} de ${total} medidas`,
+            );
 
             // ── Resumen ──
             doc.setFillColor(248, 250, 252);
@@ -161,11 +152,9 @@ export default function MedidasProteccion({ datos, onBack, onDownload }) {
             const fecha = new Date().toLocaleDateString('es-PE', { timeZone: 'America/Lima' });
             for (let p = 1; p <= paginas; p += 1) {
                 doc.setPage(p);
-                piePromocional(doc, { y: H - 52, linea: true });
-                doc.setFont('helvetica', 'normal');
-                doc.setFontSize(6.5);
-                doc.setTextColor(...GRIS);
-                doc.text(`SIDPOL · ${fecha} · Pág. ${p}/${paginas}`, M, H - 16);
+                piePromocional(doc, {
+                    nota: `SIDPOL · ${fecha} · Pág. ${p}/${paginas}`,
+                });
             }
 
             doc.save(`medidas_proteccion_${dni}.pdf`);
