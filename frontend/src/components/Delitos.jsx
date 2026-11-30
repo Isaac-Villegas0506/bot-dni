@@ -305,7 +305,7 @@ export default function Delitos() {
 
   useEffect(() => {
     if (hasAutoTriggered.current && selectedOption && targetId && view === 'selection') {
-      const isDniValid = (selectedOption.id === 'dni' || selectedOption.id === 'antper') && targetId.length === 8;
+      const isDniValid = (selectedOption.id === 'dni' || selectedOption.id === 'antper' || selectedOption.id === 'medidas') && targetId.length === 8;
       const isPlacaValid = selectedOption.id === 'placa' && /^[A-Z0-9]{6}$/i.test(targetId);
       if (isDniValid || isPlacaValid) {
         handleGenerate(targetId);
@@ -570,7 +570,7 @@ export default function Delitos() {
                   onChange={(e) => {
                     const val = e.target.value.toUpperCase();
                     setTargetId(val);
-                    const isDniValid = (selectedOption.id === 'dni' || selectedOption.id === 'antper') && val.length === 8;
+                    const isDniValid = (selectedOption.id === 'dni' || selectedOption.id === 'antper' || selectedOption.id === 'medidas') && val.length === 8;
                     const isPlacaValid = selectedOption.id === 'placa' && /^[A-Z0-9]{6}$/i.test(val);
                     if (isDniValid || isPlacaValid) {
                       handleGenerate(val);
@@ -578,7 +578,7 @@ export default function Delitos() {
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
-                      const isDniValid = selectedOption.id === 'dni' && targetId.length === 8;
+                      const isDniValid = (selectedOption.id === 'dni' || selectedOption.id === 'medidas') && targetId.length === 8;
                       const isPlacaValid = selectedOption.id === 'placa' && /^[A-Z0-9]{6}$/i.test(targetId);
                       if (isDniValid || isPlacaValid) handleGenerate();
                     }
