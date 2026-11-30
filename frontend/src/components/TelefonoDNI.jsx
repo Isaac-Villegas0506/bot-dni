@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import { queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { mensajeDeError , ERRORES_CONSULTA, ERRORES_RED} from '../utils/mensajes';
 import { OptionCard } from './ui/ConsultSurface';
+import { pdfTelefonia } from '../utils/pdfInformes';
 
 // ─── Option definitions ───────────────────────────────────────────────────────
 const TELEFONO_OPTIONS = [
@@ -260,36 +261,7 @@ function groupByOperator(entries) {
 }
 
 // ─── TXT content builder ──────────────────────────────────────────────────────
-function buildTxt(dni, groups) {
-  const SEP = '='.repeat(50);
-  const lines = [`TELÉFONOS - DNI ${dni}`, SEP, ''];
-  for (const g of groups) {
-    lines.push(g.operator + ':', '-'.repeat(30));
-    for (const e of g.entries) {
-      if (e.telefono) lines.push(`TELÉFONO: ${e.telefono}`);
-      if (e.operador) lines.push(`OPERADOR: ${e.operador}`);
-      if (e.plan) lines.push(`PLAN: ${e.plan}`);
-      if (e.periodo) lines.push(`PERIODO: ${e.periodo}`);
-      if (e.correo) lines.push(`CORREO: ${e.correo || '—'}`);
-      lines.push('');
-    }
-  }
-  lines.push('', SEP, '');
-  return lines.join('\n');
-}
 
-function downloadTxt(dni, groups) {
-  const content = buildTxt(dni, groups);
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `telefonos_${dni}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
 
 // ─── Parse raw bot text for /telp responses ────────────────────────────────
 // Bot format per block:
@@ -349,38 +321,7 @@ function parseTelpResponse(rawText) {
   return entries;
 }
 
-function buildTxtTelp(phone, groups) {
-  const SEP = '='.repeat(50);
-  const lines = [`INFORMACIÓN DE LÍNEA: ${phone}`, SEP, ''];
-  for (const g of groups) {
-    lines.push(g.operator + ':', '-'.repeat(30));
-    for (const e of g.entries) {
-      if (e.numero) lines.push(`NÚMERO: ${e.numero}`);
-      if (e.titular) lines.push(`TITULAR: ${e.titular}`);
-      if (e.dni) lines.push(`DNI: ${e.dni}`);
-      if (e.operador) lines.push(`OPERADOR: ${e.operador}`);
-      if (e.plan) lines.push(`PLAN: ${e.plan}`);
-      if (e.periodo) lines.push(`PERIODO: ${e.periodo}`);
-      if (e.correo) lines.push(`CORREO: ${e.correo}`);
-      lines.push('');
-    }
-  }
-  lines.push('', SEP, '');
-  return lines.join('\n');
-}
 
-function downloadTxtTelp(phone, groups) {
-  const content = buildTxtTelp(phone, groups);
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `telp_${phone}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
 
 // ─── Parse raw bot text for /cel responses (Consulta Titular) ────────────────
 // Bot format:
@@ -398,35 +339,7 @@ function parseCelResponse(rawText) {
   return parseTelpUnified(rawText);
 }
 
-function buildTxtTitular(phone, entries) {
-  const SEP = '='.repeat(50);
-  const lines = [`CONSULTA TITULAR: ${phone}`, SEP, ''];
-  for (const e of entries) {
-    if (e.operador) lines.push(`OPERADORA: ${e.operador}`);
-    if (e.titular) lines.push(`TITULAR: ${e.titular}`);
-    if (e.dni) lines.push(`DNI: ${e.dni}`);
-    if (e.telefono) lines.push(`TELÉFONO: ${e.telefono}`);
-    if (e.plan) lines.push(`PLAN: ${e.plan}`);
-    if (e.periodo) lines.push(`PERÍODO: ${e.periodo}`);
-    if (e.correo) lines.push(`CORREO: ${e.correo}`);
-    lines.push('');
-  }
-  lines.push('', SEP, '');
-  return lines.join('\n');
-}
 
-function downloadTxtTitular(phone, entries) {
-  const content = buildTxtTitular(phone, entries);
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `titular_${phone}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
 
 // ErrorModal removed in favor of standardized AlertModal
 
@@ -575,8 +488,19 @@ function NumerosResult({ dni, rawText, numeros, onBack }) {
     }
   };
 
-  const handleDownload = () => {
-    downloadTxt(dni, groups);
+  const handleDownload = async () => {
+    // El TXT del bot se transforma en PDF con el mismo diseno que el resto.
+    const lineas = groups.flatMap((g) => (g.entries || []).map((e) => ({
+      telefono: e.telefono,
+      operador: e.operador || g.operator,
+      periodo: e.periodo,
+      estado: e.plan,
+    })));
+    await pdfTelefonia({
+      titulo: 'Números de un DNI',
+      consulta: `DNI ${dni}`,
+      numeros: lineas,
+    });
     setHasDownloaded(true);
   };
 
@@ -662,7 +586,7 @@ function NumerosResult({ dni, rawText, numeros, onBack }) {
               className="mt-4 w-full py-3 rounded-lg bg-blue-600 text-white font-bold hover:bg-blue-700 transition-colors flex items-center justify-center gap-2"
             >
               <span className="material-icons-round">download</span>
-              Descargar telefonos_{dni}.txt
+              Descargar en PDF
             </button>
           </div>
 
@@ -765,8 +689,19 @@ function InfoLineaResult({ phone, rawText, onBack }) {
     }
   };
 
-  const handleDownload = () => {
-    downloadTxtTelp(phone, groups);
+  const handleDownload = async () => {
+    const filas = groups.flatMap((g) => (g.entries || []).map((e) => [
+      { etiqueta: 'Teléfono', valor: e.telefono || phone },
+      { etiqueta: 'Titular', valor: e.titular },
+      { etiqueta: 'DNI', valor: e.dni },
+      { etiqueta: 'Operador', valor: e.operador || g.operator },
+      { etiqueta: 'Plan', valor: e.plan },
+    ]))[0] || [{ etiqueta: 'Teléfono', valor: phone }];
+    await pdfTelefonia({
+      titulo: 'Titular de la Línea',
+      consulta: phone,
+      filas,
+    });
     setHasDownloaded(true);
   };
 
@@ -1011,30 +946,7 @@ function AuthRequiredModal({ onClose }) {
   );
 }
 
-function buildTxtVerificador(data) {
-  const SEP = '='.repeat(50);
-  const lines = [`VERIFICADOR DE OPERADORA`, SEP, ''];
-  if (data.telefono) lines.push(`TELÉFONO: ${data.telefono}`);
-  if (data.operador) lines.push(`OPERADOR: ${data.operador}`);
-  if (data.empresa) lines.push(`EMPRESA: ${data.empresa}`);
-  if (data.ruc) lines.push(`RUC: ${data.ruc}`);
-  if (data.fecha) lines.push(`FECHA: ${data.fecha}`);
-  lines.push('', SEP, '');
-  return lines.join('\n');
-}
 
-function downloadTxtVerificador(data) {
-  const content = buildTxtVerificador(data);
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `operadora_${data.telefono}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-}
 
 // ─── VerificadorResult component ──────────────────────────────────────────────
 function VerificadorResult({ data, onBack }) {
@@ -1060,8 +972,18 @@ function VerificadorResult({ data, onBack }) {
     }
   };
 
-  const handleDownload = () => {
-    downloadTxtVerificador(data);
+  const handleDownload = async () => {
+    await pdfTelefonia({
+      titulo: 'Verificador de Operadora',
+      consulta: data.telefono || '',
+      filas: [
+        { etiqueta: 'Teléfono', valor: data.telefono },
+        { etiqueta: 'Operador', valor: data.operador },
+        { etiqueta: 'Empresa', valor: data.empresa },
+        { etiqueta: 'RUC', valor: data.ruc },
+        { etiqueta: 'Fecha', valor: data.fecha },
+      ],
+    });
     setHasDownloaded(true);
   };
 
@@ -1124,7 +1046,7 @@ function VerificadorResult({ data, onBack }) {
             className="w-full py-3 rounded-lg bg-amber-500 text-white font-bold hover:bg-amber-600 transition-colors flex items-center justify-center gap-2 mb-3"
           >
             <span className="material-icons-round">download</span>
-            Descargar operadora_{data.telefono}.txt
+            Descargar en PDF
           </button>
 
           {/* Back button */}
@@ -1208,8 +1130,19 @@ function TitularResult({ phone, rawText, onBack }) {
     }
   };
 
-  const handleDownload = () => {
-    downloadTxtTitular(phone, entries);
+  const handleDownload = async () => {
+    const filas = (entries || []).flatMap((e) => [
+      { etiqueta: 'Consulta', valor: phone },
+      { etiqueta: 'Operadora', valor: e.operadora || e.operador },
+      { etiqueta: 'Titular', valor: e.titular },
+      { etiqueta: 'DNI', valor: e.dni },
+      { etiqueta: 'Teléfono', valor: e.telefono },
+    ]).slice(0, 5);
+    await pdfTelefonia({
+      titulo: 'Consulta Titular del Número',
+      consulta: phone,
+      filas: filas.length ? filas : [{ etiqueta: 'Teléfono', valor: phone }],
+    });
     setHasDownloaded(true);
   };
 
