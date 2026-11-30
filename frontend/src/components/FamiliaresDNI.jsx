@@ -12,6 +12,7 @@ import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { mensajeDeError , ERRORES_CONSULTA, ERRORES_RED} from '../utils/mensajes';
 import PdfViewer from './PdfViewer';
 import { OptionCard } from './ui/ConsultSurface';
+import { pdfHogar } from '../utils/pdfInformes';
 
 // ─── option definitions (PDF first, Texto second) ───────────────────────────
 const options = [
@@ -240,45 +241,7 @@ function groupFamiliares(familiares) {
 }
 
 // ─── Generate TXT content for download (hierarchical) ────────────────────────
-function buildTxt(dni, { titular, familiares }) {
-  const SEP = '='.repeat(50);
-  const lines = ['ÁRBOL GENEALÓGICO', SEP, ''];
 
-  const personBlock = (p, role) => {
-    lines.push(`${role}:`);
-    if (p.nombres) lines.push(`NOMBRES: ${p.nombres}`);
-    if (p.apellidos) lines.push(`APELLIDOS: ${p.apellidos}`);
-    if (p.dni) lines.push(`DNI: ${p.dni}`);
-    if (p.edad) lines.push(`EDAD: ${p.edad}`);
-    if (p.genero) lines.push(`GÉNERO: ${p.genero}`);
-    if (p.fnac) lines.push(`FECHA NAC: ${p.fnac}`);
-    if (p.verificacion) lines.push(`VERIFICACIÓN: ${p.verificacion}`);
-    if (p.relacion && !p.is_titular) lines.push(`RELACIÓN: ${p.relacion}`);
-    lines.push('');
-  };
-
-  if (titular) personBlock(titular, 'TITULAR');
-
-  const groups = groupFamiliares(familiares);
-  for (const g of groups) {
-    lines.push(g.label.toUpperCase() + ':', '-'.repeat(30));
-    for (const p of g.persons) personBlock(p, 'FAMILIAR');
-  }
-  return lines.join('\n');
-}
-
-function downloadTxtFile(dni, parsed) {
-  const content = buildTxt(dni, parsed);
-  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `familiares_${dni}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 200);
-}
 
 // ─── force-download blob helper ───────────────────────────────────────────────
 async function forceDownload(url, filename) {
@@ -374,6 +337,7 @@ export default function FamiliaresDNI() {
     return saved ? JSON.parse(saved) : null;
   });
   const [hasDownloaded, setHasDownloaded] = useState(false);
+  const [descargando, setDescargando] = useState(false);
 
   useEffect(() => {
     sessionStorage.setItem('familiares_view', view);
@@ -819,18 +783,29 @@ export default function FamiliaresDNI() {
                 <div className="mt-6 flex flex-col items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700/50 dark:bg-slate-800/50">
                   <button
                     onClick={async () => {
-                      if (generatedData.file_path) {
-                        const filename = `Reporte_Hogar_${generatedData.dni}.txt`;
-                        await forceDownload(getApiUrl(generatedData.file_path), filename);
-                      } else {
-                        downloadTxtFile(generatedData.dni, generatedData.parsed);
+                      // PDF generado en el navegador: el reporte del hogar
+                      // llega como TXT desde el bot, pero al usuario le sirve
+                      // más un PDF con el mismo diseño que el resto.
+                      setDescargando(true);
+                      try {
+                        await pdfHogar({
+                          dni: generatedData.dni,
+                          vivienda: generatedData.vivienda,
+                          integrantes: generatedData.parsed?.familiares || [],
+                          familiares: generatedData.parsed?.familiares || [],
+                        });
+                        setHasDownloaded(true);
+                      } finally {
+                        setDescargando(false);
                       }
-                      setHasDownloaded(true);
                     }}
-                    className="btn-primary-minimal w-full px-4 text-sm"
+                    disabled={descargando}
+                    className="btn-primary-minimal w-full px-4 text-sm disabled:opacity-60"
                   >
-                    <span className="material-icons-round text-xl" aria-hidden="true">download</span>
-                    <span>Descargar reporte completo (.txt)</span>
+                    <span className={`material-icons-round text-xl ${descargando ? 'animate-spin' : ''}`} aria-hidden="true">
+                      {descargando ? 'sync' : 'download'}
+                    </span>
+                    <span>{descargando ? 'Generando PDF…' : 'Descargar reporte en PDF'}</span>
                   </button>
                   <p className="flex items-center gap-1.5 text-center text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     <span className="material-icons-round text-sm" aria-hidden="true">info</span>
