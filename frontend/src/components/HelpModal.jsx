@@ -1,7 +1,13 @@
 import Modal from './ui/Modal';
 import { ModalButton, ModalCloseButton, ModalHeader, ModalSection } from './ui/ModalElements';
 
-export default function HelpModal({ isOpen, onClose, title, description, details = [] }) {
+/**
+ * Modal de ayuda de una consulta.
+ *
+ * `note` es un aviso adicional que se muestra destacado al final. Se usa, por
+ * ejemplo, para la nota de confidencialidad de las medidas de protección.
+ */
+export default function HelpModal({ isOpen, onClose, title, description, details = [], note }) {
     return (
         <Modal showCloseButton={false} isOpen={isOpen} onClose={onClose} size="sm" panelClassName="overflow-hidden">
             <ModalCloseButton onClick={onClose} />
@@ -28,6 +34,17 @@ export default function HelpModal({ isOpen, onClose, title, description, details
                             ))}
                         </ul>
                     </ModalSection>
+                )}
+
+                {note && (
+                    <div className="flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 dark:border-amber-900/40 dark:bg-amber-950/20">
+                        <span className="material-icons-round mt-0.5 shrink-0 text-[16px] text-amber-600 dark:text-amber-400">
+                            warning
+                        </span>
+                        <p className="text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
+                            {note}
+                        </p>
+                    </div>
                 )}
 
                 <ModalButton onClick={onClose} className="w-full">
