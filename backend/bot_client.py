@@ -219,6 +219,32 @@ class BotClient:
         """TIVE (tarjeta de identificación vehicular) — /tiveg"""
         return await self._bitx("tiveg", str(placa).upper())
 
+    # ── Requisitorias y actas ────────────────────────────────────────────
+
+    async def query_requisitorias(self, dni: str) -> dict:
+        """Requisitorias PNP — /rq (devuelve PDF + estado de la consulta)"""
+        return await self._bitx("requisitorias", str(dni))
+
+    async def query_acta_nacimiento(self, dni: str) -> dict:
+        """Acta de nacimiento — /actana <dni>"""
+        return await self._bitx("acta_nacimiento", str(dni))
+
+    async def query_acta_defuncion(self, dni: str, fecha: str) -> dict:
+        """
+        Acta de defunción — /actdef <dni> <DD-MM-AAAA>
+
+        El bot exige la fecha del acta en formato DD-MM-AAAA.
+        """
+        return await self._bitx("acta_defuncion", f"{dni} {fecha}")
+
+    async def query_acta_matrimonio(self, dni_ella: str, dni_el: str, fecha: str) -> dict:
+        """
+        Acta de matrimonio — /actmat <dni_ella> <dni_el> <DD-MM-AAAA>
+
+        El bot pide primero el DNI de ella y luego el de él.
+        """
+        return await self._bitx("acta_matrimonio", f"{dni_ella} {dni_el} {fecha}")
+
     # ── Métodos PREMIUM (BitxData) ───────────────────────────────────────
 
     async def search_premium_group(self, dni) -> dict:

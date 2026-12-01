@@ -32,6 +32,7 @@ const TelefonoPage = lazy(() => import('./pages/Telefono'));
 const PolicialesPage = lazy(() => import('./pages/Policiales'));
 const DelitosPage = lazy(() => import('./components/Delitos'));
 const FiscaliaPage = lazy(() => import('./components/Fiscalia'));
+const ActasPage = lazy(() => import('./components/Actas'));
 const VehiculosPage = lazy(() => import('./pages/Vehiculos'));
 const AdminPage = lazy(() => import('./pages/Admin'));
 const TermsPage = lazy(() => import('./pages/Terms'));
@@ -162,6 +163,7 @@ export default function App() {
                         <Route path="/policiales" element={<PolicialesPage />} />
                         <Route path="/delitos" element={<DelitosPage />} />
                         <Route path="/fiscalia" element={<FiscaliaPage />} />
+              <Route path="/actas" element={<ActasPage />} />
                         <Route path="/vehiculos" element={<VehiculosPage />} />
                         <Route path="/admin" element={<RequireAdmin><AdminPage /></RequireAdmin>} />
                         <Route path="/terminos" element={<TermsPage />} />
