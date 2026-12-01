@@ -35,6 +35,8 @@ export default function SearchInputModal({
     fields,
     submitLabel = 'Buscar',
     hint,
+    extra,
+    maxWidth = 'max-w-sm',
     zIndex = 100,
 }) {
     const primerCampo = useRef(null);
@@ -72,7 +74,7 @@ export default function SearchInputModal({
                         animate={{ scale: 1, opacity: 1 }}
                         exit={{ scale: 0.94, opacity: 0 }}
                         transition={{ duration: 0.16 }}
-                        className="relative z-10 w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+                        className={`relative z-10 w-full ${maxWidth} max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900`}
                     >
                         {/* Cabecera: icono de la tarjeta + título + cerrar */}
                         <div className="mb-5 flex items-start gap-3">
@@ -117,6 +119,8 @@ export default function SearchInputModal({
                                     />
                                 </label>
                             ))}
+
+                            {extra}
 
                             {hint && (
                                 <p className="text-[11px] leading-relaxed text-slate-400">{hint}</p>

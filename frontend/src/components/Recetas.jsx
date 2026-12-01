@@ -8,6 +8,8 @@ import { getApiUrl } from '../utils/api';
 import { ERRORES_CONSULTA, mensajeDeError } from '../utils/mensajes';
 import { OptionCard } from './ui/ConsultSurface';
 import SearchInputModal from './ui/SearchInputModal';
+import ListaMedicamentos from './ui/ListaMedicamentos';
+import { unirMedicamentos } from './ui/medicamentos';
 import HelpModal from './HelpModal';
 import AlertModal from './AlertModal';
 import PdfViewer from './PdfViewer';
@@ -33,7 +35,7 @@ const OPCIONES = [
         color: 'bg-emerald-600 text-white',
         desc: 'Genera una receta digital de EsSalud',
         endpoint: '/api/recetas/essalud',
-        campos: ['nombre', 'dni', 'edad', 'medicamentos'],
+        campos: ['nombre', 'dni', 'edad'],
         helpDesc: 'Genera una receta médica digital de EsSalud con los datos del paciente y los medicamentos indicados.',
         helpDetails: [
             'Nombre completo del paciente',
@@ -49,7 +51,7 @@ const OPCIONES = [
         color: 'bg-sky-600 text-white',
         desc: 'Genera una receta digital del MINSA',
         endpoint: '/api/recetas/minsa',
-        campos: ['nombre', 'dni', 'edad', 'medicamentos'],
+        campos: ['nombre', 'dni', 'edad'],
         helpDesc: 'Genera una receta médica digital del Ministerio de Salud con los datos del paciente y los medicamentos.',
         helpDetails: [
             'Nombre completo del paciente',
@@ -65,7 +67,7 @@ const OPCIONES = [
         color: 'bg-violet-600 text-white',
         desc: 'Genera una receta de la clínica La Luz',
         endpoint: '/api/recetas/laluz',
-        campos: ['nombre', 'dni', 'edad', 'provincia', 'diagnostico', 'medicamentos'],
+        campos: ['nombre', 'dni', 'edad', 'provincia', 'diagnostico'],
         helpDesc: 'Genera una receta médica de la clínica La Luz. Pide dos datos más que las otras: provincia y diagnóstico.',
         helpDetails: [
             'Nombre completo del paciente',
@@ -128,6 +130,8 @@ export default function Recetas() {
     const [showInputModal, setShowInputModal] = useState(false);
     const [generatedData, setGeneratedData] = useState(null);
     const [form, setForm] = useState({});
+    // Lista de medicamentos: cada fila es {nombre, indicacion}.
+    const [medicamentos, setMedicamentos] = useState([{ nombre: '', indicacion: '' }]);
     const [hasDownloaded, setHasDownloaded] = useState(false);
     const [showExitModal, setShowExitModal] = useState(false);
     const [exitCountDown, setExitCountDown] = useState(5);
@@ -155,6 +159,7 @@ export default function Recetas() {
     const abrirOpcion = (opt) => {
         setSelectedOption(opt);
         setForm({});
+        setMedicamentos([{ nombre: '', indicacion: '' }]);
         setShowInputModal(true);
     };
 
@@ -188,10 +193,12 @@ export default function Recetas() {
             });
             return;
         }
-        if (!datos.medicamentos || datos.medicamentos.trim().length < 3) {
+        // Los medicamentos vienen de la lista, unidos por comas.
+        const textoMedicamentos = unirMedicamentos(datos.medicamentos);
+        if (!textoMedicamentos || textoMedicamentos.length < 3) {
             setAlert({
                 isOpen: true, type: 'warning', title: 'Faltan los medicamentos',
-                message: 'Escribe los medicamentos y su indicación.',
+                message: 'Añade al menos un medicamento con su nombre.',
             });
             return;
         }
@@ -238,7 +245,7 @@ export default function Recetas() {
 
         try {
             const token = localStorage.getItem('token');
-            const cuerpo = { nombre: datos.nombre, dni: datos.dni, edad: String(edad), medicamentos: datos.medicamentos };
+            const cuerpo = { nombre: datos.nombre, dni: datos.dni, edad: String(edad), medicamentos: textoMedicamentos };
             if (selectedOption.campos.includes('provincia')) cuerpo.provincia = datos.provincia;
             if (selectedOption.campos.includes('diagnostico')) cuerpo.diagnostico = datos.diagnostico;
 
@@ -272,6 +279,7 @@ export default function Recetas() {
     }, [loading, selectedOption, form, user, showLoading, hideLoading, openLoginModal]);
 
     // Campos del modal compartido, en el orden que pide el bot.
+    // Los medicamentos no van aquí: se editan en la lista de `extra`.
     const camposFormulario = useMemo(() => {
         if (!selectedOption) return [];
         return selectedOption.campos.map((clave) => {
@@ -288,6 +296,11 @@ export default function Recetas() {
             };
         });
     }, [selectedOption, form]);
+
+    // handleGenerate lee los medicamentos de la lista, no de `form`.
+    const generarConMedicamentos = useCallback(() => {
+        return handleGenerate({ ...form, medicamentos });
+    }, [handleGenerate, form, medicamentos]);
 
     const descargar = async () => {
         const ruta = generatedData?.archivos?.[0];
@@ -431,12 +444,14 @@ export default function Recetas() {
             <SearchInputModal
                 isOpen={showInputModal}
                 onClose={() => setShowInputModal(false)}
-                onSubmit={() => handleGenerate()}
+                onSubmit={generarConMedicamentos}
                 loading={loading}
                 option={selectedOption}
                 fields={camposFormulario}
                 submitLabel="Generar receta"
-                hint={selectedOption?.nota || 'El nombre y los medicamentos se envían tal cual al documento.'}
+                maxWidth="max-w-lg"
+                extra={<ListaMedicamentos valor={medicamentos} onChange={setMedicamentos} />}
+                hint={selectedOption?.nota || 'Los datos se envían tal cual al documento de la receta.'}
             />
 
             {showExitModal && (
