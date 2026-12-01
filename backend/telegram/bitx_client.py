@@ -80,6 +80,10 @@ BOT_COMMANDS: dict[str, dict] = {
     "ruc_por_dni":      {"cmd": "/rucdni",    "timeout": 180, "label": "RUC POR DNI"},
     "ruc_razon_social": {"cmd": "/rucsocial", "timeout": 180, "label": "RUC POR RAZON SOCIAL"},
     "sunat_pdf":        {"cmd": "/sunatpdf",  "timeout": 210, "label": "FICHA RUC PDF"},
+    # Propiedades / SUNARP. Se prueban las tres antes de publicar.
+    "boleta_informativa": {"cmd": "/bol",    "timeout": 210, "label": "BOLETA INFORMATIVA"},
+    "tarjeta_propiedad":  {"cmd": "/tarjpro", "timeout": 210, "label": "TARJETA DE PROPIEDAD"},
+    "propiedades_pdf":    {"cmd": "/propdf",  "timeout": 210, "label": "PROPIEDADES PDF"},
     # Certificados de antecedentes (devuelven un PDF + datos del titular)
     "ant_policiales":   {"cmd": "/antpol", "timeout": 150, "label": "ANTECEDENTES POLICIALES"},
     "ant_penales":      {"cmd": "/antpen", "timeout": 150, "label": "ANTECEDENTES PENALES"},
@@ -142,6 +146,12 @@ _FILE_KINDS = {
     "RUC_":                ("files", "pdf"),
     "SUNAT_":              ("files", "pdf"),
     "Ficha_":              ("files", "pdf"),
+    # Propiedades / SUNARP (nombres verificados con el bot real)
+    "Boleta_Informativa_": ("files", "pdf"),
+    "TarjPro_Frontal_":    ("images", "jpg"),
+    "TarjPro_Trasera_":    ("images", "jpg"),
+    "Propiedades_":        ("files", "pdf"),
+    "PROPDF_":             ("files", "pdf"),
     "DNI_Elect_Frontal":   ("images", "png"),
     "DNI_Elect_Reverso":   ("images", "png"),
     "DNI_Virtual_Frontal": ("images", "png"),

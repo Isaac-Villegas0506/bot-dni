@@ -2723,6 +2723,132 @@ async def sunat_pdf(request: Request, body_data: dict = Body(...), user: dict = 
     )
 
 
+# --- Propiedades (SUNARP) ----------------------------------------------------
+
+# El bot /tarjpro exige el guion obligatorio (ABC-123). Para /bol admite
+# ambos formatos. Se normaliza según el tipo de consulta.
+_PLACA_GUION_RE = _re.compile(r"^[A-Z0-9]{3}-[A-Z0-9]{3}$")
+
+
+def _normalizar_placa_guion(valor: str) -> str:
+    """Fuerza el formato con guion: ABC123 → ABC-123."""
+    limpio = _re.sub(r"[^A-Z0-9]", "", str(valor or "").upper())
+    if len(limpio) == 6:
+        return f"{limpio[:3]}-{limpio[3:]}"
+    return str(valor or "").strip().upper()
+
+
+async def _consulta_propiedad(
+    request: Request,
+    body_data: dict,
+    user: dict,
+    *,
+    opcion: str,
+    etiqueta_log: str,
+    enviar,
+):
+    """Lógica común de las consultas SUNARP de propiedades."""
+    try:
+        user_id = user["id"]
+        cost = await db.get_cost_for_option(opcion)
+        cost = cost if cost is not None else 15
+
+        es_admin = user.get("role") == "admin"
+        es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
+        if not es_admin and not es_ilimitado:
+            if user.get("credits", 0) < cost:
+                raise HTTPException(
+                    402,
+                    detail=f"Créditos insuficientes: necesitas {cost} y tienes {user.get('credits', 0)}.",
+                )
+
+        datos = await enviar()
+
+        paths = datos.get("file_paths") or ([datos["file_path"]] if datos.get("file_path") else [])
+        # /tarjpro devuelve las imágenes en image_paths, no en file_paths.
+        fotos = datos.get("image_paths") or []
+        todos = list(paths) + [f for f in fotos if f not in paths]
+
+        tiene_datos = any(
+            k not in ("raw_text", "file_path", "file_paths", "image_paths")
+            and not k.startswith("_")
+            and v
+            for k, v in datos.items()
+        )
+        if not tiene_datos and not todos:
+            raise SinResultadosError("No se encontraron datos en SUNARP para esa consulta.")
+
+        if not es_admin and not es_ilimitado:
+            await db.deduct_credits(user_id, cost)
+
+        objetivo = body_data.get("placa") or body_data.get("dni") or ""
+        await api_log_search(request, user_id, objetivo, etiqueta_log)
+
+        return {
+            "status": "success",
+            "message": "Consulta realizada correctamente",
+            "file_path": todos[0] if todos else datos.get("file_path"),
+            "file_paths": todos,
+            "data": {k: v for k, v in datos.items() if not k.startswith("_")},
+        }
+
+    except HTTPException:
+        raise
+    except SinResultadosError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error {etiqueta_log}: {e}")
+        raise internal_server_error()
+
+
+@app.post("/api/propiedades/boleta")
+async def propiedad_boleta(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Boleta informativa SUNARP — /bol (PDF)"""
+    placa = _normalizar_placa(str(body_data.get("placa") or body_data.get("target") or ""))
+    if not _PLACA_RE.match(placa.replace("-", "")):
+        raise HTTPException(400, detail=f"La placa '{placa}' no parece válida. Ejemplo: ABC123")
+
+    return await _consulta_propiedad(
+        request, {**body_data, "placa": placa}, user,
+        opcion="boleta_informativa",
+        etiqueta_log="propiedad_boleta",
+        enviar=lambda: bot_client.query_boleta_informativa(placa),
+    )
+
+
+@app.post("/api/propiedades/tarjeta")
+async def propiedad_tarjeta(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Tarjeta de propiedad — /tarjpro (frontal y trasera en imagen)"""
+    # El bot exige el guion: ABC123 se convierte en ABC-123.
+    placa = _normalizar_placa_guion(body_data.get("placa") or body_data.get("target") or "")
+    if not _PLACA_GUION_RE.match(placa):
+        raise HTTPException(
+            400,
+            detail=f"La placa '{placa}' no es válida. Debe ser de 6 caracteres. Ejemplo: ABC-123",
+        )
+
+    return await _consulta_propiedad(
+        request, {**body_data, "placa": placa}, user,
+        opcion="tarjeta_propiedad",
+        etiqueta_log="propiedad_tarjeta",
+        enviar=lambda: bot_client.query_tarjeta_propiedad(placa),
+    )
+
+
+@app.post("/api/propiedades/pdf")
+async def propiedad_pdf(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Propiedades registradas de una persona — /propdf (PDF)"""
+    dni = _validar_dni8(body_data.get("dni") or body_data.get("target"))
+    check_banned_dni(dni)
+
+    return await _consulta_propiedad(
+        request, {**body_data, "dni": dni}, user,
+        opcion="propiedades_pdf",
+        etiqueta_log="propiedades_pdf",
+        enviar=lambda: bot_client.query_propiedades_pdf(dni),
+    )
+
+
 @app.get("/api/banners")
 async def get_banners():
     banners = await db.get_active_banners()

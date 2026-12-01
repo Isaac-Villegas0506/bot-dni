@@ -207,45 +207,6 @@ export default function Delitos() {
 
   const location = useLocation();
 
-  /**
-   * Campo del modal: DNI (8 dígitos) para las consultas por documento y placa
-   * (6 caracteres) para las vehiculares. Antecedentes Global usa DNI.
-   */
-  const camposDelitos = useMemo(() => {
-    if (!selectedOption) return [];
-    const esPlaca = selectedOption.id === 'placa';
-
-    if (esPlaca) {
-      return [{
-        key: 'placa',
-        label: 'Placa del vehículo',
-        placeholder: selectedOption.placeholder,
-        maxLength: 6,
-        uppercase: true,
-        value: targetId,
-        onChange: (v) => {
-          const limpio = v.toUpperCase().replace(/[^A-Z0-9]/g, '');
-          setTargetId(limpio);
-          if (limpio.length === 6) handleGenerate(limpio);
-        },
-      }];
-    }
-
-    return [{
-      key: 'dni',
-      label: 'DNI',
-      placeholder: selectedOption.placeholder,
-      maxLength: 8,
-      numeric: true,
-      value: targetId,
-      onChange: (v) => {
-        const limpio = v.replace(/\D/g, '');
-        setTargetId(limpio);
-        // Auto-búsqueda al completar los 8 dígitos.
-        if (limpio.length === 8) handleGenerate(limpio);
-      },
-    }];
-  }, [selectedOption, targetId, handleGenerate]);
   const hasAutoTriggered = useRef(false);
 
   useEffect(() => {
@@ -362,6 +323,46 @@ export default function Delitos() {
       hideLoading();
     }
   }, [user, openLoginModal, targetId, selectedOption, loading, showLoading, hideLoading, registerAbort]);
+
+  /**
+   * Campo del modal: DNI (8 dígitos) para las consultas por documento y placa
+   * (6 caracteres) para las vehiculares. Antecedentes Global usa DNI.
+   */
+  const camposDelitos = useMemo(() => {
+    if (!selectedOption) return [];
+    const esPlaca = selectedOption.id === 'placa';
+
+    if (esPlaca) {
+      return [{
+        key: 'placa',
+        label: 'Placa del vehículo',
+        placeholder: selectedOption.placeholder,
+        maxLength: 6,
+        uppercase: true,
+        value: targetId,
+        onChange: (v) => {
+          const limpio = v.toUpperCase().replace(/[^A-Z0-9]/g, '');
+          setTargetId(limpio);
+          if (limpio.length === 6) handleGenerate(limpio);
+        },
+      }];
+    }
+
+    return [{
+      key: 'dni',
+      label: 'DNI',
+      placeholder: selectedOption.placeholder,
+      maxLength: 8,
+      numeric: true,
+      value: targetId,
+      onChange: (v) => {
+        const limpio = v.replace(/\D/g, '');
+        setTargetId(limpio);
+        // Auto-búsqueda al completar los 8 dígitos.
+        if (limpio.length === 8) handleGenerate(limpio);
+      },
+    }];
+  }, [selectedOption, targetId, handleGenerate]);
 
   useEffect(() => {
     if (hasAutoTriggered.current && selectedOption && targetId && view === 'selection') {

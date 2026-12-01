@@ -258,6 +258,25 @@ class BotClient:
         """
         return await self._bitx("ruc_razon_social", str(razon_social).strip().upper())
 
+    # ── Propiedades / SUNARP ─────────────────────────────────────────────
+
+    async def query_boleta_informativa(self, placa: str) -> dict:
+        """Boleta informativa SUNARP — /bol (PDF)"""
+        return await self._bitx("boleta_informativa", str(placa).upper())
+
+    async def query_tarjeta_propiedad(self, placa: str) -> dict:
+        """
+        Tarjeta de propiedad — /tarjpro
+
+        El bot exige el guion en la placa (ABC-123). Devuelve dos imágenes:
+        frontal y trasera.
+        """
+        return await self._bitx("tarjeta_propiedad", str(placa).upper())
+
+    async def query_propiedades_pdf(self, dni: str) -> dict:
+        """Propiedades registradas de una persona — /propdf (PDF)"""
+        return await self._bitx("propiedades_pdf", str(dni))
+
     async def query_sunat_pdf(self, ruc: str) -> dict:
         """Ficha RUC en PDF — /sunatpdf"""
         return await self._bitx("sunat_pdf", str(ruc))

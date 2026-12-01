@@ -192,42 +192,6 @@ export default function Vehiculos() {
   // Las consultas de vehículo piden placa; el récord pide DNI.
   const esConsultaPorPlaca = selectedOption?.id && selectedOption.id !== 'record';
 
-  /**
-   * Campo único del modal: DNI para el récord, placa para el resto.
-   * Se busca sola al completar el patrón (8 dígitos o placa de 6).
-   */
-  const camposVehiculo = useMemo(() => {
-    if (!selectedOption) return [];
-    if (esConsultaPorPlaca) {
-      return [{
-        key: 'placa',
-        label: 'Placa del vehículo',
-        placeholder: selectedOption.placeholder,
-        maxLength: 8,
-        uppercase: true,
-        value: targetId,
-        onChange: (v) => {
-          // Placas: letras, números y el guion opcional (C3M-695).
-          const limpio = v.toUpperCase().replace(/[^A-Z0-9-]/g, '');
-          setTargetId(limpio);
-          if (/^[A-Z0-9]{3}-?[A-Z0-9]{3}$/.test(limpio)) handleGenerate(limpio);
-        },
-      }];
-    }
-    return [{
-      key: 'dni',
-      label: 'DNI del conductor',
-      placeholder: selectedOption.placeholder,
-      maxLength: 8,
-      numeric: true,
-      value: targetId,
-      onChange: (v) => {
-        const limpio = v.replace(/\D/g, '');
-        setTargetId(limpio);
-        if (limpio.length === 8) handleGenerate(limpio);
-      },
-    }];
-  }, [selectedOption, esConsultaPorPlaca, targetId, handleGenerate]);
 
   const location = useLocation();
   const hasAutoTriggered = useRef(false);
@@ -349,6 +313,43 @@ export default function Vehiculos() {
       hideLoading();
     }
   }, [user, openLoginModal, targetId, selectedOption, loading, showLoading, hideLoading, registerAbort]);
+
+  /**
+   * Campo único del modal: DNI para el récord, placa para el resto.
+   * Se busca sola al completar el patrón (8 dígitos o placa de 6).
+   */
+  const camposVehiculo = useMemo(() => {
+    if (!selectedOption) return [];
+    if (esConsultaPorPlaca) {
+      return [{
+        key: 'placa',
+        label: 'Placa del vehículo',
+        placeholder: selectedOption.placeholder,
+        maxLength: 8,
+        uppercase: true,
+        value: targetId,
+        onChange: (v) => {
+          // Placas: letras, números y el guion opcional (C3M-695).
+          const limpio = v.toUpperCase().replace(/[^A-Z0-9-]/g, '');
+          setTargetId(limpio);
+          if (/^[A-Z0-9]{3}-?[A-Z0-9]{3}$/.test(limpio)) handleGenerate(limpio);
+        },
+      }];
+    }
+    return [{
+      key: 'dni',
+      label: 'DNI del conductor',
+      placeholder: selectedOption.placeholder,
+      maxLength: 8,
+      numeric: true,
+      value: targetId,
+      onChange: (v) => {
+        const limpio = v.replace(/\D/g, '');
+        setTargetId(limpio);
+        if (limpio.length === 8) handleGenerate(limpio);
+      },
+    }];
+  }, [selectedOption, esConsultaPorPlaca, targetId, handleGenerate]);
 
   useEffect(() => {
     if (hasAutoTriggered.current && selectedOption && targetId && view === 'selection') {

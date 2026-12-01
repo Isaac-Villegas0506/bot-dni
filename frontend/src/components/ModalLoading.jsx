@@ -15,7 +15,8 @@ const getExpectedSeconds = (type, message) => {
     if (type === 'metadata') return 60; // Info Global: reporte integrado en PDF
     if (type === 'facial') return 60;
     if (type === 'actas') return 90;
-    if (type === 'sunat') return 60; // RENIEC puede tardar en generar el acta
+    if (type === 'sunat') return 60;
+    if (type === 'propiedades') return 90; // RENIEC puede tardar en generar el acta
 
     if (!message) return 0;
     if (message.toUpperCase().includes('PDF')) return 60;
@@ -122,6 +123,12 @@ const ALL_LOADING_PHRASES = {
         stage2: ["Buscando el acta matrimonial...", "Verificando ambos cónyuges..."],
         stage3: ["Cruzando los DNI...", "Validando la fecha de celebración..."],
         stage4: ["Generando el PDF del acta...", "Casi listo..."]
+    },
+    propiedades: {
+        stage1: ["Conectando con SUNARP...", "Validando la placa..."],
+        stage2: ["Consultando el registro de propiedad vehicular...", "Buscando la partida..."],
+        stage3: ["Recuperando datos del vehículo...", "Verificando propietarios..."],
+        stage4: ["Generando el documento...", "Casi listo..."]
     },
     sunat: {
         stage1: ["Conectando con SUNAT...", "Validando el documento..."],
