@@ -237,6 +237,7 @@ export default function Sidebar({ isOpen, onClose, onNav }) {
                                                 <MenuItem icon="balance" label="Fiscalía" active={path === '/fiscalia'} disabled={!isFeatureEnabled('feature_fiscalia')} onClick={() => handleNavClick('fiscalia')} isNew={true} />
                                                 <MenuItem icon="policy" label="Antecedentes" active={path === '/policiales'} disabled={!isFeatureEnabled('feature_policiales')} onClick={() => handleNavClick('policiales')} />
                                                 <MenuItem icon="description" label="Actas" active={path === '/actas'} disabled={!isFeatureEnabled('feature_actas')} onClick={() => handleNavClick('actas')} isNew={true} />
+                                                <MenuItem icon="receipt_long" label="SUNAT" active={path === '/sunat'} disabled={!isFeatureEnabled('feature_sunat')} onClick={() => handleNavClick('sunat')} isNew={true} />
                                                 <MenuItem icon="directions_car" label="Vehículos" active={path === '/vehiculos'} disabled={!isFeatureEnabled('feature_vehiculos')} onClick={() => handleNavClick('vehiculos')} isNew={true} />
                                             </div>
                                         </div>
