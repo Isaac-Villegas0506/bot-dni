@@ -1243,13 +1243,13 @@ async def generate_antjud_api(
 async def search_delitos_api(request: Request, data: dict = Body(...), user: dict = Depends(get_current_user)):
     target = data.get("target")
     query_type = data.get("type")  # 'dni' | 'placa' | 'antper' | 'medidas'
-    if not target or query_type not in ['dni', 'placa', 'antper', 'medidas']:
+    if not target or query_type not in ['dni', 'placa', 'antper', 'medidas', 'requisitorias']:
         raise HTTPException(status_code=400, detail="Target (dni/placa) y tipo requeridos")
     client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
 
     # El resto de consultas por DNI pasan el filtro de DNI bloqueados.
     # 'medidas' también, porque es una consulta por documento.
-    if query_type in ('dni', 'medidas'):
+    if query_type in ('dni', 'medidas', 'requisitorias'):
         check_banned_dni(str(target))
 
     try:
@@ -1281,6 +1281,29 @@ async def search_delitos_api(request: Request, data: dict = Body(...), user: dic
                 "status": "success",
                 "message": "Medidas de protección consultadas correctamente",
                 "data": datos,
+            }
+
+        # ── Requisitorias PNP ─────────────────────────────────────────────
+        if query_type == 'requisitorias':
+            dni_limpio = str(target).strip()
+            if not dni_limpio.isdigit() or len(dni_limpio) != 8:
+                raise HTTPException(400, detail="El DNI debe tener 8 dígitos")
+
+            datos = await bot_client.query_requisitorias(dni_limpio)
+            paths = datos.get("file_paths") or ([datos["file_path"]] if datos.get("file_path") else [])
+            if not paths and not datos.get("estado"):
+                raise SinResultadosError(
+                    f"No se encontraron requisitorias para el DNI {dni_limpio}."
+                )
+
+            await db.deduct_credits(user_id, cost)
+            await api_log_search(request, user_id, dni_limpio, 'delitos_requisitorias')
+            return {
+                "status": "success",
+                "message": "Requisitorias consultadas correctamente",
+                "file_path": datos.get("file_path"),
+                "file_paths": paths,
+                "data": {k: v for k, v in datos.items() if not k.startswith("_")},
             }
 
         result = await bot_client.query_delitos(query_type, target)
@@ -2378,6 +2401,143 @@ async def consulta_tiveg(request: Request, body_data: dict = Body(...), user: di
     """TIVE: tarjeta de identificacion vehicular - /tiveg"""
     return await _consulta_vehiculo(request, body_data, user,
         opcion="tiveg", metodo="query_tiveg", etiqueta_log="vehiculo_tiveg")
+
+
+# --- Actas (RENIEC) ----------------------------------------------------------
+
+import datetime as _dt
+
+# El bot exige la fecha en DD-MM-AAAA. Se valida aquí para dar un error claro
+# en vez de dejar que el bot responda con su plantilla de "formato válido".
+_FECHA_ACTA_RE = _re.compile(r"^\d{2}-\d{2}-\d{4}$")
+
+
+def _validar_dni8(valor: str, campo: str = "DNI") -> str:
+    limpio = (valor or "").strip()
+    if not limpio.isdigit() or len(limpio) != 8:
+        raise HTTPException(400, detail=f"El {campo} debe tener 8 dígitos")
+    return limpio
+
+
+def _validar_fecha_acta(valor: str) -> str:
+    limpia = (valor or "").strip()
+    if not _FECHA_ACTA_RE.match(limpia):
+        raise HTTPException(
+            400,
+            detail="La fecha debe ir en formato DD-MM-AAAA. Ejemplo: 15-05-2026",
+        )
+    # Comprobar que la fecha existe de verdad (evita 31-02-2026).
+    dia, mes, anio = (int(x) for x in limpia.split("-"))
+    try:
+        _dt.date(anio, mes, dia)
+    except ValueError:
+        raise HTTPException(400, detail=f"La fecha {limpia} no existe en el calendario.")
+    return limpia
+
+
+async def _consulta_acta(
+    request: Request,
+    body_data: dict,
+    user: dict,
+    *,
+    opcion: str,
+    etiqueta_log: str,
+    enviar,
+):
+    """
+    Lógica común de las actas.
+
+    `enviar` es una corrutina que recibe los argumentos ya validados y llama al
+    bot. Se pasa como lambda para no repetir el cobro y el registro.
+    """
+    try:
+        user_id = user["id"]
+        cost = await db.get_cost_for_option(opcion)
+        cost = cost if cost is not None else 3
+
+        es_admin = user.get("role") == "admin"
+        es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
+        if not es_admin and not es_ilimitado:
+            if user.get("credits", 0) < cost:
+                raise HTTPException(status_code=402, detail="Créditos insuficientes")
+
+        datos = await enviar()
+
+        paths = datos.get("file_paths") or ([datos["file_path"]] if datos.get("file_path") else [])
+        if not paths:
+            raise HTTPException(
+                status_code=404,
+                detail="El bot no devolvió el acta. Verifica los datos e inténtalo de nuevo.",
+            )
+
+        if not es_admin and not es_ilimitado:
+            await db.deduct_credits(user_id, cost)
+
+        await api_log_search(request, user_id, body_data.get("dni", ""), etiqueta_log)
+
+        return {
+            "status": "success",
+            "message": "Acta generada correctamente",
+            "file_path": datos.get("file_path"),
+            "file_paths": paths,
+            "data": {k: v for k, v in datos.items() if not k.startswith("_")},
+        }
+
+    except HTTPException:
+        raise
+    except SinResultadosError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error {etiqueta_log}: {e}")
+        raise internal_server_error()
+
+
+@app.post("/api/actas/nacimiento")
+async def acta_nacimiento(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Acta de nacimiento — /actana <dni>"""
+    dni = _validar_dni8(body_data.get("dni") or body_data.get("target"))
+    return await _consulta_acta(
+        request, {**body_data, "dni": dni}, user,
+        opcion="acta_nacimiento",
+        etiqueta_log="acta_nacimiento",
+        enviar=lambda: bot_client.query_acta_nacimiento(dni),
+    )
+
+
+@app.post("/api/actas/defuncion")
+async def acta_defuncion(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Acta de defunción — /actdef <dni> <DD-MM-AAAA>"""
+    dni = _validar_dni8(body_data.get("dni") or body_data.get("target"))
+    fecha = _validar_fecha_acta(body_data.get("fecha"))
+    return await _consulta_acta(
+        request, {**body_data, "dni": dni}, user,
+        opcion="acta_defuncion",
+        etiqueta_log="acta_defuncion",
+        enviar=lambda: bot_client.query_acta_defuncion(dni, fecha),
+    )
+
+
+@app.post("/api/actas/matrimonio")
+async def acta_matrimonio(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Acta de matrimonio — /actmat <dni_ella> <dni_el> <DD-MM-AAAA>"""
+    dni_ella = _validar_dni8(
+        body_data.get("dni_ella") or body_data.get("dni") or body_data.get("target"),
+        "DNI de ella",
+    )
+    dni_el = _validar_dni8(
+        body_data.get("dni_el") or body_data.get("conyuge"),
+        "DNI de él",
+    )
+    if dni_ella == dni_el:
+        raise HTTPException(400, detail="Los DNI de los cónyuges no pueden ser iguales.")
+    fecha = _validar_fecha_acta(body_data.get("fecha"))
+
+    return await _consulta_acta(
+        request, {**body_data, "dni": dni_ella}, user,
+        opcion="acta_matrimonio",
+        etiqueta_log="acta_matrimonio",
+        enviar=lambda: bot_client.query_acta_matrimonio(dni_ella, dni_el, fecha),
+    )
 
 
 @app.get("/api/banners")

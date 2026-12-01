@@ -188,7 +188,21 @@ export default function Delitos() {
         'Número de expediente, juzgado y comisaría a cargo',
         'Datos de los agresores vinculados a cada medida',
       ],
-    }
+    },
+    {
+      id: 'requisitorias',
+      title: 'Requisitorias PNP',
+      icon: 'gavel',
+      color: 'bg-red-900',
+      desc: 'Verifica si una persona tiene requisitoria vigente',
+      credits: getCost('requisitorias', 2),
+      placeholder: 'Ej: 41018827',
+      helpDesc: 'Consulta si el DNI figura en el registro de requisitorias de la Policía Nacional del Perú.',
+      helpDetails: [
+        'Estado de la consulta en el sistema PNP',
+        'Documento oficial en PDF',
+      ],
+    },
   ], [getCost]);
 
   const location = useLocation();

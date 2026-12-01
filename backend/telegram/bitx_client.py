@@ -65,6 +65,11 @@ BOT_COMMANDS: dict[str, dict] = {
     # Denuncias
     "denuncias":        {"cmd": "/denuncias",    "timeout": 120, "label": "DENUNCIAS DNI"},
     "denuncias_placa":  {"cmd": "/pladenuncias", "timeout": 120, "label": "DENUNCIAS PLACA"},
+    "requisitorias":    {"cmd": "/rq",           "timeout": 150, "label": "REQUISITORIAS PNP"},
+    # Actas (RENIEC). Defunción y matrimonio piden fecha; matrimonio, dos DNI.
+    "acta_nacimiento":  {"cmd": "/actana", "timeout": 180, "label": "ACTA DE NACIMIENTO"},
+    "acta_defuncion":   {"cmd": "/actdef", "timeout": 180, "label": "ACTA DE DEFUNCION"},
+    "acta_matrimonio":  {"cmd": "/actmat", "timeout": 210, "label": "ACTA DE MATRIMONIO"},
     # Certificados de antecedentes (devuelven un PDF + datos del titular)
     "ant_policiales":   {"cmd": "/antpol", "timeout": 150, "label": "ANTECEDENTES POLICIALES"},
     "ant_penales":      {"cmd": "/antpen", "timeout": 150, "label": "ANTECEDENTES PENALES"},
@@ -118,6 +123,11 @@ _FILE_KINDS = {
     "SOAT_":               ("files", "pdf"),
     "REVITEC_":            ("files", "png"),
     "Placa_Img_":          ("images", "jpg"),
+    # Requisitorias y actas
+    "RQ_PNP_":             ("files", "pdf"),
+    "Acta_Nacimiento_":    ("files", "pdf"),
+    "Acta_Defuncion_":     ("files", "pdf"),
+    "Acta_Matrimonio_":    ("files", "pdf"),
     "DNI_Elect_Frontal":   ("images", "png"),
     "DNI_Elect_Reverso":   ("images", "png"),
     "DNI_Virtual_Frontal": ("images", "png"),
@@ -308,6 +318,7 @@ async def run_command(
         progreso_visto = False
         ultimo_msg_id = sent.id
         quietos = 0          # ciclos seguidos sin mensajes nuevos
+        sin_resultados_visto = None   # aviso de "sin resultados" a la espera
         inicio = asyncio.get_event_loop().time()
         primer_msg_en = None   # para medir la latencia real del bot
 
@@ -332,9 +343,18 @@ async def run_command(
                     progreso_visto = True
                     continue
 
-                # 2. Sin resultados → cortar con mensaje limpio para el usuario
+                # 2. Sin resultados → cortar con mensaje limpio para el usuario.
+                #
+                # Pero solo si NO hay archivos: en /rq y /actdef el bot manda
+                # primero un aviso de "sin resultados" (resto de una consulta
+                # anterior del chat) y después el PDF bueno. Antes se abortaba
+                # al primer aviso y se perdía el documento.
                 if is_sin_resultados(texto):
-                    raise SinResultadosError(mensaje_legible(texto))
+                    if result.files or result.photos:
+                        # Ya tenemos el documento: el aviso es ruido.
+                        continue
+                    sin_resultados_visto = texto
+                    continue
 
                 # 3. Texto con datos → parsear y acumular.
                 #    Se procesa ANTES del media: el bot adjunta el título y el
@@ -371,8 +391,15 @@ async def run_command(
                     # con el que pedimos, es de otra consulta y se descarta.
                     # (En /reco el PDF no lleva DNI, así que solo filtramos si
                     #  el nombre contiene dígitos de 8 cifras.)
-                    if nombre and argument and re.search(r"\d{8}", nombre) \
-                            and str(argument) not in nombre:
+                    #
+                    # En comandos con varios argumentos (/actdef, /actmat) el
+                    # argumento es "dni fecha" o "dni1 dni2 fecha": se comprueba
+                    # contra cada DNI por separado, no contra la cadena entera.
+                    # Antes "44445555 15-05-2023" no estaba contenido en
+                    # "Acta_Defuncion_44445555.pdf" y se descartaba el PDF bueno.
+                    dni_pedidos = re.findall(r"\d{8}", str(argument or ""))
+                    if nombre and dni_pedidos and re.search(r"\d{8}", nombre) \
+                            and not any(d in nombre for d in dni_pedidos):
                         print(f"   ⏭️  descartado {nombre} (no es de {argument})")
                         continue
                     fallback = f"{comando.strip('/').upper()}_FOTO_{len(result.photos) + 1}"
@@ -420,6 +447,11 @@ async def run_command(
                     quietos = 0
 
             await asyncio.sleep(POLL_INTERVAL)
+
+        # Si el bot avisó de "sin resultados" y nunca llegó un documento, ese
+        # es el motivo real (más útil que "no respondió a tiempo").
+        if sin_resultados_visto and not result.files and not result.photos:
+            raise SinResultadosError(mensaje_legible(sin_resultados_visto))
 
         if not texto_final and not result.files and not result.photos:
             raise Exception(
