@@ -277,6 +277,28 @@ class BotClient:
         """Propiedades registradas de una persona — /propdf (PDF)"""
         return await self._bitx("propiedades_pdf", str(dni))
 
+    # ── Recetas médicas ──────────────────────────────────────────────────
+
+    async def query_receta_essalud(self, nombre: str, dni: str, edad: str, medicamentos: str) -> dict:
+        """Receta EsSalud — /ressalud Nombre|DNI|Edad|Medicamentos"""
+        arg = f"{nombre}|{dni}|{edad}|{medicamentos}"
+        return await self._bitx("receta_essalud", arg)
+
+    async def query_receta_laluz(self, nombre: str, dni: str, edad: str, provincia: str,
+                                 diagnostico: str, medicamentos: str) -> dict:
+        """
+        Receta La Luz — /rlaluz Nombre|DNI|Edad|Provincia|Diagnóstico|Medicamentos
+
+        Este comando pide dos campos más que los otros: provincia y diagnóstico.
+        """
+        arg = f"{nombre}|{dni}|{edad}|{provincia}|{diagnostico}|{medicamentos}"
+        return await self._bitx("receta_laluz", arg)
+
+    async def query_receta_minsa(self, nombre: str, dni: str, edad: str, medicamentos: str) -> dict:
+        """Receta MINSA — /rminsa Nombre|DNI|Edad|Medicamentos"""
+        arg = f"{nombre}|{dni}|{edad}|{medicamentos}"
+        return await self._bitx("receta_minsa", arg)
+
     async def query_sunat_pdf(self, ruc: str) -> dict:
         """Ficha RUC en PDF — /sunatpdf"""
         return await self._bitx("sunat_pdf", str(ruc))

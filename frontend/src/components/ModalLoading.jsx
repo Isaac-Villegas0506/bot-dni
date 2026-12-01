@@ -16,7 +16,8 @@ const getExpectedSeconds = (type, message) => {
     if (type === 'facial') return 60;
     if (type === 'actas') return 90;
     if (type === 'sunat') return 60;
-    if (type === 'propiedades') return 90; // RENIEC puede tardar en generar el acta
+    if (type === 'propiedades') return 90;
+    if (type === 'recetas') return 60; // RENIEC puede tardar en generar el acta
 
     if (!message) return 0;
     if (message.toUpperCase().includes('PDF')) return 60;
@@ -123,6 +124,12 @@ const ALL_LOADING_PHRASES = {
         stage2: ["Buscando el acta matrimonial...", "Verificando ambos cónyuges..."],
         stage3: ["Cruzando los DNI...", "Validando la fecha de celebración..."],
         stage4: ["Generando el PDF del acta...", "Casi listo..."]
+    },
+    recetas: {
+        stage1: ["Conectando con el sistema de salud...", "Validando los datos del paciente..."],
+        stage2: ["Generando la receta digital...", "Asignando código de receta..."],
+        stage3: ["Aplicando formato oficial...", "Verificando los medicamentos..."],
+        stage4: ["Creando el PDF de la receta...", "Casi listo..."]
     },
     propiedades: {
         stage1: ["Conectando con SUNARP...", "Validando la placa..."],
