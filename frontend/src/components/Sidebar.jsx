@@ -57,24 +57,48 @@ function MenuItem({ icon, label, active, onClick, isNew, disabled }) {
     return (
         <button
             onClick={onClick}
+            aria-current={active ? 'page' : undefined}
             className={`
-                w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 rounded-xl font-medium
-                transition-all duration-150 focus-ring
+                group relative w-full min-h-[46px] flex items-center gap-3 px-3 py-2.5 rounded-xl
+                text-sm font-semibold transition-colors duration-150 focus-ring
                 ${active
-                    ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-primary text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white'
                 }
             `}
         >
-            <div className="flex items-center gap-3 flex-1 min-w-0">
-                <span className={`material-icons-round text-[20px] shrink-0 ${active ? 'text-white' : 'text-slate-400'}`}>
-                    {icon}
-                </span>
-                <span className="text-sm truncate">{label}</span>
-            </div>
+            {/* Barra lateral del activo: refuerza la selección sin depender solo del color */}
+            {active && (
+                <span
+                    aria-hidden="true"
+                    className="absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-r-full bg-white/70"
+                />
+            )}
+
+            {/* El icono en una caja suave: da más presencia que el glifo suelto */}
+            <span
+                className={`
+                    flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors
+                    ${active
+                        ? 'bg-white/15 text-white'
+                        : 'bg-slate-100 text-slate-500 group-hover:bg-white group-hover:text-primary dark:bg-slate-800 dark:text-slate-400 dark:group-hover:bg-slate-700 dark:group-hover:text-white'
+                    }
+                `}
+            >
+                <span className="material-icons-round text-[18px]" aria-hidden="true">{icon}</span>
+            </span>
+
+            <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+
             {isNew && (
-                <span className={`text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full font-black shrink-0 ${active ? 'bg-white/20 text-white' : 'bg-yellow-200/50 dark:bg-yellow-800/50 text-yellow-800 dark:text-yellow-300'}`}>
-                    NUEVO
+                <span
+                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wide ${
+                        active
+                            ? 'bg-white/20 text-white'
+                            : 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300'
+                    }`}
+                >
+                    Nuevo
                 </span>
             )}
         </button>
@@ -164,18 +188,38 @@ export default function Sidebar({ isOpen, onClose, onNav }) {
                                 {menuMode === 'main' ? (
                                     <motion.div key="main" initial="hidden" animate="visible" exit="hidden" variants={contentVariants} className="space-y-4">
 
-                                        {/* Credits Badge */}
+                                        {/* Saldo: tarjeta compacta con el número en grande */}
                                         {user && (
-                                            <div className="mx-1 px-4 py-3 bg-blue-50 dark:bg-blue-900/20 rounded-xl border border-blue-100 dark:border-blue-800">
-                                                <p className="text-xs font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider mb-1">Créditos Premium</p>
-                                                <div className="text-sm text-slate-700 dark:text-slate-300">
-                                                    {user.is_premium
-                                                        ? <span className="font-bold text-blue-600 dark:text-blue-400">∞ Versión Premium</span>
-                                                        : user.credits > 0
-                                                            ? <span className="font-semibold">{user.credits} crédito{user.credits !== 1 ? 's' : ''} disponible{user.credits !== 1 ? 's' : ''}</span>
-                                                            : <CountdownTimer lastSearch={user.last_premium_search} />
-                                                    }
+                                            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/60">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="min-w-0">
+                                                        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                                            {user.is_premium ? 'Plan Premium' : 'Tu saldo'}
+                                                        </p>
+                                                        <p className="mt-0.5 text-lg font-bold leading-none text-slate-900 tabular-nums dark:text-white">
+                                                            {user.is_premium
+                                                                ? '∞'
+                                                                : (user.credits ?? 0)}
+                                                            {!user.is_premium && (
+                                                                <span className="ml-1 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                                                    crédito{(user.credits ?? 0) === 1 ? '' : 's'}
+                                                                </span>
+                                                            )}
+                                                        </p>
+                                                    </div>
+                                                    <button
+                                                        onClick={() => handleNavClick('shop')}
+                                                        aria-label="Comprar créditos"
+                                                        className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary text-white transition-colors hover:bg-primary-hover"
+                                                    >
+                                                        <span className="material-icons-round text-[18px]">add</span>
+                                                    </button>
                                                 </div>
+                                                {!user.is_premium && (user.credits ?? 0) === 0 && (
+                                                    <div className="mt-2 border-t border-slate-200 pt-2 text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                                                        <CountdownTimer lastSearch={user.last_premium_search} />
+                                                    </div>
+                                                )}
                                             </div>
                                         )}
 

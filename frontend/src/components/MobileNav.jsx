@@ -115,18 +115,24 @@ export default function MobileNav() {
                                 // min-h-14 garantiza 56 px de alto táctil y el
                                 // indicador superior marca la pestaña activa sin
                                 // depender solo del color.
-                                className={`relative flex min-h-14 flex-1 flex-col items-center justify-center gap-1 rounded-lg transition-colors focus-ring ${isActive ? 'text-blue-600 dark:text-blue-500' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'}`}
+                                className={`relative flex min-h-14 flex-1 flex-col items-center justify-center gap-1 rounded-lg transition-colors focus-ring ${isActive ? 'text-primary dark:text-primary-dark' : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'}`}
                             >
-                                {isActive && (
-                                    <span
-                                        aria-hidden="true"
-                                        className="absolute top-0 h-0.5 w-8 rounded-full bg-blue-600 dark:bg-blue-500"
-                                    />
-                                )}
-                                <span className={`material-icons-round text-2xl transition-transform ${isActive ? 'scale-110' : ''}`}>
-                                    {icon}
+                                {/* El icono va en una caja que se rellena al activarse:
+                                    se distingue de un vistazo sin ocupar más altura. */}
+                                <span
+                                    className={`flex size-8 items-center justify-center rounded-lg transition-colors ${
+                                        isActive
+                                            ? 'bg-primary/10 dark:bg-primary-dark/15'
+                                            : ''
+                                    }`}
+                                >
+                                    <span className="material-icons-round text-[22px]" aria-hidden="true">
+                                        {icon}
+                                    </span>
                                 </span>
-                                <span className="text-[10px] font-medium leading-none">{label}</span>
+                                <span className={`text-[10px] leading-none ${isActive ? 'font-bold' : 'font-medium'}`}>
+                                    {label}
+                                </span>
                             </button>
                         );
                     })}
