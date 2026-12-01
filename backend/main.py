@@ -2593,6 +2593,136 @@ async def acta_matrimonio(request: Request, body_data: dict = Body(...), user: d
     )
 
 
+# --- SUNAT (RUC) -------------------------------------------------------------
+
+# RUC peruano: 11 dígitos. Empieza por 10 (persona natural), 15, 17, 20 (empresa).
+_RUC_RE = _re.compile(r"^\d{11}$")
+
+
+def _validar_ruc(valor: str) -> str:
+    limpio = _re.sub(r"[\s-]", "", str(valor or ""))
+    if not _RUC_RE.match(limpio):
+        raise HTTPException(
+            400,
+            detail="El RUC debe tener 11 dígitos. Ejemplo: 20467534026",
+        )
+    if limpio[0] not in "12456789":
+        raise HTTPException(400, detail="El RUC no empieza con un dígito válido.")
+    return limpio
+
+
+async def _consulta_sunat(
+    request: Request,
+    body_data: dict,
+    user: dict,
+    *,
+    opcion: str,
+    etiqueta_log: str,
+    enviar,
+):
+    """Lógica común de las consultas SUNAT: cobra solo si hay resultado."""
+    try:
+        user_id = user["id"]
+        cost = await db.get_cost_for_option(opcion)
+        cost = cost if cost is not None else 10
+
+        es_admin = user.get("role") == "admin"
+        es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
+        if not es_admin and not es_ilimitado:
+            if user.get("credits", 0) < cost:
+                raise HTTPException(
+                    402,
+                    detail=f"Créditos insuficientes: necesitas {cost} y tienes {user.get('credits', 0)}.",
+                )
+
+        datos = await enviar()
+
+        paths = datos.get("file_paths") or ([datos["file_path"]] if datos.get("file_path") else [])
+        tiene_datos = any(
+            k not in ("raw_text", "file_path", "file_paths", "image_paths")
+            and not k.startswith("_")
+            and v
+            for k, v in datos.items()
+        )
+        if not tiene_datos and not paths:
+            raise SinResultadosError(
+                "No se encontraron datos en SUNAT para esa consulta."
+            )
+
+        if not es_admin and not es_ilimitado:
+            await db.deduct_credits(user_id, cost)
+
+        await api_log_search(request, user_id, body_data.get("dni") or body_data.get("ruc") or "", etiqueta_log)
+
+        return {
+            "status": "success",
+            "message": "Consulta SUNAT realizada correctamente",
+            "file_path": datos.get("file_path"),
+            "file_paths": paths,
+            "data": {k: v for k, v in datos.items() if not k.startswith("_")},
+        }
+
+    except HTTPException:
+        raise
+    except SinResultadosError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error {etiqueta_log}: {e}")
+        raise internal_server_error()
+
+
+@app.post("/api/sunat/ruc-por-dni")
+async def sunat_ruc_por_dni(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """RUC 10 asociado a un DNI — /rucdni"""
+    dni = _validar_dni8(body_data.get("dni") or body_data.get("target"))
+    check_banned_dni(dni)
+    return await _consulta_sunat(
+        request, {**body_data, "dni": dni}, user,
+        opcion="ruc_por_dni",
+        etiqueta_log="sunat_ruc_dni",
+        enviar=lambda: bot_client.query_ruc_por_dni(dni),
+    )
+
+
+@app.post("/api/sunat/razon-social")
+async def sunat_razon_social(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """
+    Busca RUC por nombre de empresa — /rucsocial
+
+    El bot es irregular con esta consulta: con nombres como SAGA FALABELLA o
+    INTERBANK devuelve varias empresas, pero con otros responde un error
+    interno. Se mantiene publicada porque funciona en la mayoría de casos.
+    """
+    razon = (body_data.get("razon_social") or body_data.get("target") or "").strip()
+    if len(razon) < 3:
+        raise HTTPException(400, detail="Escribe al menos 3 letras de la razón social.")
+    # Solo letras, números, puntos y espacios: evita comandos inyectados.
+    if not _re.match(r"^[A-Za-zÁÉÍÓÚÑáéíóúñ0-9.&\- ]+$", razon):
+        raise HTTPException(
+            400,
+            detail="La razón social solo puede tener letras, números, puntos y guiones.",
+        )
+
+    return await _consulta_sunat(
+        request, {**body_data, "razon_social": razon}, user,
+        opcion="ruc_razon_social",
+        etiqueta_log="sunat_razon_social",
+        enviar=lambda: bot_client.query_ruc_razon_social(razon),
+    )
+
+
+@app.post("/api/sunat/pdf")
+async def sunat_pdf(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Ficha RUC en PDF — /sunatpdf"""
+    ruc = _validar_ruc(body_data.get("ruc") or body_data.get("target"))
+    return await _consulta_sunat(
+        request, {**body_data, "ruc": ruc}, user,
+        opcion="sunat_pdf",
+        etiqueta_log="sunat_pdf",
+        enviar=lambda: bot_client.query_sunat_pdf(ruc),
+    )
+
+
 @app.get("/api/banners")
 async def get_banners():
     banners = await db.get_active_banners()

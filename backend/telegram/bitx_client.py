@@ -70,6 +70,16 @@ BOT_COMMANDS: dict[str, dict] = {
     "acta_nacimiento":  {"cmd": "/actana", "timeout": 180, "label": "ACTA DE NACIMIENTO"},
     "acta_defuncion":   {"cmd": "/actdef", "timeout": 180, "label": "ACTA DE DEFUNCION"},
     "acta_matrimonio":  {"cmd": "/actmat", "timeout": 210, "label": "ACTA DE MATRIMONIO"},
+    # SUNAT (RUC). Verificadas una por una con el bot real:
+    #   /rucdni    OK  → se publica (solo devuelve RUC 10)
+    #   /rucsocial OK  → se publica (falla con algunos nombres, pero el bot
+    #                    sí opera y devuelve resultados en la mayoría)
+    #   /sunatpdf  OK  → se publica (ficha RUC en PDF)
+    #   /ruc       DESCARTADA: el bot responde "sin resultados" incluso con
+    #                    RUC válidos de empresas reales.
+    "ruc_por_dni":      {"cmd": "/rucdni",    "timeout": 180, "label": "RUC POR DNI"},
+    "ruc_razon_social": {"cmd": "/rucsocial", "timeout": 180, "label": "RUC POR RAZON SOCIAL"},
+    "sunat_pdf":        {"cmd": "/sunatpdf",  "timeout": 210, "label": "FICHA RUC PDF"},
     # Certificados de antecedentes (devuelven un PDF + datos del titular)
     "ant_policiales":   {"cmd": "/antpol", "timeout": 150, "label": "ANTECEDENTES POLICIALES"},
     "ant_penales":      {"cmd": "/antpen", "timeout": 150, "label": "ANTECEDENTES PENALES"},
@@ -128,6 +138,10 @@ _FILE_KINDS = {
     "Acta_Nacimiento_":    ("files", "pdf"),
     "Acta_Defuncion_":     ("files", "pdf"),
     "Acta_Matrimonio_":    ("files", "pdf"),
+    # SUNAT
+    "RUC_":                ("files", "pdf"),
+    "SUNAT_":              ("files", "pdf"),
+    "Ficha_":              ("files", "pdf"),
     "DNI_Elect_Frontal":   ("images", "png"),
     "DNI_Elect_Reverso":   ("images", "png"),
     "DNI_Virtual_Frontal": ("images", "png"),

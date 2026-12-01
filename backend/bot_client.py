@@ -237,6 +237,31 @@ class BotClient:
         """
         return await self._bitx("acta_defuncion", f"{dni} {fecha}")
 
+    # ── SUNAT (RUC) ──────────────────────────────────────────────────────
+
+    async def query_ruc_por_dni(self, dni: str) -> dict:
+        """
+        RUC 10 asociado a un DNI — /rucdni
+
+        Solo devuelve resultado si la persona tiene RUC de persona natural
+        con negocio. Si no, el bot responde "sin resultados".
+        """
+        return await self._bitx("ruc_por_dni", str(dni))
+
+    async def query_ruc_razon_social(self, razon_social: str) -> dict:
+        """
+        Busca RUC por nombre de empresa — /rucsocial
+
+        El bot puede devolver varias empresas. Con algunos nombres responde
+        "No se pudo completar la consulta" y el sondeo espera hasta agotar el
+        timeout, así que se deja un margen amplio.
+        """
+        return await self._bitx("ruc_razon_social", str(razon_social).strip().upper())
+
+    async def query_sunat_pdf(self, ruc: str) -> dict:
+        """Ficha RUC en PDF — /sunatpdf"""
+        return await self._bitx("sunat_pdf", str(ruc))
+
     async def query_acta_matrimonio(self, dni_ella: str, dni_el: str, fecha: str) -> dict:
         """
         Acta de matrimonio — /actmat <dni_ella> <dni_el> <DD-MM-AAAA>
