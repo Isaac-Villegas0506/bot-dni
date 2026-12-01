@@ -84,6 +84,10 @@ BOT_COMMANDS: dict[str, dict] = {
     "boleta_informativa": {"cmd": "/bol",    "timeout": 210, "label": "BOLETA INFORMATIVA"},
     "tarjeta_propiedad":  {"cmd": "/tarjpro", "timeout": 210, "label": "TARJETA DE PROPIEDAD"},
     "propiedades_pdf":    {"cmd": "/propdf",  "timeout": 210, "label": "PROPIEDADES PDF"},
+    # Recetas médicas. Formato con pipes: /ressalud Nom|DNI|FNac
+    "receta_essalud":     {"cmd": "/ressalud", "timeout": 210, "label": "RECETA ESSALUD"},
+    "receta_laluz":       {"cmd": "/rlaluz",   "timeout": 210, "label": "RECETA LA LUZ"},
+    "receta_minsa":       {"cmd": "/rminsa",   "timeout": 210, "label": "RECETA MINSA"},
     # Certificados de antecedentes (devuelven un PDF + datos del titular)
     "ant_policiales":   {"cmd": "/antpol", "timeout": 150, "label": "ANTECEDENTES POLICIALES"},
     "ant_penales":      {"cmd": "/antpen", "timeout": 150, "label": "ANTECEDENTES PENALES"},
@@ -152,6 +156,10 @@ _FILE_KINDS = {
     "TarjPro_Trasera_":    ("images", "jpg"),
     "Propiedades_":        ("files", "pdf"),
     "PROPDF_":             ("files", "pdf"),
+    # Recetas medicas (nombres verificados con el bot real)
+    "Receta_EsSalud_":     ("files", "pdf"),
+    "Receta_MINSA_":       ("files", "pdf"),
+    "RecetaLaLuz_":        ("files", "pdf"),
     "DNI_Elect_Frontal":   ("images", "png"),
     "DNI_Elect_Reverso":   ("images", "png"),
     "DNI_Virtual_Frontal": ("images", "png"),

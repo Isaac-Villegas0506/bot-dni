@@ -2849,6 +2849,151 @@ async def propiedad_pdf(request: Request, body_data: dict = Body(...), user: dic
     )
 
 
+# --- Recetas medicas ---------------------------------------------------------
+
+# Cada receta usa un comando con distinto numero de campos separados por "|":
+#   /ressalud Nombre|DNI|Edad|Medicamentos
+#   /rminsa   Nombre|DNI|Edad|Medicamentos
+#   /rlaluz   Nombre|DNI|Edad|Provincia|Diagnostico|Medicamentos
+# El bot rechaza el comando si falta algun campo, asi que se validan aqui para
+# dar un error claro en vez de la plantilla de "formato valido" del bot.
+
+_RECETA_TEXTO_RE = _re.compile(r"^[^|]{2,80}$")
+
+
+def _campo_receta(valor: str, nombre: str, *, maximo: int = 80) -> str:
+    """Valida un campo de texto de la receta (nombre, medicamentos...)."""
+    limpio = " ".join(str(valor or "").split())
+    if not limpio:
+        raise HTTPException(400, detail=f"Falta el campo: {nombre}.")
+    if len(limpio) > maximo:
+        raise HTTPException(400, detail=f"El campo {nombre} es demasiado largo (máx. {maximo}).")
+    # El pipe es el separador del bot: no puede ir dentro de un campo.
+    if "|" in limpio:
+        raise HTTPException(400, detail=f"El campo {nombre} no puede contener «|».")
+    return limpio
+
+
+def _campo_edad(valor: str) -> str:
+    limpio = str(valor or "").strip()
+    if not limpio.isdigit():
+        raise HTTPException(400, detail="La edad debe ser un número.")
+    edad = int(limpio)
+    if edad < 0 or edad > 120:
+        raise HTTPException(400, detail="La edad debe estar entre 0 y 120 años.")
+    return str(edad)
+
+
+async def _consulta_receta(
+    request: Request,
+    user: dict,
+    *,
+    opcion: str,
+    etiqueta_log: str,
+    objetivo: str,
+    enviar,
+):
+    """Cobro y registro comunes de las recetas."""
+    try:
+        user_id = user["id"]
+        cost = await db.get_cost_for_option(opcion)
+        cost = cost if cost is not None else 25
+
+        es_admin = user.get("role") == "admin"
+        es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
+        if not es_admin and not es_ilimitado:
+            if user.get("credits", 0) < cost:
+                raise HTTPException(
+                    402,
+                    detail=f"Créditos insuficientes: necesitas {cost} y tienes {user.get('credits', 0)}.",
+                )
+
+        datos = await enviar()
+
+        paths = datos.get("file_paths") or ([datos["file_path"]] if datos.get("file_path") else [])
+        if not paths:
+            raise SinResultadosError("El bot no devolvió la receta. Revisa los datos.")
+
+        if not es_admin and not es_ilimitado:
+            await db.deduct_credits(user_id, cost)
+
+        await api_log_search(request, user_id, objetivo, etiqueta_log)
+
+        return {
+            "status": "success",
+            "message": "Receta generada correctamente",
+            "file_path": datos.get("file_path"),
+            "file_paths": paths,
+            "data": {k: v for k, v in datos.items() if not k.startswith("_")},
+        }
+
+    except HTTPException:
+        raise
+    except SinResultadosError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error {etiqueta_log}: {e}")
+        raise internal_server_error()
+
+
+@app.post("/api/recetas/essalud")
+async def receta_essalud(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Receta EsSalud — /ressalud Nombre|DNI|Edad|Medicamentos"""
+    nombre = _campo_receta(body_data.get("nombre"), "nombre del paciente")
+    dni = _validar_dni8(body_data.get("dni"))
+    check_banned_dni(dni)
+    edad = _campo_edad(body_data.get("edad"))
+    medicamentos = _campo_receta(body_data.get("medicamentos"), "medicamentos", maximo=200)
+
+    return await _consulta_receta(
+        request, user,
+        opcion="receta_essalud",
+        etiqueta_log="receta_essalud",
+        objetivo=dni,
+        enviar=lambda: bot_client.query_receta_essalud(nombre, dni, edad, medicamentos),
+    )
+
+
+@app.post("/api/recetas/minsa")
+async def receta_minsa(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Receta MINSA — /rminsa Nombre|DNI|Edad|Medicamentos"""
+    nombre = _campo_receta(body_data.get("nombre"), "nombre del paciente")
+    dni = _validar_dni8(body_data.get("dni"))
+    check_banned_dni(dni)
+    edad = _campo_edad(body_data.get("edad"))
+    medicamentos = _campo_receta(body_data.get("medicamentos"), "medicamentos", maximo=200)
+
+    return await _consulta_receta(
+        request, user,
+        opcion="receta_minsa",
+        etiqueta_log="receta_minsa",
+        objetivo=dni,
+        enviar=lambda: bot_client.query_receta_minsa(nombre, dni, edad, medicamentos),
+    )
+
+
+@app.post("/api/recetas/laluz")
+async def receta_laluz(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Receta La Luz — /rlaluz Nombre|DNI|Edad|Provincia|Diagnóstico|Medicamentos"""
+    nombre = _campo_receta(body_data.get("nombre"), "nombre del paciente")
+    dni = _validar_dni8(body_data.get("dni"))
+    check_banned_dni(dni)
+    edad = _campo_edad(body_data.get("edad"))
+    provincia = _campo_receta(body_data.get("provincia"), "provincia")
+    diagnostico = _campo_receta(body_data.get("diagnostico"), "diagnóstico", maximo=200)
+    medicamentos = _campo_receta(body_data.get("medicamentos"), "medicamentos", maximo=200)
+
+    return await _consulta_receta(
+        request, user,
+        opcion="receta_laluz",
+        etiqueta_log="receta_laluz",
+        objetivo=dni,
+        enviar=lambda: bot_client.query_receta_laluz(
+            nombre, dni, edad, provincia, diagnostico, medicamentos,
+        ),
+    )
+
+
 @app.get("/api/banners")
 async def get_banners():
     banners = await db.get_active_banners()

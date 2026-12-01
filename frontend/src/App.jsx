@@ -35,6 +35,7 @@ const FiscaliaPage = lazy(() => import('./components/Fiscalia'));
 const ActasPage = lazy(() => import('./components/Actas'));
 const SunatPage = lazy(() => import('./components/Sunat'));
 const PropiedadesPage = lazy(() => import('./components/Propiedades'));
+const RecetasPage = lazy(() => import('./components/Recetas'));
 const VehiculosPage = lazy(() => import('./pages/Vehiculos'));
 const AdminPage = lazy(() => import('./pages/Admin'));
 const TermsPage = lazy(() => import('./pages/Terms'));
@@ -63,6 +64,7 @@ const VIEW_ROUTES = {
     actas: '/actas',
     sunat: '/sunat',
     propiedades: '/propiedades',
+    recetas: '/recetas',
 };
 
 export default function App() {
@@ -173,6 +175,7 @@ export default function App() {
               <Route path="/actas" element={<ActasPage />} />
               <Route path="/sunat" element={<SunatPage />} />
               <Route path="/propiedades" element={<PropiedadesPage />} />
+              <Route path="/recetas" element={<RecetasPage />} />
                         <Route path="/vehiculos" element={<VehiculosPage />} />
                         <Route path="/admin" element={<RequireAdmin><AdminPage /></RequireAdmin>} />
                         <Route path="/terminos" element={<TermsPage />} />
