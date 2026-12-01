@@ -1,7 +1,6 @@
 import { useSettings } from '../context/settingsContextValue';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
-import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import HelpModal from './HelpModal';
 import { useCreditCosts } from '../hooks/useCredits';
@@ -12,6 +11,7 @@ import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { mensajeDeError , ERRORES_CONSULTA} from '../utils/mensajes';
 import PdfViewer from './PdfViewer';
 import { OptionCard } from './ui/ConsultSurface';
+import SearchInputModal from './ui/SearchInputModal';
 import MedidasProteccion from './MedidasProteccion';
 
 /**
@@ -206,6 +206,46 @@ export default function Delitos() {
   ], [getCost]);
 
   const location = useLocation();
+
+  /**
+   * Campo del modal: DNI (8 dígitos) para las consultas por documento y placa
+   * (6 caracteres) para las vehiculares. Antecedentes Global usa DNI.
+   */
+  const camposDelitos = useMemo(() => {
+    if (!selectedOption) return [];
+    const esPlaca = selectedOption.id === 'placa';
+
+    if (esPlaca) {
+      return [{
+        key: 'placa',
+        label: 'Placa del vehículo',
+        placeholder: selectedOption.placeholder,
+        maxLength: 6,
+        uppercase: true,
+        value: targetId,
+        onChange: (v) => {
+          const limpio = v.toUpperCase().replace(/[^A-Z0-9]/g, '');
+          setTargetId(limpio);
+          if (limpio.length === 6) handleGenerate(limpio);
+        },
+      }];
+    }
+
+    return [{
+      key: 'dni',
+      label: 'DNI',
+      placeholder: selectedOption.placeholder,
+      maxLength: 8,
+      numeric: true,
+      value: targetId,
+      onChange: (v) => {
+        const limpio = v.replace(/\D/g, '');
+        setTargetId(limpio);
+        // Auto-búsqueda al completar los 8 dígitos.
+        if (limpio.length === 8) handleGenerate(limpio);
+      },
+    }];
+  }, [selectedOption, targetId, handleGenerate]);
   const hasAutoTriggered = useRef(false);
 
   useEffect(() => {
@@ -555,83 +595,20 @@ export default function Delitos() {
           )}
         </motion.div>
       )}
-      {/* INPUT MODAL (PORTAL) */}
-      {createPortal(
-        <AnimatePresence>
-          {showInputModal && selectedOption && (
-            <div className="fixed inset-0 z-[100] flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] bg-black/50 backdrop-blur-sm">
-              <motion.div
-                initial={{ scale: 0.9, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 0.9, opacity: 0 }}
-                className="bg-white dark:bg-slate-900 p-6 rounded-2xl shadow-2xl max-w-sm w-full border border-slate-200 dark:border-slate-700 relative z-10"
-              >
-                <div className="flex items-center gap-3 mb-6">
-                  <div className={`w-10 h-10 rounded-lg ${selectedOption.color} flex items-center justify-center text-white shrink-0`}>
-                    <span className="material-icons-round">{selectedOption.icon}</span>
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 dark:text-white leading-tight">
-                      {selectedOption.title}
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Ingrese {selectedOption.id === 'placa' ? 'la Placa' : 'el DNI'} a consultar
-                    </p>
-                  </div>
-                </div>
+      {/* Modal de búsqueda compartido */}
+      <SearchInputModal
+        isOpen={showInputModal}
+        onClose={() => setShowInputModal(false)}
+        onSubmit={() => handleGenerate()}
+        loading={loading}
+        option={selectedOption}
+        fields={camposDelitos}
+        hint={selectedOption?.id === 'placa'
+          ? 'La placa debe tener 6 caracteres, por ejemplo ABC123.'
+          : undefined}
+      />
 
-                <input
-                  inputMode={selectedOption.id === 'placa' ? 'text' : 'numeric'}
-                  maxLength={selectedOption.id === 'placa' ? 6 : 8}
-                  placeholder={selectedOption.placeholder}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border-none ring-1 ring-slate-200 dark:ring-slate-700 focus:ring-2 focus:ring-primary outline-none transition-colors font-mono text-lg text-center mb-6 text-slate-900 dark:text-white"
-                  type="text"
-                  value={targetId}
-                  onChange={(e) => {
-                    const val = e.target.value.toUpperCase();
-                    setTargetId(val);
-                    const isDniValid = (selectedOption.id === 'dni' || selectedOption.id === 'antper' || selectedOption.id === 'medidas') && val.length === 8;
-                    const isPlacaValid = selectedOption.id === 'placa' && /^[A-Z0-9]{6}$/i.test(val);
-                    if (isDniValid || isPlacaValid) {
-                      handleGenerate(val);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      const isDniValid = (selectedOption.id === 'dni' || selectedOption.id === 'medidas') && targetId.length === 8;
-                      const isPlacaValid = selectedOption.id === 'placa' && /^[A-Z0-9]{6}$/i.test(targetId);
-                      if (isDniValid || isPlacaValid) handleGenerate();
-                    }
-                  }}
-                  autoFocus
-                />
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setShowInputModal(false)}
-                    className="flex-1 py-2.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition-colors"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    onClick={handleGenerate}
-                    disabled={!targetId || (selectedOption.id === 'dni' && targetId.length !== 8) || (selectedOption.id === 'placa' && !/^[A-Z0-9]{6}$/i.test(targetId))}
-                    className={`flex-1 py-2.5 rounded-xl font-bold text-white transition-colors shadow-lg flex items-center justify-center gap-2 ${!targetId || (selectedOption.id === 'dni' && targetId.length !== 8) || (selectedOption.id === 'placa' && !/^[A-Z0-9]{6}$/i.test(targetId))
-                        ? 'bg-slate-300 dark:bg-slate-700 cursor-not-allowed'
-                        : 'bg-primary hover:bg-primary-hover shadow-primary/30'
-                      }`}
-                  >
-                    <span className="material-icons-round text-sm">search</span>Consultar
-                  </button>
-                </div>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
 
-      {/* Exit Confirmation Modal */}
-      <AnimatePresence>
         {showExitModal && (
           <div className="fixed inset-0 z-[110] flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))]">
             <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setShowExitModal(false)}></div>
@@ -678,7 +655,6 @@ export default function Delitos() {
             </motion.div>
           </div>
         )}
-      </AnimatePresence>
 
       <HelpModal
         isOpen={helpModal.isOpen}

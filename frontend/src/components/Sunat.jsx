@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
 import { useCreditCosts } from '../hooks/useCredits';
@@ -8,6 +7,7 @@ import { useLoading } from '../context/LoadingContext';
 import { getApiUrl } from '../utils/api';
 import { ERRORES_CONSULTA, mensajeDeError } from '../utils/mensajes';
 import { OptionCard } from './ui/ConsultSurface';
+import SearchInputModal from './ui/SearchInputModal';
 import HelpModal from './HelpModal';
 import AlertModal from './AlertModal';
 import PdfViewer from './PdfViewer';
@@ -141,7 +141,7 @@ export default function Sunat() {
 
     const handleGenerate = useCallback(async (override) => {
         if (loading || !selectedOption) return;
-        const texto = (override ?? valor).trim();
+        const texto = String(override ?? valor).trim();
 
         const error = validar(selectedOption, texto);
         if (error) {
@@ -204,15 +204,6 @@ export default function Sunat() {
         }
     }, [loading, selectedOption, valor, user, showLoading, hideLoading, openLoginModal]);
 
-    // Dispara sola al completar: DNI (8) o RUC (11). Razón social, con Enter
-    // o con el botón, porque el nombre puede ser de cualquier longitud.
-    useEffect(() => {
-        if (!showInputModal || !selectedOption || loading) return;
-        const campo = selectedOption.campo;
-        if (campo === 'dni' && /^\d{8}$/.test(valor)) handleGenerate(valor);
-        if (campo === 'ruc' && rucValido(valor)) handleGenerate(valor);
-    }, [valor, showInputModal, selectedOption, loading, handleGenerate]);
-
     const descargar = async () => {
         const ruta = generatedData?.archivos?.[0];
         if (!ruta) return;
@@ -254,6 +245,46 @@ export default function Sunat() {
     };
 
     const visibles = opciones.filter((o) => isFeatureEnabled(`option_${o.id}`));
+
+    /**
+     * Campos del modal según la consulta.
+     *
+     * La auto-búsqueda se hace donde el dato es inequívoco: DNI de 8 dígitos
+     * o RUC de 11. La razón social es texto libre, así que solo se busca con
+     * el botón o con Enter.
+     */
+    const camposSunat = useMemo(() => {
+        if (!selectedOption) return [];
+        const campo = selectedOption.campo;
+
+        if (campo === 'razon_social') {
+            return [{
+                key: 'razon_social',
+                label: 'Razón social',
+                placeholder: selectedOption.placeholder,
+                maxLength: 60,
+                uppercase: true,
+                value: valor,
+                onChange: setValor,
+            }];
+        }
+
+        const esRuc = campo === 'ruc';
+        return [{
+            key: campo,
+            label: esRuc ? 'RUC' : 'DNI',
+            placeholder: selectedOption.placeholder,
+            maxLength: esRuc ? 11 : 8,
+            numeric: true,
+            value: valor,
+            onChange: (v) => {
+                setValor(v);
+                // Auto-búsqueda al completar el documento.
+                if (esRuc && v.length === 11) handleGenerate(v);
+                if (!esRuc && v.length === 8) handleGenerate(v);
+            },
+        }];
+    }, [selectedOption, valor, handleGenerate]);
 
     // Campos que se muestran al usuario (sin los internos del parser).
     const IGNORAR = new Set(['raw_text', 'file_path', 'file_paths', 'image_paths', 'archivos', 'consulta', 'tipo']);
@@ -366,79 +397,18 @@ export default function Sunat() {
                 </motion.div>
             )}
 
-            {/* Modal de entrada */}
-            {createPortal(
-                <AnimatePresence>
-                    {showInputModal && selectedOption && (
-                        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 px-[max(1rem,var(--safe-left))] py-[max(1rem,var(--safe-top))] backdrop-blur-sm">
-                            <motion.div
-                                initial={{ scale: 0.94, opacity: 0 }}
-                                animate={{ scale: 1, opacity: 1 }}
-                                exit={{ scale: 0.94, opacity: 0 }}
-                                className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
-                            >
-                                <div className="mb-5 flex items-start justify-between gap-3">
-                                    <div className="min-w-0">
-                                        <h3 className="text-base font-bold leading-tight text-slate-900 dark:text-white">
-                                            {selectedOption.title}
-                                        </h3>
-                                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                                            {selectedOption.desc}
-                                        </p>
-                                    </div>
-                                    <button
-                                        onClick={() => setShowInputModal(false)}
-                                        aria-label="Cerrar"
-                                        className="flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
-                                    >
-                                        <span className="material-icons-round text-[20px]">close</span>
-                                    </button>
-                                </div>
+            {/* Modal de búsqueda compartido */}
+            <SearchInputModal
+                isOpen={showInputModal}
+                onClose={() => setShowInputModal(false)}
+                onSubmit={() => handleGenerate()}
+                loading={loading}
+                option={selectedOption}
+                submitLabel="Consultar"
+                fields={camposSunat}
+                hint={selectedOption?.nota}
+            />
 
-                                <label className="block">
-                                    <span className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                                        {selectedOption.campo === 'dni' ? 'DNI'
-                                            : selectedOption.campo === 'ruc' ? 'RUC'
-                                                : 'Razón social'}
-                                    </span>
-                                    <input
-                                        type="text"
-                                        autoFocus
-                                        inputMode={selectedOption.campo === 'razon_social' ? 'text' : 'numeric'}
-                                        maxLength={selectedOption.campo === 'razon_social' ? 60 : 11}
-                                        value={valor}
-                                        onChange={(e) => {
-                                            const v = selectedOption.campo === 'razon_social'
-                                                ? e.target.value.toUpperCase()
-                                                : e.target.value.replace(/\D/g, '');
-                                            setValor(v);
-                                        }}
-                                        onKeyDown={(e) => { if (e.key === 'Enter') handleGenerate(); }}
-                                        placeholder={selectedOption.placeholder}
-                                        className={`w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white ${selectedOption.campo === 'razon_social' ? 'text-sm font-semibold' : 'text-center font-mono text-lg font-bold tabular-nums'}`}
-                                    />
-                                </label>
-
-                                {selectedOption.nota && (
-                                    <p className="mt-2 text-[11px] leading-relaxed text-slate-400">
-                                        {selectedOption.nota}
-                                    </p>
-                                )}
-
-                                <button
-                                    onClick={() => handleGenerate()}
-                                    disabled={loading}
-                                    className="btn-primary-minimal mt-4 w-full px-4 text-sm disabled:opacity-60"
-                                >
-                                    <span className="material-icons-round text-[18px]">search</span>
-                                    Consultar
-                                </button>
-                            </motion.div>
-                        </div>
-                    )}
-                </AnimatePresence>,
-                document.body,
-            )}
 
             {/* Aviso de salida */}
             {showExitModal && (

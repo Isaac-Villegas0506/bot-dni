@@ -279,50 +279,27 @@ function SharedModals({ showInputModal, selectedOption, dni, setDni, onCancel, o
   }, [dni, showInputModal, onGenerate]);
 
   if (!showInputModal || !selectedOption) return null;
-  return createPortal(
-    <AnimatePresence>
-      <div className="fixed inset-0 z-[100] flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] bg-black/50 backdrop-blur-sm">
-        <motion.div
-          initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ scale: 0.9, opacity: 0 }}
-          className="bg-white dark:bg-slate-900 p-6 rounded-2xl shadow-2xl max-w-sm w-full border border-slate-200 dark:border-slate-700"
-        >
-          <div className="flex items-center gap-3 mb-5">
-            <div className={`w-10 h-10 rounded-xl ${selectedOption.color} flex items-center justify-center text-white shrink-0`}>
-              <span className="material-icons-round">{selectedOption.icon}</span>
-            </div>
-            <div>
-              <p className="font-bold text-slate-900 dark:text-white text-sm leading-tight">{selectedOption.title}</p>
-            </div>
-          </div>
-          <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">
-            Ingresa el DNI a consultar
-          </label>
-          <input
-            type="text" inputMode="numeric" maxLength={8}
-            value={dni} onChange={e => setDni(e.target.value.replace(/\D/g, ''))}
-            onKeyDown={e => e.key === 'Enter' && onGenerate()}
-            placeholder="Ej: 72345678"
-            className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-lg tracking-widest focus:outline-none focus:ring-2 focus:ring-primary mb-4"
-            autoFocus
-          />
-          <div className="flex gap-3">
-            <button onClick={onCancel}
-              className="flex-1 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors text-sm">
-              Cancelar
-            </button>
-            <button onClick={onGenerate} disabled={dni.length !== 8}
-              className={`flex-1 py-3 rounded-xl font-bold text-white text-sm transition-colors shadow-lg flex items-center justify-center gap-2 ${dni.length === 8 ? `${selectedOption.color} hover:opacity-90 ${selectedOption.colorShadow}` : 'bg-slate-300 dark:bg-slate-700 cursor-not-allowed'}`}>
-              <span className="material-icons-round text-sm">search</span>
-              Consultar
-            </button>
-          </div>
-        </motion.div>
-      </div>
-    </AnimatePresence>,
-    document.body
-  );
-}
 
+  return (
+    <SearchInputModal
+      isOpen={showInputModal}
+      onClose={onCancel}
+      onSubmit={onGenerate}
+      option={selectedOption}
+      hint="Ingresa el DNI de 8 dígitos a consultar."
+      fields={[{
+        key: 'dni',
+        label: 'DNI a consultar',
+        placeholder: 'Ej: 72345678',
+        maxLength: 8,
+        numeric: true,
+        value: dni,
+        onChange: setDni,
+      }]}
+    />
+  );
+
+}
 export default function FamiliaresDNI() {
   const { isFeatureEnabled } = useSettings();
   const { user, openLoginModal } = useAuth();

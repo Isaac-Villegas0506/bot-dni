@@ -1,7 +1,6 @@
 import { useSettings } from '../context/settingsContextValue';
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
-import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import HelpModal from './HelpModal';
 import { useCreditCosts } from '../hooks/useCredits';
@@ -12,6 +11,7 @@ import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { mensajeDeError , ERRORES_CONSULTA} from '../utils/mensajes';
 import PdfViewer from './PdfViewer';
 import { OptionCard } from './ui/ConsultSurface';
+import SearchInputModal from './ui/SearchInputModal';
 
 function parseFiscalia(rawText) {
   if (!rawText) return [];
@@ -362,6 +362,33 @@ export default function Fiscalia() {
     sessionStorage.removeItem('fiscalia_data');
   };
 
+
+    /**
+     * Campo del modal de búsqueda de Fiscalía.
+     *
+     * Según la opción pide DNI (8 dígitos) o RUC (11). La auto-búsqueda se
+     * dispara solo cuando la longitud del documento elegido está completa.
+     */
+    const camposFiscalia = useMemo(() => {
+        if (!selectedOption) return [];
+        const esRuc = selectedOption.id === 'fiscalia_ruc';
+        const largo = esRuc ? 11 : 8;
+
+        return [{
+            key: 'documento',
+            label: esRuc ? 'RUC' : 'DNI',
+            placeholder: selectedOption.placeholder || (esRuc ? '11 dígitos' : '8 dígitos'),
+            maxLength: largo,
+            numeric: true,
+            value: targetId,
+            onChange: (v) => {
+                const limpio = v.replace(/\D/g, '');
+                setTargetId(limpio);
+                if (limpio.length === largo) handleGenerate(limpio);
+            },
+        }];
+    }, [selectedOption, targetId, handleGenerate]);
+
   return (
     <div className="w-full max-w-5xl mx-auto p-4 flex flex-col items-center ">
       {view === 'selection' && (
@@ -536,81 +563,15 @@ export default function Fiscalia() {
         </motion.div>
       )}
       {/* INPUT MODAL (PORTAL) */}
-      {createPortal(
-        <AnimatePresence>
-          {showInputModal && selectedOption && (
-            <div className="fixed inset-0 z-[100] flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] bg-black/50 backdrop-blur-sm">
-              <motion.div
-                initial={{ scale: 0.9, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 0.9, opacity: 0 }}
-                className="bg-white dark:bg-slate-900 p-6 rounded-2xl shadow-2xl max-w-sm w-full border border-slate-200 dark:border-slate-700 relative z-10"
-              >
-                <div className="flex items-center gap-3 mb-6">
-                  <div className={`w-10 h-10 rounded-lg ${selectedOption.color} flex items-center justify-center text-white shrink-0`}>
-                    <span className="material-icons-round">{selectedOption.icon}</span>
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 dark:text-white leading-tight">
-                      {selectedOption.title}
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      Ingrese el dato a consultar
-                    </p>
-                  </div>
-                </div>
-
-                <input
-                  inputMode={['fiscalia_dni', 'fiscalia_ruc'].includes(selectedOption.id) ? 'numeric' : 'text'}
-                  maxLength={selectedOption.id === 'fiscalia_dni' ? 8 : (selectedOption.id === 'fiscalia_ruc' ? 11 : 50)}
-                  placeholder={selectedOption.placeholder}
-                  className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border-none ring-1 ring-slate-200 dark:ring-slate-700 focus:ring-2 focus:ring-primary outline-none transition-colors font-mono text-xs sm:text-sm md:text-lg text-center mb-6 text-slate-900 dark:text-white"
-                  type="text"
-                  value={targetId}
-                  onChange={(e) => {
-                    const val = e.target.value.toUpperCase();
-                    setTargetId(val);
-                    const isDniValid = selectedOption.id === 'fiscalia_dni' && val.length === 8;
-                    const isRucValid = selectedOption.id === 'fiscalia_ruc' && val.length === 11;
-                    if (isDniValid || isRucValid) {
-                      handleGenerate(val);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      const isValid =
-                        (selectedOption.id === 'fiscalia_dni' && targetId.length === 8) ||
-                        (selectedOption.id === 'fiscalia_ruc' && targetId.length === 11) ||
-                        (!['fiscalia_dni', 'fiscalia_ruc'].includes(selectedOption.id) && targetId.length > 0);
-                      if (isValid) handleGenerate();
-                    }
-                  }}
-                  autoFocus
-                />
-                <div className="flex gap-3">
-                  <button
-                    onClick={() => setShowInputModal(false)}
-                    className="flex-1 py-2.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition-colors"
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    onClick={handleGenerate}
-                    disabled={!targetId || (selectedOption.id === 'fiscalia_dni' && targetId.length !== 8) || (selectedOption.id === 'fiscalia_ruc' && targetId.length !== 11)}
-                    className={`flex-1 py-2.5 rounded-xl font-bold text-white transition-colors shadow-lg flex items-center justify-center gap-2 ${!targetId || (selectedOption.id === 'fiscalia_dni' && targetId.length !== 8) || (selectedOption.id === 'fiscalia_ruc' && targetId.length !== 11)
-                        ? 'bg-slate-300 dark:bg-slate-700 cursor-not-allowed'
-                        : 'bg-primary hover:bg-primary-hover shadow-primary/30'
-                      }`}
-                  >
-                    <span className="material-icons-round text-sm">search</span>Consultar
-                  </button>
-                </div>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>,
-        document.body
-      )}
+      {/* Modal de búsqueda compartido */}
+      <SearchInputModal
+        isOpen={showInputModal}
+        onClose={() => setShowInputModal(false)}
+        onSubmit={() => handleGenerate()}
+        loading={loading}
+        option={selectedOption}
+        fields={camposFiscalia}
+      />
 
       {/* Exit Confirmation Modal */}
       <AnimatePresence>

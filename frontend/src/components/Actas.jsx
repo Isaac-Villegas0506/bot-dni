@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
 import { useCreditCosts } from '../hooks/useCredits';
@@ -9,6 +8,7 @@ import { getApiUrl } from '../utils/api';
 import { ERRORES_CONSULTA } from '../utils/mensajes';
 import { mensajeDeError } from '../utils/mensajes';
 import { OptionCard } from './ui/ConsultSurface';
+import SearchInputModal from './ui/SearchInputModal';
 import HelpModal from './HelpModal';
 import AlertModal from './AlertModal';
 import PdfViewer from './PdfViewer';
@@ -137,7 +137,7 @@ export default function Actas() {
         setShowInputModal(true);
     };
 
-    const handleGenerate = useCallback(async () => {
+    const ejecutarConsulta = useCallback(async (d, dEl, fch) => {
         if (loading || !selectedOption) return;
 
         if (!user) {
@@ -153,7 +153,7 @@ export default function Actas() {
         }
 
         // Validaciones por tipo de acta.
-        if (!/^\d{8}$/.test(dni)) {
+        if (!/^\d{8}$/.test(d)) {
             setAlert({
                 isOpen: true,
                 type: 'warning',
@@ -162,7 +162,7 @@ export default function Actas() {
             });
             return;
         }
-        if (selectedOption.campos.includes('dni_el') && !/^\d{8}$/.test(dniEl)) {
+        if (selectedOption.campos.includes('dni_el') && !/^\d{8}$/.test(dEl)) {
             setAlert({
                 isOpen: true,
                 type: 'warning',
@@ -171,7 +171,7 @@ export default function Actas() {
             });
             return;
         }
-        if (selectedOption.campos.includes('fecha') && !fechaValida(fecha)) {
+        if (selectedOption.campos.includes('fecha') && !fechaValida(fch)) {
             setAlert({
                 isOpen: true,
                 type: 'warning',
@@ -201,9 +201,9 @@ export default function Actas() {
 
         try {
             const token = localStorage.getItem('token');
-            const body = { dni };
-            if (selectedOption.campos.includes('dni_el')) body.dni_el = dniEl;
-            if (selectedOption.campos.includes('fecha')) body.fecha = fecha;
+            const body = { dni: d };
+            if (selectedOption.campos.includes('dni_el')) body.dni_el = dEl;
+            if (selectedOption.campos.includes('fecha')) body.fecha = fch;
 
             const res = await fetch(getApiUrl(selectedOption.endpoint), {
                 method: 'POST',
@@ -220,7 +220,7 @@ export default function Actas() {
                 const { type, title, message } = mensajeDeError(
                     { status: res.status, detail: data.detail },
                     'dni',
-                    dni,
+                    d,
                 );
                 setAlert({ isOpen: true, type, title, message });
                 return;
@@ -233,32 +233,33 @@ export default function Actas() {
                 ...data.data,
                 archivos: paths,
                 queryType: selectedOption.id,
-                queryTarget: dni,
-                fecha,
+                queryTarget: d,
+                fecha: fch,
             });
             setHasDownloaded(false);
             setExitCountDown(5);
             setView('result');
         } catch (err) {
-            const { type, title, message } = mensajeDeError(err, 'dni', dni);
+            const { type, title, message } = mensajeDeError(err, 'dni', d);
             setAlert({ isOpen: true, type, title, message });
         } finally {
             hideLoading();
             setLoading(false);
         }
     }, [
-        loading, selectedOption, user, dni, dniEl, fecha,
+        loading, selectedOption, user,
         showLoading, hideLoading, registerAbort, openLoginModal,
     ]);
 
-    // Búsqueda automática: se dispara cuando los campos del acta están completos.
-    useEffect(() => {
-        if (!showInputModal || !selectedOption || loading) return;
-        const listoDni = /^\d{8}$/.test(dni);
-        const listoPareja = !selectedOption.campos.includes('dni_el') || /^\d{8}$/.test(dniEl);
-        const listoFecha = !selectedOption.campos.includes('fecha') || fechaValida(fecha);
-        if (listoDni && listoPareja && listoFecha) handleGenerate();
-    }, [dni, dniEl, fecha, showInputModal, selectedOption, loading, handleGenerate]);
+    // Permite pasar valores concretos (auto-búsqueda o Enter) sin depender del
+    // estado, que puede no haberse actualizado todavía en el mismo tick.
+    const handleGenerateCon = useCallback((extra = {}) => {
+        const d = extra.dni ?? dni;
+        const dEl = extra.dni_el ?? dniEl;
+        const fch = extra.fecha ?? fecha;
+        return ejecutarConsulta(d, dEl, fch);
+    }, [dni, dniEl, fecha, ejecutarConsulta]);
+
 
     const descargar = async () => {
         const ruta = generatedData?.archivos?.[0];
@@ -305,6 +306,76 @@ export default function Actas() {
     };
 
     const visibles = opciones.filter((o) => isFeatureEnabled(`option_${o.id}`));
+
+    /**
+     * Campos del modal según el tipo de acta.
+     *
+     * La auto-búsqueda solo se activa cuando TODOS los campos del acta están
+     * completos: en matrimonio no tiene sentido buscar con un solo DNI, y la
+     * fecha es obligatoria en defunción y matrimonio.
+     */
+    const camposActas = useMemo(() => {
+        if (!selectedOption) return [];
+
+        const lista = [{
+            key: 'dni',
+            label: selectedOption.campos.includes('dni_el') ? 'DNI de ella' : 'DNI',
+            placeholder: '8 dígitos',
+            maxLength: 8,
+            numeric: true,
+            value: dni,
+            onChange: (v) => {
+                setDni(v);
+                // Se busca sola solo si el acta no requiere más datos.
+                if (selectedOption.campos.length === 1 && v.length === 8) {
+                    handleGenerateCon({ dni: v });
+                }
+            },
+        }];
+
+        if (selectedOption.campos.includes('dni_el')) {
+            lista.push({
+                key: 'dni_el',
+                label: 'DNI de él',
+                placeholder: '8 dígitos',
+                maxLength: 8,
+                numeric: true,
+                value: dniEl,
+                onChange: (v) => {
+                    setDniEl(v);
+                    // Matrimonio: se dispara cuando ambos DNI y la fecha están listos.
+                    if (v.length === 8 && /^\d{8}$/.test(dni) && fechaValida(fecha)) {
+                        handleGenerateCon({ dni, dni_el: v });
+                    }
+                },
+            });
+        }
+
+        if (selectedOption.campos.includes('fecha')) {
+            lista.push({
+                key: 'fecha',
+                label: 'Fecha del acta',
+                placeholder: 'DD-MM-AAAA',
+                maxLength: 10,
+                mask: (v) => {
+                    const n = v.replace(/\D/g, '').slice(0, 8);
+                    if (n.length > 4) return `${n.slice(0, 2)}-${n.slice(2, 4)}-${n.slice(4)}`;
+                    if (n.length > 2) return `${n.slice(0, 2)}-${n.slice(2)}`;
+                    return n;
+                },
+                value: fecha,
+                onChange: (v) => {
+                    setFecha(v);
+                    if (fechaValida(v) && /^\d{8}$/.test(dni)) {
+                        const conyuge = selectedOption.campos.includes('dni_el') ? /^\d{8}$/.test(dniEl) : true;
+                        if (conyuge) handleGenerateCon({ fecha: v });
+                    }
+                },
+            });
+        }
+
+        return lista;
+    }, [selectedOption, dni, dniEl, fecha, handleGenerateCon]);
 
     return (
         <div className="mx-auto w-full max-w-5xl p-4">
@@ -382,108 +453,20 @@ export default function Actas() {
                 </motion.div>
             )}
 
-            {/* Modal de entrada */}
-            {createPortal(
-                <AnimatePresence>
-                    {showInputModal && selectedOption && (
-                        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 px-[max(1rem,var(--safe-left))] py-[max(1rem,var(--safe-top))] backdrop-blur-sm">
-                            <motion.div
-                                initial={{ scale: 0.94, opacity: 0 }}
-                                animate={{ scale: 1, opacity: 1 }}
-                                exit={{ scale: 0.94, opacity: 0 }}
-                                className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
-                            >
-                                <div className="mb-5 flex items-start justify-between gap-3">
-                                    <div className="min-w-0">
-                                        <h3 className="text-base font-bold leading-tight text-slate-900 dark:text-white">
-                                            {selectedOption.title}
-                                        </h3>
-                                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                                            Completa los datos para generar el acta
-                                        </p>
-                                    </div>
-                                    <button
-                                        onClick={() => setShowInputModal(false)}
-                                        aria-label="Cerrar"
-                                        className="flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
-                                    >
-                                        <span className="material-icons-round text-[20px]">close</span>
-                                    </button>
-                                </div>
+            {/* Modal de búsqueda compartido: mismo diseño en todas las pestañas */}
+            <SearchInputModal
+                isOpen={showInputModal}
+                onClose={() => setShowInputModal(false)}
+                onSubmit={() => handleGenerateCon()}
+                loading={loading}
+                option={selectedOption}
+                submitLabel="Generar acta"
+                fields={camposActas}
+                hint={selectedOption?.campos.includes('fecha')
+                    ? 'La fecha debe ser DD-MM-AAAA y existir en el calendario.'
+                    : undefined}
+            />
 
-                                <div className="space-y-3">
-                                    <label className="block">
-                                        <span className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                                            {selectedOption.campos.includes('dni_el') ? 'DNI de ella' : 'DNI'}
-                                        </span>
-                                        <input
-                                            type="text"
-                                            inputMode="numeric"
-                                            maxLength={8}
-                                            autoFocus
-                                            value={dni}
-                                            onChange={(e) => setDni(e.target.value.replace(/\D/g, ''))}
-                                            placeholder="8 dígitos"
-                                            className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-center font-mono text-lg font-bold tabular-nums text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                                        />
-                                    </label>
-
-                                    {selectedOption.campos.includes('dni_el') && (
-                                        <label className="block">
-                                            <span className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                                                DNI de él
-                                            </span>
-                                            <input
-                                                type="text"
-                                                inputMode="numeric"
-                                                maxLength={8}
-                                                value={dniEl}
-                                                onChange={(e) => setDniEl(e.target.value.replace(/\D/g, ''))}
-                                                placeholder="8 dígitos"
-                                                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-center font-mono text-lg font-bold tabular-nums text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                                            />
-                                        </label>
-                                    )}
-
-                                    {selectedOption.campos.includes('fecha') && (
-                                        <label className="block">
-                                            <span className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                                                Fecha del acta
-                                            </span>
-                                            <input
-                                                type="text"
-                                                inputMode="numeric"
-                                                maxLength={10}
-                                                value={fecha}
-                                                onChange={(e) => {
-                                                    // Máscara DD-MM-AAAA mientras se escribe.
-                                                    const n = e.target.value.replace(/\D/g, '').slice(0, 8);
-                                                    let out = n;
-                                                    if (n.length > 4) out = `${n.slice(0, 2)}-${n.slice(2, 4)}-${n.slice(4)}`;
-                                                    else if (n.length > 2) out = `${n.slice(0, 2)}-${n.slice(2)}`;
-                                                    setFecha(out);
-                                                }}
-                                                placeholder="DD-MM-AAAA"
-                                                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-center font-mono text-lg font-bold tabular-nums text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                                            />
-                                        </label>
-                                    )}
-                                </div>
-
-                                <button
-                                    onClick={handleGenerate}
-                                    disabled={loading}
-                                    className="btn-primary-minimal mt-5 w-full px-4 text-sm disabled:opacity-60"
-                                >
-                                    <span className="material-icons-round text-[18px]">description</span>
-                                    Generar acta
-                                </button>
-                            </motion.div>
-                        </div>
-                    )}
-                </AnimatePresence>,
-                document.body,
-            )}
 
             {/* Aviso de salida */}
             {showExitModal && (
