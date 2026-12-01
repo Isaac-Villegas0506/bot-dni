@@ -71,6 +71,9 @@ export const ERRORES_CONSULTA = {
         'Necesitas iniciar sesión para usar esta función. ' +
         'Entra con tu cuenta de Google y vuelve a intentarlo.',
 
+    documentoBloqueado:
+        'Esta consulta no está permitida porque el documento o nombre está bloqueado en el sistema. Si crees que es un error, contacta con soporte.',
+
     sinPermisos:
         'Tu cuenta no tiene acceso a esta función. ' +
         'Si crees que es un error, escríbenos.',
@@ -291,6 +294,13 @@ export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '')
                     type: 'warning',
                     title: 'Verificación caducada',
                     message: ERRORES_CONSULTA.captchaVencido,
+                };
+            }
+            if (/bloquead|no est[aá] permitida/i.test(limpio)) {
+                return {
+                    type: 'warning',
+                    title: 'Consulta bloqueada',
+                    message: ERRORES_CONSULTA.documentoBloqueado,
                 };
             }
             if (status === 402 || /cr[eé]dito/i.test(limpio)) {

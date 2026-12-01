@@ -51,11 +51,14 @@ window.fetch = (...args) => {
 };
 
 // Mapa de vistas legacy → rutas reales (compatibilidad con Sidebar)
+// Si se añade una pestaña nueva hay que registrarla aquí: sin entrada,
+// `handleViewChange` cae al fallback '/' y el clic devuelve al inicio.
 const VIEW_ROUTES = {
     home: '/', history: '/historial', shop: '/tienda',
     generator: '/generador', familiares: '/familiares',
     telefono: '/telefono', policiales: '/policiales', delitos: '/delitos', vehiculos: '/vehiculos', admin: '/admin',
-    terms: '/terminos', facial: '/facial', creditos: '/creditos', fiscalia: '/fiscalia', infoglobal: '/infoglobal'
+    terms: '/terminos', facial: '/facial', creditos: '/creditos', fiscalia: '/fiscalia', infoglobal: '/infoglobal',
+    actas: '/actas',
 };
 
 export default function App() {

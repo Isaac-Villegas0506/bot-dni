@@ -14,6 +14,7 @@ const getExpectedSeconds = (type, message) => {
     if (type === 'familiares') return 60; // Often produces PDFs
     if (type === 'metadata') return 60; // Info Global: reporte integrado en PDF
     if (type === 'facial') return 60;
+    if (type === 'actas') return 90; // RENIEC puede tardar en generar el acta
 
     if (!message) return 0;
     if (message.toUpperCase().includes('PDF')) return 60;
@@ -95,6 +96,37 @@ const ALL_LOADING_PHRASES = {
         stage2: ["Verificando titularidad de la línea...", "Consultando registros..."],
         stage3: ["Buscando líneas asociadas...", "Cruzando información..."],
         stage4: ["Generando reporte telefónico...", "Consolidando reporte..."]
+    },
+    // Actas RENIEC: el texto cambia según el acta que se esté generando.
+    actas: {
+        stage1: ["Conectando con RENIEC...", "Abriendo el registro civil..."],
+        stage2: ["Buscando el acta en el archivo digital...", "Verificando el DNI en el padrón..."],
+        stage3: ["Validando la partida...", "Sellando el documento..."],
+        stage4: ["Generando el PDF del acta...", "Esto puede tardar un momento..."]
+    },
+    acta_nacimiento: {
+        stage1: ["Conectando con RENIEC...", "Abriendo el registro civil..."],
+        stage2: ["Buscando la partida de nacimiento...", "Verificando el titular..."],
+        stage3: ["Validando el acta digital...", "Aplicando sello oficial..."],
+        stage4: ["Generando el PDF del acta...", "Casi listo..."]
+    },
+    acta_defuncion: {
+        stage1: ["Conectando con RENIEC...", "Consultando el registro civil..."],
+        stage2: ["Buscando el acta de defunción...", "Verificando la fecha indicada..."],
+        stage3: ["Validando el registro...", "Aplicando sello oficial..."],
+        stage4: ["Generando el PDF del acta...", "Casi listo..."]
+    },
+    acta_matrimonio: {
+        stage1: ["Conectando con RENIEC...", "Consultando el registro civil..."],
+        stage2: ["Buscando el acta matrimonial...", "Verificando ambos cónyuges..."],
+        stage3: ["Cruzando los DNI...", "Validando la fecha de celebración..."],
+        stage4: ["Generando el PDF del acta...", "Casi listo..."]
+    },
+    requisitorias: {
+        stage1: ["Conectando con la PNP...", "Estableciendo conexión..."],
+        stage2: ["Consultando el registro de requisitorias...", "Verificando el DNI..."],
+        stage3: ["Cruzando información policial...", "Buscando órdenes vigentes..."],
+        stage4: ["Generando el certificado...", "Dando formato al documento..."]
     }
 };
 

@@ -269,7 +269,13 @@ export default function Delitos() {
     }
 
     setShowInputModal(false);
-    showLoading(null, 'delitos');
+    // Mensajes de carga acordes al tipo de consulta.
+    const TIPO_CARGA = {
+      requisitorias: 'requisitorias',
+      medidas: 'policiales',
+      antper: 'delitos',
+    };
+    showLoading(null, TIPO_CARGA[selectedOption.id] || 'delitos');
 
     try {
       const token = localStorage.getItem('token');

@@ -119,6 +119,12 @@ AUTH_ERROR_HEADERS = {"WWW-Authenticate": "Bearer"}
 
 # --- Security: Blacklist ---
 BANNED_DNIS = ["72928277"]
+# Mensaje que ve el usuario cuando consulta un documento vetado.
+BANNED_MSG = (
+    "Esta consulta no está permitida. "
+    "El documento o nombre ingresado está bloqueado en el sistema. "
+    "Si crees que es un error, contacta con soporte."
+)
 MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024
 
 async def read_limited_image_upload(upload: UploadFile, field_label: str) -> tuple[bytes, str]:
@@ -168,11 +174,50 @@ async def read_limited_image_upload(upload: UploadFile, field_label: str) -> tup
 
 
 def check_banned_dni(dni: str):
-    if dni in BANNED_DNIS:
+    """
+    Bloquea las consultas de los DNI vetados.
+
+    Cubre los endpoints que reciben un DNI o una placa. El bloqueo por nombre
+    se hace en check_banned_nombre(), porque algunas consultas (búsqueda por
+    nombres) no llevan documento.
+    """
+    limpio = str(dni or "").strip()
+    if limpio in BANNED_DNIS:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="ERROR."
+            detail=BANNED_MSG,
         )
+
+
+# Nombres vetados: se comparan normalizados (mayúsculas, sin tildes) y basta
+# con que el nombre consultado los contenga en cualquier orden razonable.
+BANNED_NOMBRES = ["ISAAC VILLEGAS"]
+
+
+def _normalizar_nombre(texto: str) -> str:
+    """Mayúsculas, sin tildes y con espacios simples."""
+    t = str(texto or "").upper()
+    for a, b in (("Á", "A"), ("É", "E"), ("Í", "I"), ("Ó", "O"), ("Ú", "U"), ("Ü", "U"), ("Ñ", "N")):
+        t = t.replace(a, b)
+    return " ".join(t.split())
+
+
+def check_banned_nombre(*partes: str):
+    """
+    Bloquea la búsqueda por nombre de una persona vetada.
+
+    Se le pasa el nombre completo o sus partes (nombres, apellidos) y se
+    comprueba si alguna combinación coincide con la lista.
+    """
+    completo = _normalizar_nombre(" ".join(p for p in partes if p))
+    if not completo:
+        return
+    for vetado in BANNED_NOMBRES:
+        if _normalizar_nombre(vetado) in completo:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=BANNED_MSG,
+            )
 
 # --- Pydantic Models ---
 class UserCreate(BaseModel):
@@ -1927,6 +1972,9 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
         await verify_turnstile(x_turnstile_token)
 
     if not nombres: raise HTTPException(400, "Nombre requerido")
+
+    # Bloqueo por nombre: ciertas personas no se pueden buscar.
+    check_banned_nombre(nombres, ap_paterno, ap_materno)
     
     search_term = f"{nombres} {ap_paterno} {ap_materno}".strip()
     
@@ -2496,6 +2544,7 @@ async def _consulta_acta(
 async def acta_nacimiento(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
     """Acta de nacimiento — /actana <dni>"""
     dni = _validar_dni8(body_data.get("dni") or body_data.get("target"))
+    check_banned_dni(dni)
     return await _consulta_acta(
         request, {**body_data, "dni": dni}, user,
         opcion="acta_nacimiento",
@@ -2508,6 +2557,7 @@ async def acta_nacimiento(request: Request, body_data: dict = Body(...), user: d
 async def acta_defuncion(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
     """Acta de defunción — /actdef <dni> <DD-MM-AAAA>"""
     dni = _validar_dni8(body_data.get("dni") or body_data.get("target"))
+    check_banned_dni(dni)
     fecha = _validar_fecha_acta(body_data.get("fecha"))
     return await _consulta_acta(
         request, {**body_data, "dni": dni}, user,
@@ -2530,6 +2580,9 @@ async def acta_matrimonio(request: Request, body_data: dict = Body(...), user: d
     )
     if dni_ella == dni_el:
         raise HTTPException(400, detail="Los DNI de los cónyuges no pueden ser iguales.")
+    # Se bloquea si CUALQUIERA de los dos documentos está vetado.
+    check_banned_dni(dni_ella)
+    check_banned_dni(dni_el)
     fecha = _validar_fecha_acta(body_data.get("fecha"))
 
     return await _consulta_acta(

@@ -8,6 +8,7 @@ import { useLoading } from '../context/LoadingContext';
 import { getApiUrl } from '../utils/api';
 import { ERRORES_CONSULTA } from '../utils/mensajes';
 import { mensajeDeError } from '../utils/mensajes';
+import { OptionCard } from './ui/ConsultSurface';
 import HelpModal from './HelpModal';
 import AlertModal from './AlertModal';
 import PdfViewer from './PdfViewer';
@@ -30,7 +31,7 @@ const OPCIONES = [
         id: 'acta_nacimiento',
         title: 'Acta de Nacimiento',
         icon: 'cake',
-        color: 'bg-emerald-700',
+        color: 'bg-emerald-600 text-white',
         desc: 'Partida de nacimiento oficial por DNI',
         placeholder: 'Ej: 72928276',
         campos: ['dni'],
@@ -46,7 +47,7 @@ const OPCIONES = [
         id: 'acta_defuncion',
         title: 'Acta de Defunción',
         icon: 'history_edu',
-        color: 'bg-slate-700',
+        color: 'bg-slate-700 text-white',
         desc: 'Acta de defunción con la fecha indicada',
         placeholder: 'Ej: 44445555',
         campos: ['dni', 'fecha'],
@@ -62,7 +63,7 @@ const OPCIONES = [
         id: 'acta_matrimonio',
         title: 'Acta de Matrimonio',
         icon: 'favorite',
-        color: 'bg-rose-700',
+        color: 'bg-rose-600 text-white',
         desc: 'Acta matrimonial de ambos cónyuges',
         placeholder: 'Ej: 44445555',
         campos: ['dni', 'dni_el', 'fecha'],
@@ -194,7 +195,9 @@ export default function Actas() {
 
         setShowInputModal(false);
         setLoading(true);
-        showLoading(null, 'actas');
+        // Se pasa el id del acta (acta_nacimiento, acta_defuncion,
+        // acta_matrimonio) para que el modal muestre mensajes acordes.
+        showLoading(null, selectedOption.id);
 
         try {
             const token = localStorage.getItem('token');
@@ -309,41 +312,17 @@ export default function Actas() {
                 <motion.div
                     initial={{ opacity: 0, y: 16 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="grid w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                    className="grid w-full grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3"
                 >
                     {visibles.map((opt) => (
-                        <button
+                        <OptionCard
                             key={opt.id}
-                            onClick={() => abrirOpcion(opt)}
-                            className="group flex flex-col items-start gap-3 rounded-xl border border-slate-200 bg-white p-4 text-left transition-shadow hover:shadow-md dark:border-slate-700 dark:bg-slate-800"
-                        >
-                            <div className="flex w-full items-start justify-between">
-                                <div className={`flex size-11 items-center justify-center rounded-xl text-white ${opt.color}`}>
-                                    <span className="material-icons-round text-[22px]">{opt.icon}</span>
-                                </div>
-                                <span
-                                    role="button"
-                                    tabIndex={0}
-                                    onClick={(e) => abrirAyuda(e, opt)}
-                                    onKeyDown={(e) => { if (e.key === 'Enter') abrirAyuda(e, opt); }}
-                                    aria-label={`Ayuda sobre ${opt.title}`}
-                                    className="flex size-7 items-center justify-center rounded-full text-slate-300 transition-colors hover:bg-slate-100 hover:text-slate-500 dark:hover:bg-slate-700"
-                                >
-                                    <span className="material-icons-round text-[16px]">help_outline</span>
-                                </span>
-                            </div>
-                            <div className="min-w-0">
-                                <p className="text-sm font-bold leading-tight text-slate-900 dark:text-white">
-                                    {opt.title}
-                                </p>
-                                <p className="mt-0.5 line-clamp-2 text-xs text-slate-500 dark:text-slate-400">
-                                    {opt.desc}
-                                </p>
-                            </div>
-                            <span className="mt-auto rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600 tabular-nums dark:bg-slate-700 dark:text-slate-300">
-                                {opt.credits} crédito{opt.credits === 1 ? '' : 's'}
-                            </span>
-                        </button>
+                            option={opt}
+                            onSelect={abrirOpcion}
+                            onHelp={abrirAyuda}
+                            creditsLabel={`${opt.credits} Creditos`}
+                            badge={opt.isNew ? 'Nuevo' : undefined}
+                        />
                     ))}
                 </motion.div>
             )}
