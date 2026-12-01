@@ -34,6 +34,7 @@ const DelitosPage = lazy(() => import('./components/Delitos'));
 const FiscaliaPage = lazy(() => import('./components/Fiscalia'));
 const ActasPage = lazy(() => import('./components/Actas'));
 const SunatPage = lazy(() => import('./components/Sunat'));
+const PropiedadesPage = lazy(() => import('./components/Propiedades'));
 const VehiculosPage = lazy(() => import('./pages/Vehiculos'));
 const AdminPage = lazy(() => import('./pages/Admin'));
 const TermsPage = lazy(() => import('./pages/Terms'));
@@ -61,6 +62,7 @@ const VIEW_ROUTES = {
     terms: '/terminos', facial: '/facial', creditos: '/creditos', fiscalia: '/fiscalia', infoglobal: '/infoglobal',
     actas: '/actas',
     sunat: '/sunat',
+    propiedades: '/propiedades',
 };
 
 export default function App() {
@@ -170,6 +172,7 @@ export default function App() {
                         <Route path="/fiscalia" element={<FiscaliaPage />} />
               <Route path="/actas" element={<ActasPage />} />
               <Route path="/sunat" element={<SunatPage />} />
+              <Route path="/propiedades" element={<PropiedadesPage />} />
                         <Route path="/vehiculos" element={<VehiculosPage />} />
                         <Route path="/admin" element={<RequireAdmin><AdminPage /></RequireAdmin>} />
                         <Route path="/terminos" element={<TermsPage />} />
