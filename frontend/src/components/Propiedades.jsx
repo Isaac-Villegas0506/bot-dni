@@ -251,8 +251,22 @@ export default function Propiedades() {
         n_serie: 'N.º serie', combustible: 'Combustible', estado: 'Estado',
         oficina: 'Oficina registral', propietario: 'Propietario',
     };
+    // El bot devuelve "N/A" en casi todos los campos cuando SUNARP no tiene
+    // los datos cargados (pasa con la mayoría de placas). Mostrar una tabla
+    // llena de "N/A" no aporta nada, así que se descartan esos valores y, si
+    // no queda ninguno real, el bloque de datos no se pinta.
+    const esVacio = (v) => {
+        const s = String(v ?? '').trim().toUpperCase();
+        return s === '' || s === 'N/A' || s === 'NA' || s === '-' || s === '—';
+    };
+
+    // Se descartan los "N/A" y también la placa: ya se muestra en el subtítulo
+    // de la cabecera. Si al final no queda ningún dato real, el bloque entero
+    // no se pinta y el usuario ve solo el documento.
     const campos = Object.entries(generatedData || {}).filter(
-        ([k, v]) => !IGNORAR.has(k) && !k.startsWith('_') && v !== '' && v !== null &&
+        ([k, v]) => !IGNORAR.has(k) && !k.startsWith('_') &&
+            !esVacio(v) &&
+            k !== 'placa' &&
             !k.startsWith('datos_del_vehiculo') && !k.startsWith('propietarios_'),
     );
 
@@ -331,7 +345,7 @@ export default function Propiedades() {
                                     {generatedData.archivos.map((ruta, i) => (
                                         <div key={i}>
                                             <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-400">
-                                                {ruta.includes('Frontal') ? 'Frontal' : ruta.includes('Trasera') ? 'Trasera' : `Imagen ${i + 1}`}
+                                                {ruta.includes('Frontal') ? 'Frontal' : ruta.includes('Trasera') ? 'Reverso' : `Imagen ${i + 1}`}
                                             </p>
                                             <img
                                                 src={getApiUrl(`/api/static/${ruta}`)}
