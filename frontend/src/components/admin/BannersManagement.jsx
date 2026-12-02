@@ -126,22 +126,22 @@ export default function BannersManagement() {
     }
 
     return (
-        <div className="p-4 md:p-6 space-y-6 max-w-6xl mx-auto pb-24">
+        <div className="w-full space-y-6 pb-10">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
-                    <h1 className="text-2xl font-bold text-slate-900 dark:text-white">Banners / Carrusel</h1>
+                    <h1 className="text-[20px] font-medium tracking-[-0.02em] text-slate-900 dark:text-white">Banners / Carrusel</h1>
                     <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">Gestiona las imágenes que aparecen en el carrusel de inicio.</p>
                 </div>
                 <button 
                     onClick={() => setShowForm(!showForm)}
-                    className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white text-sm font-bold rounded-xl transition-colors"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-[12px] font-medium text-white transition-colors hover:bg-slate-700 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
                 >
                     <span className="material-icons-round text-[20px]">{showForm ? 'close' : 'add'}</span>
-                    {showForm ? 'Cancelar' : 'Nuevo Banner'}
+                    {showForm ? 'Cancelar' : 'Nuevo banner'}
                 </button>            </div>
 
             {error && (
-                <div className="p-4 bg-red-50 text-red-600 rounded-xl text-sm border border-red-100">
+                <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-[12px] text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
                     {error}
                 </div>
             )}
@@ -152,10 +152,10 @@ export default function BannersManagement() {
                         initial={{ opacity: 0, height: 0 }}
                         animate={{ opacity: 1, height: 'auto' }}
                         exit={{ opacity: 0, height: 0 }}
-                        className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-4 overflow-hidden"
+                        className="bg-white dark:bg-slate-900 p-6 rounded-xl border border-slate-200 dark:border-slate-700 space-y-4 overflow-hidden"
                         onSubmit={handleSubmit}
                     >
-                        <h2 className="font-bold text-lg text-slate-900 dark:text-white mb-4">Agregar Nuevo Banner</h2>
+                        <h2 className="font-bold text-lg text-slate-900 dark:text-white mb-4">Agregar Nuevo banner</h2>
                         
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div className="space-y-1">
@@ -189,7 +189,7 @@ export default function BannersManagement() {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
                             <div className="space-y-2">
                                 <label className="text-xs font-semibold text-slate-500 block">Imagen PC (Desktop)</label>
-                                <div className="border-2 border-dashed border-slate-300 dark:border-slate-600 rounded-xl p-4 text-center hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors relative">
+                                <div className="border border-dashed border-slate-300 dark:border-slate-600 rounded-xl p-4 text-center hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors relative">
                                     <input type="file" accept="image/*" onChange={e => handleFileChange(e, 'desktop')} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" required />
                                     <span className="material-icons-round text-3xl text-slate-400">desktop_windows</span>
                                     <p className="text-sm text-slate-600 dark:text-slate-300 mt-2">
@@ -200,7 +200,7 @@ export default function BannersManagement() {
                             
                             <div className="space-y-2">
                                 <label className="text-xs font-semibold text-slate-500 block">Imagen Celular (Mobile)</label>
-                                <div className="border-2 border-dashed border-slate-300 dark:border-slate-600 rounded-xl p-4 text-center hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors relative">
+                                <div className="border border-dashed border-slate-300 dark:border-slate-600 rounded-xl p-4 text-center hover:bg-slate-50 dark:hover:bg-slate-700/30 transition-colors relative">
                                     <input type="file" accept="image/*" onChange={e => handleFileChange(e, 'mobile')} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" required />
                                     <span className="material-icons-round text-3xl text-slate-400">smartphone</span>
                                     <p className="text-sm text-slate-600 dark:text-slate-300 mt-2">
@@ -214,7 +214,7 @@ export default function BannersManagement() {
                             <button 
                                 type="submit" 
                                 disabled={isSubmitting}
-                                className="px-6 py-2.5 bg-primary hover:bg-primary-hover disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-colors"
+                                className="px-6 py-2.5 bg-slate-900 hover:bg-slate-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-colors"
                             >
                                 {isSubmitting ? 'Subiendo...' : 'Guardar Banner'}
                             </button>
@@ -229,13 +229,13 @@ export default function BannersManagement() {
                         <SkeletonCards count={3} height="h-56" />
                     </div>
                 ) : banners.length === 0 ? (
-                    <div className="col-span-full py-12 text-center text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700">
+                    <div className="col-span-full py-12 text-center text-slate-500 dark:text-slate-400 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700">
                         <span className="material-icons-round text-4xl opacity-20 mb-2">image_not_supported</span>
                         <p>No hay banners configurados.</p>
                     </div>
                 ) : (
                     banners.map(banner => (
-                        <div key={banner.id} className={`bg-white dark:bg-slate-800 rounded-2xl border ${banner.is_active ? 'border-primary/20 dark:border-primary-dark/30 ring-1 ring-primary/20' : 'border-slate-200 dark:border-slate-700 opacity-75'} overflow-hidden flex flex-col`}>
+                        <div key={banner.id} className={`bg-white dark:bg-slate-900 rounded-xl border ${banner.is_active ? 'border-slate-300/20 dark:border-slate-700/30 ring-1 ring-slate-300/60' : 'border-slate-200 dark:border-slate-700 opacity-75'} overflow-hidden flex flex-col`}>
                             <div className="relative aspect-video bg-slate-100 dark:bg-slate-900">
                                 <img src={getApiUrl(banner.image_url_desktop)} alt={banner.title} className="w-full h-full object-cover" />
                                 <div className="absolute top-2 right-2 flex gap-1">
@@ -243,7 +243,7 @@ export default function BannersManagement() {
                                         PC
                                     </span>
                                 </div>
-                                <div className="absolute bottom-2 right-2 w-16 h-24 border-2 border-white/20 rounded-lg overflow-hidden bg-slate-800 shadow-xl">
+                                <div className="absolute bottom-2 right-2 w-16 h-24 border border-white/20 rounded-lg overflow-hidden bg-slate-800 shadow-sm">
                                     <img src={getApiUrl(banner.image_url_mobile)} alt="mobile" className="w-full h-full object-cover" />
                                 </div>
                             </div>
@@ -253,7 +253,7 @@ export default function BannersManagement() {
                                     {banner.title || 'Banner sin título'}
                                 </h3>
                                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 truncate">
-                                    Destino: <span className="text-primary font-mono">{banner.target_url || '/'}</span>
+                                    Destino: <span className="text-slate-900 dark:text-white font-mono">{banner.target_url || '/'}</span>
                                 </p>
                                 
                                 <div className="mt-auto pt-4 flex items-center justify-between gap-2">

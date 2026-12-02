@@ -26,7 +26,7 @@ const OPCIONES = [
         title: 'Búsqueda por nombres',
         desc: 'Venezuela · nombres y apellidos',
         icon: 'person_search',
-        color: 'bg-amber-500',
+        color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/venezolanos/nombres',
         cost: 10,
         campos: ['nombres', 'apellido1', 'apellido2'],
@@ -38,7 +38,7 @@ const OPCIONES = [
         title: 'Cédula venezolana',
         desc: 'Venezuela · datos, foto, huella y firma',
         icon: 'badge',
-        color: 'bg-blue-700',
+        color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/venezolanos/cedula',
         cost: 15,
         campos: ['cedula'],
@@ -352,7 +352,7 @@ export default function Venezolanos() {
             {result && (
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mx-auto flex w-full max-w-3xl flex-col">
                     <div className="mb-4 flex items-center gap-3">
-                        <button onClick={volver} aria-label="Volver" className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
+                        <button onClick={volver} aria-label="Volver" className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
                             <span className="material-icons-round text-[20px]">arrow_back</span>
                         </button>
                         <div className={`flex size-10 shrink-0 items-center justify-center rounded-lg text-white ${result.option.color}`}>
@@ -456,7 +456,7 @@ export default function Venezolanos() {
                                         {biometria.map((item) => (
                                             <figure key={item.ruta} className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800/50">
                                                 <img src={getApiUrl(`/api/static/${item.ruta}`)} alt={item.label} loading="lazy" className="h-36 w-full object-contain" />
-                                                <figcaption className="border-t border-slate-200 bg-white px-3 py-2 text-center text-xs font-bold text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">{item.label}</figcaption>
+                                                <figcaption className="border-t border-slate-200 bg-white dark:bg-slate-900 px-3 py-2 text-center text-xs font-bold text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">{item.label}</figcaption>
                                             </figure>
                                         ))}
                                     </div>

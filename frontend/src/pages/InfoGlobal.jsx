@@ -16,7 +16,7 @@ const option = {
     id: 'metadata',
     title: 'Info Global',
     icon: 'manage_search',
-    color: 'bg-blue-600',
+    color: 'bg-slate-800 dark:bg-slate-700',
     desc: 'Toda la información de una persona por su DNI.',
     helpDesc: 'Obtiene el reporte integrado con toda la información de la persona consultada, incluyendo datos personales, teléfonos y denuncias.',
     helpDetails: ['Datos Personales Completos', 'Teléfonos y Líneas Asociadas', 'Denuncias y Registro Judicial']
@@ -195,7 +195,7 @@ export default function InfoGlobal() {
                             option={option}
                             onSelect={handleOptionClick}
                             onHelp={openHelp}
-                            creditsLabel="1 Crédito"
+                            creditsLabel="1 crédito"
                             actionLabel="Generar"
                             accent="blue"
                         />
@@ -210,8 +210,8 @@ export default function InfoGlobal() {
                         {/* Header de Resultados */}
                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-50 dark:bg-slate-800/50 p-4 md:px-6 border-b border-slate-200 dark:border-slate-800">
                             <div>
-                                <h2 className="text-xl font-black flex items-center gap-2">
-                                    <span className="material-icons-round text-emerald-500">check_circle</span>
+                                <h2 className="text-xl font-semibold flex items-center gap-2">
+                                    <span className="material-icons-round text-emerald-600 dark:text-emerald-400">check_circle</span>
                                     Reporte Integrado de Persona
                                 </h2>
                                 <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">Resultados para el DNI: <span className="font-bold text-slate-700 dark:text-slate-200">{result.dni}</span></p>
@@ -324,7 +324,7 @@ export default function InfoGlobal() {
                                             <span className="material-icons-round text-blue-600 dark:text-blue-400">phone</span>
                                         </div>
                                         <div>
-                                            <p className="font-black text-lg text-slate-800 dark:text-white leading-tight">{tel.numero}</p>
+                                            <p className="font-semibold text-lg text-slate-800 dark:text-white leading-tight">{tel.numero}</p>
                                             <p className="text-xs font-bold text-slate-500 dark:text-slate-400">{tel.operadora}</p>
                                         </div>
                                     </div>
@@ -339,7 +339,7 @@ export default function InfoGlobal() {
                         <>
                         <div className="bg-slate-50 dark:bg-slate-800/50 px-6 py-4 border-y border-slate-200 dark:border-slate-700">
                             <h3 className="font-bold text-slate-800 dark:text-white flex items-center gap-2">
-                                <span className="material-icons-round text-red-500">gavel</span>
+                                <span className="material-icons-round text-red-600 dark:text-red-400">gavel</span>
                                 Denuncias Policiales / Judiciales
                             </h3>
                         </div>
@@ -349,7 +349,7 @@ export default function InfoGlobal() {
                                     <span className="material-icons-round text-3xl">{parseInt(result.datos.denuncias) > 0 ? 'warning' : 'verified_user'}</span>
                                 </div>
                                 <div>
-                                    <p className="font-black text-2xl">{result.datos.denuncias}</p>
+                                    <p className="font-semibold text-2xl">{result.datos.denuncias}</p>
                                     <p className="text-sm font-bold text-slate-500">Denuncias registradas</p>
                                 </div>
                             </div>

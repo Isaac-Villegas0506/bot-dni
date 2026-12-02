@@ -25,7 +25,7 @@ const OPCIONES = [
         title: 'Notas MINEDU',
         desc: 'MINEDU · certificados de estudio en PDF',
         icon: 'school',
-        color: 'bg-emerald-600',
+        color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/estudios/minedu',
         cost: 15,
         campos: ['dni'],
@@ -37,7 +37,7 @@ const OPCIONES = [
         title: 'Títulos SUNEDU',
         desc: 'SUNEDU · grados y títulos universitarios',
         icon: 'workspace_premium',
-        color: 'bg-indigo-600',
+        color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/estudios/sunedu',
         cost: 15,
         campos: ['dni'],
@@ -277,7 +277,7 @@ export default function Estudios() {
             {result && (
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mx-auto flex w-full max-w-3xl flex-col">
                     <div className="mb-4 flex items-center gap-3">
-                        <button onClick={volver} aria-label="Volver" className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
+                        <button onClick={volver} aria-label="Volver" className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
                             <span className="material-icons-round text-[20px]">arrow_back</span>
                         </button>
                         <div className={`flex size-10 shrink-0 items-center justify-center rounded-lg text-white ${result.option.color}`}>

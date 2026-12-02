@@ -123,106 +123,90 @@ export default function ReferidosPage() {
     };
 
     return (
-        <div className="w-full max-w-4xl mx-auto space-y-8 animate-fade-in pb-12 px-4 sm:px-6">
-            
-            {/* Header / Intro */}
-            <div className="text-center space-y-4 mb-10 pt-4">
-                <h1 className="text-4xl md:text-5xl font-black bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-400 dark:to-indigo-400 bg-clip-text text-transparent tracking-tight">
-                    Ganar Créditos
-                </h1>
-            </div>
+        <div className="mx-auto w-full max-w-4xl animate-fade-in pb-16">
+            <header className="border-b border-slate-200/80 pb-5 dark:border-slate-800">
+                <h1 className="text-[28px] font-medium tracking-[-0.025em] text-slate-900 dark:text-white">Ganar créditos</h1>
+                <p className="mt-1 text-[13px] text-slate-500 dark:text-slate-400">
+                    Invita a tus amigos y recibe créditos para tus consultas.
+                </p>
+            </header>
 
-            {/* Referral Card */}
-            <motion.div 
-                whileHover={{ y: -2 }}
-                className="bg-white dark:bg-slate-900 rounded-3xl sm:rounded-[2rem] p-5 sm:p-8 md:p-10 shadow-xl border border-slate-100 dark:border-slate-800 relative overflow-hidden group"
-            >
-                <div className="relative z-10 space-y-6">
-                    <div className="flex items-center gap-4">
-                        <div>
-                            <h2 className="text-xl md:text-2xl font-bold text-slate-900 dark:text-white">Programa de Referidos</h2>
-                            <p className="text-slate-500 dark:text-slate-400 font-medium text-sm md:text-base">Gana 15 créditos por cada amigo que invites</p>
-                        </div>
-                    </div>
-
-                    <div className="bg-slate-50 dark:bg-slate-800/50 p-5 md:p-6 rounded-2xl border border-slate-200 dark:border-slate-700">
-                        <p className="text-sm md:text-base text-slate-600 dark:text-slate-300 mb-4">
-                            Comparte tu enlace único. Cuando un amigo se registre usando este enlace, tú recibirás <strong>15 créditos</strong> y tu amigo recibirá <strong>10 créditos adicionales</strong> de bienvenida.
+            <section className="mt-6 rounded-2xl border border-slate-200/80 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-6">
+                    <div>
+                        <h2 className="text-[17px] font-medium text-slate-900 dark:text-white">Tu enlace de invitación</h2>
+                        <p className="mt-1 max-w-lg text-[13px] leading-relaxed text-slate-500 dark:text-slate-400">
+                            Ganas <span className="font-medium text-slate-900 dark:text-slate-100">15 créditos</span> por cada amigo que se registre con tu enlace; tu amigo recibe <span className="font-medium text-slate-900 dark:text-slate-100">10 créditos</span> de bienvenida.
                         </p>
-
-                        {loading ? (
-                            <div className="h-12 bg-slate-200 dark:bg-slate-700 rounded-xl animate-pulse w-full"></div>
-                        ) : referralCode ? (
-                            <div className="flex flex-col sm:flex-row gap-3">
-                                <div className="flex-1 relative">
-                                    <input 
-                                        type="text" 
-                                        readOnly 
-                                        value={referralLink}
-                                        className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl pl-4 pr-10 py-3 text-slate-700 dark:text-slate-200 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 text-ellipsis overflow-hidden whitespace-nowrap"
-                                    />
-                                    <div className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 font-bold text-[10px] pointer-events-none">
-                                        LINK
-                                    </div>
-                                </div>
-                                <button 
-                                    onClick={handleCopy}
-                                    className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-xl transition-all shadow-md hover:shadow-lg active:scale-95 flex items-center justify-center gap-2 whitespace-nowrap w-full sm:w-auto focus-ring"
-                                >
-                                    Copiar
-                                </button>
-                            </div>
-                        ) : (
-                            <div className="text-sm text-red-500 bg-red-50 dark:bg-red-900/10 p-3 rounded-xl border border-red-200 dark:border-red-800">
-                                Ocurrió un error al cargar tu código de referido.
-                            </div>
-                        )}
                     </div>
-                </div>
-            </motion.div>
-
-            {/* Referrals List Card */}
-            <div className="space-y-4">
-                <div className="px-1">
-                    <h2 className="text-xl font-bold text-slate-900 dark:text-white">Amigos Referidos</h2>
-                    <p className="text-slate-500 dark:text-slate-400 text-sm">Usuarios que se registraron con tu enlace</p>
+                    <p className="shrink-0 text-[12px] tabular-nums text-slate-400 dark:text-slate-500">+15 / +10</p>
                 </div>
 
-                <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-sm border border-slate-100 dark:border-slate-800 overflow-hidden">
+                <div className="mt-5">
                     {loading ? (
-                        <div className="text-center py-10 text-slate-400">Cargando...</div>
-                    ) : referralsHistory.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center text-center py-10 text-slate-500 dark:text-slate-400">
-                            <p className="text-sm font-semibold">Aún no has invitado a ningún amigo.</p>
+                        <div className="h-11 w-full animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+                    ) : referralCode ? (
+                        <div className="flex flex-col gap-2 sm:flex-row">
+                            <input
+                                type="text"
+                                readOnly
+                                aria-label="Tu enlace de referido"
+                                value={referralLink}
+                                className="field-input h-11 min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 font-mono text-[12px] text-slate-700 dark:border-slate-700 dark:bg-slate-950/50 dark:text-slate-200"
+                            />
+                            <button
+                                onClick={handleCopy}
+                                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 text-[13px] font-medium text-white transition-colors hover:bg-slate-700 focus-ring dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
+                            >
+                                <span className="material-icons-round text-[17px]" aria-hidden="true">content_copy</span>
+                                Copiar enlace
+                            </button>
                         </div>
                     ) : (
-                        <div className="divide-y divide-slate-100 dark:divide-slate-800/60 max-h-[350px] overflow-y-auto custom-scrollbar">
+                        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
+                            No se pudo cargar tu código de referido. Inténtalo de nuevo más tarde.
+                        </p>
+                    )}
+                </div>
+            </section>
+
+            <section className="mt-10">
+                <div className="flex items-baseline justify-between gap-4">
+                    <h2 className="text-[16px] font-medium text-slate-900 dark:text-white">Amigos referidos</h2>
+                    <span className="text-[11px] tabular-nums text-slate-400 dark:text-slate-500">{referralsHistory.length}</span>
+                </div>
+                <div className="mt-3 overflow-hidden rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900">
+                    {loading ? (
+                        <p className="py-10 text-center text-[13px] text-slate-500 dark:text-slate-400">Cargando…</p>
+                    ) : referralsHistory.length === 0 ? (
+                        <div className="flex flex-col items-center px-5 py-10 text-center">
+                            <span className="material-icons-round text-[22px] text-slate-300 dark:text-slate-600" aria-hidden="true">group_add</span>
+                            <p className="mt-2 text-[13px] text-slate-500 dark:text-slate-400">Aún no has invitado a ningún amigo.</p>
+                        </div>
+                    ) : (
+                        <div className="max-h-[350px] divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
                             {referralsHistory.map(refUser => {
                                 const emailParts = refUser.email?.split('@') || [];
-                                const maskedEmail = emailParts.length === 2 
-                                    ? `${emailParts[0].charAt(0)}${'*'.repeat(8)}@${emailParts[1]}` 
+                                const maskedEmail = emailParts.length === 2
+                                    ? `${emailParts[0].charAt(0)}${'*'.repeat(8)}@${emailParts[1]}`
                                     : refUser.email;
-                                
+
                                 return (
-                                    <div key={refUser.id} className="p-4 sm:px-6 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors">
-                                        <div className="flex items-center gap-3 overflow-hidden">
-                                            <div className="w-10 h-10 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-bold rounded-full flex items-center justify-center shrink-0 uppercase text-lg">
+                                    <div key={refUser.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                                        <div className="flex min-w-0 items-center gap-3">
+                                            <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[13px] font-medium uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                                                 {refUser.full_name ? refUser.full_name.charAt(0) : refUser.email.charAt(0)}
                                             </div>
                                             <div className="min-w-0">
-                                                <p className="font-semibold text-slate-900 dark:text-white text-sm truncate">
+                                                <p className="truncate text-[13px] font-medium text-slate-900 dark:text-white">
                                                     {refUser.full_name || 'Usuario'}
                                                 </p>
-                                                <p className="text-[11px] text-slate-400 truncate mt-0.5">
-                                                    {maskedEmail}
-                                                </p>
+                                                <p className="truncate text-[11px] text-slate-400">{maskedEmail}</p>
                                             </div>
                                         </div>
-                                        <div className="text-right shrink-0 ml-3">
-                                            <div className="text-xs font-bold text-emerald-500 dark:text-emerald-400 mb-0.5">
-                                                +15 Créditos
-                                            </div>
-                                            <p className="text-[10px] text-slate-400 font-medium block">
+                                        <div className="shrink-0 text-right">
+                                            <p className="text-[12px] font-medium tabular-nums text-emerald-600 dark:text-emerald-400">+15</p>
+                                            <p className="text-[10px] text-slate-400">
                                                 {refUser.created_at ? new Date(refUser.created_at).toLocaleDateString('es-PE', { timeZone: 'America/Lima' }) : ''}
                                             </p>
                                         </div>
@@ -232,145 +216,114 @@ export default function ReferidosPage() {
                         </div>
                     )}
                 </div>
-            </div>
+            </section>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                {/* TikTok Promo Card */}
-                <motion.div 
-                    whileHover={{ y: -2 }}
-                    className="bg-white dark:bg-slate-900 rounded-3xl sm:rounded-[2rem] p-5 sm:p-6 md:p-8 shadow-xl border border-slate-100 dark:border-slate-800 relative overflow-hidden group h-full"
-                >
-                    <div className="relative z-10 space-y-6 flex flex-col h-full">
-                        <div className="flex items-center gap-4">
-                            <div>
-                                <h2 className="text-xl md:text-2xl font-bold text-slate-900 dark:text-white">Promoción Comunidad</h2>
-                                <p className="text-slate-500 dark:text-slate-400 font-medium text-sm">Sube un video a TikTok y gana</p>
-                            </div>
+            <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <section className="rounded-2xl border border-slate-200/80 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+                    <h2 className="text-[16px] font-medium text-slate-900 dark:text-white">Promoción en TikTok</h2>
+                    <p className="mt-1 text-[13px] leading-relaxed text-slate-500 dark:text-slate-400">
+                        Muestra cómo funciona la plataforma. Si tu video es válido, ganas 5 días de acceso ilimitado.
+                    </p>
+
+                    <form onSubmit={handlePromoSubmit} className="mt-5 space-y-4">
+                        <div>
+                            <label htmlFor="tiktok-user" className="ds-label">Usuario de TikTok</label>
+                            <input
+                                id="tiktok-user"
+                                type="text"
+                                required
+                                value={tiktokUsername}
+                                onChange={(e) => setTiktokUsername(e.target.value)}
+                                placeholder="@usuario"
+                                className="field-input mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-[13px] text-slate-900 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-950/50 dark:text-white dark:placeholder:text-slate-500"
+                            />
                         </div>
-
-                        <div className="bg-slate-50 dark:bg-slate-800/50 p-5 md:p-6 rounded-2xl border border-slate-200 dark:border-slate-700 flex-1 flex flex-col">
-                            <p className="text-sm text-slate-600 dark:text-slate-300 mb-6">
-                                Muestra cómo funciona nuestra plataforma en TikTok. Si tu video es válido, ganarás <strong>5 días de acceso ilimitado</strong>.
-                            </p>
-
-                            <form onSubmit={handlePromoSubmit} className="space-y-4 mt-auto">
-                                <div>
-                                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                                        Tu usuario en TikTok (@usuario)
-                                    </label>
-                                    <input 
-                                        type="text" 
-                                        required
-                                        value={tiktokUsername}
-                                        onChange={(e) => setTiktokUsername(e.target.value)}
-                                        placeholder="@ejemplo"
-                                        className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl px-4 py-3 text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500 transition-shadow text-sm"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                                        Enlace del video publicado
-                                    </label>
-                                    <input 
-                                        type="url" 
-                                        required
-                                        value={tiktokUrl}
-                                        onChange={(e) => setTiktokUrl(e.target.value)}
-                                        placeholder="https://www.tiktok.com/@ej/video/123"
-                                        className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-600 rounded-xl px-4 py-3 text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500 transition-shadow text-sm"
-                                    />
-                                </div>
-                                
-                                <button 
-                                    type="submit"
-                                    disabled={submittingPromo}
-                                    className="w-full bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white font-bold py-3 px-6 rounded-xl transition-all shadow-md hover:shadow-lg active:scale-95 flex items-center justify-center gap-2 focus-ring"
-                                >
-                                    {submittingPromo ? 'Enviando...' : 'Enviar Solicitud'}
-                                </button>
-                            </form>
+                        <div>
+                            <label htmlFor="tiktok-url" className="ds-label">Enlace del video</label>
+                            <input
+                                id="tiktok-url"
+                                type="url"
+                                required
+                                value={tiktokUrl}
+                                onChange={(e) => setTiktokUrl(e.target.value)}
+                                placeholder="https://www.tiktok.com/@usuario/video/123"
+                                className="field-input mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-[13px] text-slate-900 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-950/50 dark:text-white dark:placeholder:text-slate-500"
+                            />
                         </div>
-                    </div>
-                </motion.div>
+                        <button
+                            type="submit"
+                            disabled={submittingPromo}
+                            className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-slate-900 px-4 text-[13px] font-medium text-white transition-colors hover:bg-slate-700 focus-ring disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
+                        >
+                            {submittingPromo ? 'Enviando…' : 'Enviar solicitud'}
+                        </button>
+                    </form>
+                </section>
 
-                {/* History Card */}
-                <motion.div 
-                    whileHover={{ y: -2 }}
-                    className="bg-white dark:bg-slate-900 rounded-3xl sm:rounded-[2rem] p-5 sm:p-6 md:p-8 shadow-xl border border-slate-100 dark:border-slate-800 flex flex-col h-full"
-                >
-                    <div className="flex items-center gap-3 mb-6">
-                        <h2 className="text-xl font-bold text-slate-900 dark:text-white">Historial de Solicitudes</h2>
-                    </div>
-
-                    <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-3 max-h-[400px]">
+                <section className="flex flex-col rounded-2xl border border-slate-200/80 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 sm:p-6">
+                    <h2 className="text-[16px] font-medium text-slate-900 dark:text-white">Historial de solicitudes</h2>
+                    <div className="mt-4 flex-1 space-y-2 overflow-y-auto pr-0.5">
                         {loading ? (
-                            <div className="text-center py-10 text-slate-400">Cargando...</div>
+                            <p className="py-8 text-center text-[13px] text-slate-500 dark:text-slate-400">Cargando…</p>
                         ) : promoHistory.length === 0 ? (
-                            <div className="h-full flex flex-col items-center justify-center text-center py-10 text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/50 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700">
-                                <p className="text-sm font-semibold">Aún no has enviado solicitudes de promoción.</p>
+                            <div className="flex h-full min-h-32 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center dark:border-slate-700">
+                                <p className="text-[13px] text-slate-500 dark:text-slate-400">Aún no has enviado solicitudes.</p>
                             </div>
                         ) : (
                             promoHistory.map(req => (
-                                <div key={req.id} className="bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col gap-2">
-                                    <div className="flex items-center justify-between">
-                                        <span className="font-bold text-slate-700 dark:text-slate-200 text-sm truncate max-w-[150px] sm:max-w-[200px]" title={req.tiktok_username}>
+                                <div key={req.id} className="flex flex-col gap-2 rounded-xl border border-slate-200/80 p-3 dark:border-slate-800">
+                                    <div className="flex items-center justify-between gap-3">
+                                        <span className="truncate text-[13px] font-medium text-slate-800 dark:text-slate-200" title={req.tiktok_username}>
                                             {req.tiktok_username}
                                         </span>
-                                        <span className={`text-[10px] px-2.5 py-1 rounded-full font-bold uppercase ${
-                                            req.status === 'pending' ? 'bg-amber-100 text-amber-700' :
-                                            req.status === 'approved' ? 'bg-emerald-100 text-emerald-700' :
-                                            'bg-red-100 text-red-700'
+                                        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                            req.status === 'pending' ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' :
+                                            req.status === 'approved' ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' :
+                                            'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'
                                         }`}>
                                             {req.status === 'pending' ? 'En revisión' : req.status === 'approved' ? 'Aprobada' : 'Rechazada'}
                                         </span>
                                     </div>
-                                    <div className="flex justify-between items-center mt-1">
-                                        <span className="text-xs text-slate-500 font-medium">{req.created_at.split(' ')[0]}</span>
-                                        <a href={req.video_url} target="_blank" rel="noreferrer" className="text-xs text-blue-500 hover:underline flex items-center gap-1 font-medium">
-                                            Ver Link
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-[11px] tabular-nums text-slate-400">{req.created_at.split(' ')[0]}</span>
+                                        <a href={req.video_url} target="_blank" rel="noreferrer" className="text-[11px] text-slate-500 underline-offset-2 hover:underline dark:text-slate-400">
+                                            Ver video
                                         </a>
                                     </div>
                                 </div>
                             ))
                         )}
                     </div>
-                </motion.div>
+                </section>
             </div>
 
-            {/* Alert Modal for Updates */}
             <AnimatePresence>
                 {alertModal.isOpen && alertModal.data && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] bg-slate-950/55 backdrop-blur-sm">
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 px-4 py-6">
                         <motion.div
-                            initial={{ opacity: 0, scale: 0.9, y: 20 }}
-                            animate={{ opacity: 1, scale: 1, y: 0 }}
-                            exit={{ opacity: 0, scale: 0.9, y: 20 }}
-                            className="bg-white dark:bg-slate-900 rounded-lg shadow-xl p-5 md:p-6 max-w-md w-full border border-slate-200 dark:border-slate-800 text-center relative overflow-hidden"
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: 8 }}
+                            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-xl dark:border-slate-700 dark:bg-slate-900"
                         >
-                            <div className="mb-5 relative z-10">
-                                <h3 className="text-2xl font-black text-slate-900 dark:text-white mb-2">
-                                    {alertModal.data.status === 'approved' ? '¡Promoción Aprobada!' : 'Promoción Rechazada'}
-                                </h3>
-                                <p className="text-slate-600 dark:text-slate-300">
-                                    Tu solicitud para el usuario <strong className="text-slate-900 dark:text-white">{alertModal.data.tiktok_username}</strong> fue revisada.
-                                </p>
-                            </div>
-                            
-                            <div className={`p-4 rounded-lg mb-5 text-sm font-medium border ${
-                                alertModal.data.status === 'approved' 
-                                ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/50' 
-                                : 'bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-300 border-red-200 dark:border-red-800/50'
+                            <h3 className="text-[18px] font-medium text-slate-900 dark:text-white">
+                                {alertModal.data.status === 'approved' ? 'Promoción aprobada' : 'Promoción rechazada'}
+                            </h3>
+                            <p className="mt-2 text-[13px] leading-relaxed text-slate-500 dark:text-slate-400">
+                                Tu solicitud para <span className="font-medium text-slate-900 dark:text-slate-200">{alertModal.data.tiktok_username}</span> fue revisada.
+                            </p>
+                            <p className={`mt-4 rounded-xl border p-3 text-[13px] ${
+                                alertModal.data.status === 'approved'
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300'
+                                    : 'border-red-200 bg-red-50 text-red-800 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300'
                             }`}>
-                                {alertModal.data.status === 'approved' 
-                                ? '🎉 Se han añadido 5 días de acceso ilimitado a tu cuenta. ¡Disfrútalo!' 
-                                : 'El video no cumplió con los requisitos o no se pudo verificar. Puedes intentar subir uno nuevo.'}
-                            </div>
-
+                                {alertModal.data.status === 'approved'
+                                    ? 'Se añadieron 5 días de acceso ilimitado a tu cuenta.'
+                                    : 'El video no cumplió los requisitos. Puedes enviar uno nuevo.'}
+                            </p>
                             <button
                                 onClick={handleAcknowledgeAlert}
-                                className={`w-full min-h-[44px] rounded-lg font-bold text-white transition-colors text-base ${
-                                    alertModal.data.status === 'approved' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600'
-                                }`}
+                                className="mt-5 inline-flex h-11 w-full items-center justify-center rounded-xl bg-slate-900 text-[13px] font-medium text-white hover:bg-slate-700 focus-ring dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
                             >
                                 Entendido
                             </button>
@@ -378,7 +331,6 @@ export default function ReferidosPage() {
                     </div>
                 )}
             </AnimatePresence>
-
         </div>
     );
 }

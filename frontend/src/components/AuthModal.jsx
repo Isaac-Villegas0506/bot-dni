@@ -7,7 +7,7 @@ import { ModalButton, ModalCloseButton, ModalHeader } from './ui/ModalElements';
 import { Z_INDEX } from '../lib/zIndex';
 import { ERRORES_CUENTA } from '../utils/mensajes';
 
-const inputClass = 'w-full rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm text-slate-800 outline-none transition-colors placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100';
+const inputClass = 'field-input h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-[14px] text-slate-900 placeholder:text-slate-400 dark:border-slate-700 dark:bg-slate-950/50 dark:text-white dark:placeholder:text-slate-500';
 
 export default function AuthModal({ isOpen, onClose, initialMode = 'login', onLoginSuccess }) {
     const [mode, setMode] = useState(initialMode);
@@ -137,7 +137,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login', onLo
         <Modal showCloseButton={false} isOpen={isOpen} onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove}>
             <ModalCloseButton onClick={onClose} />
 
-            <div className="space-y-5 p-5 pt-6">
+            <div className="space-y-5 p-6 pt-7">
                 {verificationSent ? (
                     <>
                         <ModalHeader
@@ -145,6 +145,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login', onLo
                             description="Hemos enviado un enlace de verificación. Abre tu correo para activar tu cuenta y luego inicia sesión."
                             tone="info"
                             align="center"
+ logo="/logo.png"
                         />
                         <p className="break-words rounded-lg border border-slate-200 bg-slate-50 p-3 text-center text-sm font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                             {email}
@@ -154,7 +155,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login', onLo
                                 setVerificationSent(false);
                                 setMode('login');
                             }}
-                            variant="info"
+                            variant="primary"
                             className="w-full"
                         >
                             Entendido, ir a iniciar sesión
@@ -167,6 +168,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login', onLo
                             description={isLogin ? 'Ingresa con tu correo o Google.' : 'Regístrate usando tu cuenta de Google.'}
                             tone="info"
                             align="center"
+ logo="/logo.png"
                         />
 
                         {error && (
@@ -204,7 +206,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login', onLo
                                         />
                                     </div>
 
-                                    <ModalButton type="submit" disabled={loading} variant="info" className="w-full">
+                                    <ModalButton type="submit" disabled={loading} variant="primary" className="w-full">
                                         {loading && <span className="material-icons-round animate-spin text-[18px]" aria-hidden="true">refresh</span>}
                                         Ingresar
                                     </ModalButton>
@@ -228,7 +230,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login', onLo
                                 <button
                                     type="button"
                                     onClick={(e) => { e.preventDefault(); handlePasswordReset(); }}
-                                    className="min-h-[44px] rounded-lg px-3 text-sm font-semibold text-blue-700 hover:bg-blue-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:text-blue-300 dark:hover:bg-blue-950/30 dark:focus:ring-offset-slate-900"
+                                    className="min-h-10 rounded-lg px-3 text-[13px] text-slate-500 transition-colors hover:text-slate-900 focus-ring dark:text-slate-400 dark:hover:text-white"
                                 >
                                     Olvidé mi contraseña
                                 </button>
@@ -237,7 +239,7 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login', onLo
                             <button
                                 type="button"
                                 onClick={() => setMode(isLogin ? 'register' : 'login')}
-                                className="min-h-[44px] rounded-lg px-3 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:ring-offset-slate-900"
+                                className="min-h-10 rounded-lg px-3 text-[13px] text-slate-500 transition-colors hover:text-slate-900 focus-ring dark:text-slate-400 dark:hover:text-white"
                             >
                                 {isLogin ? '¿No tienes cuenta? Regístrate' : '¿Ya tienes cuenta? Inicia sesión'}
                             </button>

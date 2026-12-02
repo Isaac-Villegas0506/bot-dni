@@ -63,7 +63,7 @@ const TELEFONO_OPTIONS = [
     icon: 'cell_tower',
     badge: 'GRATIS',
     badgeColor: 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300',
-    iconBg: 'bg-amber-500',
+    iconBg: 'bg-amber-600',
     credits: 0,
     inputLabel: 'Ingresa el número de celular',
     inputPlaceholder: 'Ej: 987654321',
@@ -82,9 +82,9 @@ const TELEFONO_OPTIONS = [
 // ─── Operator colors ──────────────────────────────────────────────────────────
 const OPERATOR_STYLES = {
   ENTEL: { bg: 'bg-blue-50 dark:bg-blue-900/20', border: 'border-blue-200 dark:border-blue-800', title: 'text-blue-700 dark:text-blue-300', dot: 'bg-blue-500' },
-  CLARO: { bg: 'bg-red-50 dark:bg-red-900/20', border: 'border-red-200 dark:border-red-800', title: 'text-red-700 dark:text-red-300', dot: 'bg-red-500' },
-  MOVISTAR: { bg: 'bg-emerald-50 dark:bg-emerald-900/20', border: 'border-emerald-200 dark:border-emerald-800', title: 'text-emerald-700 dark:text-emerald-300', dot: 'bg-emerald-500' },
-  BITEL: { bg: 'bg-amber-50 dark:bg-amber-900/20', border: 'border-amber-200 dark:border-amber-800', title: 'text-amber-700 dark:text-amber-300', dot: 'bg-amber-500' },
+  CLARO: { bg: 'bg-red-50 dark:bg-red-900/20', border: 'border-red-200 dark:border-red-800', title: 'text-red-700 dark:text-red-300', dot: 'bg-red-600' },
+  MOVISTAR: { bg: 'bg-emerald-50 dark:bg-emerald-900/20', border: 'border-emerald-200 dark:border-emerald-800', title: 'text-emerald-700 dark:text-emerald-300', dot: 'bg-emerald-600' },
+  BITEL: { bg: 'bg-amber-50 dark:bg-amber-900/20', border: 'border-amber-200 dark:border-amber-800', title: 'text-amber-700 dark:text-amber-300', dot: 'bg-amber-600' },
   DEFAULT: { bg: 'bg-slate-50 dark:bg-slate-800', border: 'border-slate-200 dark:border-slate-700', title: 'text-slate-700 dark:text-slate-300', dot: 'bg-slate-400' },
 };
 
@@ -521,7 +521,7 @@ function NumerosResult({ dni, rawText, numeros, onBack }) {
           {/* Back button (Arrow) */}
           <button
             onClick={handleBackClick}
-            className="absolute top-6 left-6 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
+            className="absolute top-6 left-6 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
             title="Volver"
           >
             <span className="material-icons-round">arrow_back</span>
@@ -554,7 +554,7 @@ function NumerosResult({ dni, rawText, numeros, onBack }) {
                       {/* Operator section label */}
                       <div className="flex items-center gap-2 mb-2">
                         <div className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
-                        <span className={`text-xs font-extrabold uppercase tracking-widest px-2 flex items-center gap-1.5 ${style.title}`}>
+                        <span className={`text-xs font-semibold uppercase tracking-widest px-2 flex items-center gap-1.5 ${style.title}`}>
                           <span className={`w-2 h-2 rounded-full inline-block ${style.dot}`} />
                           {g.operator}
                           <span className="text-slate-400 font-normal">({g.entries.length})</span>
@@ -689,13 +689,13 @@ function InfoLineaResult({ phone, rawText, onBack }) {
           {/* Back button (Arrow) */}
           <button
             onClick={handleBackClick}
-            className="self-start mb-4 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
+            className="self-start mb-4 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
             title="Volver"
           >
             <span className="material-icons-round text-[20px]">arrow_back</span>
           </button>
 
-          <h3 className="text-xl sm:text-2xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-emerald-600 to-teal-400 dark:from-emerald-400 dark:to-teal-300 mb-1 tracking-tight text-center">
+          <h3 className="text-xl sm:text-2xl font-semibold text-transparent bg-clip-text bg-gradient-to-r from-emerald-600 to-teal-400 dark:from-emerald-400 dark:to-teal-300 mb-1 tracking-tight text-center">
             Línea {phone}
           </h3>
           <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400 mb-6 bg-slate-100 dark:bg-slate-800/50 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700/50">
@@ -720,7 +720,7 @@ function InfoLineaResult({ phone, rawText, onBack }) {
                       {/* Operator section label */}
                       <div className="flex items-center gap-3 mb-3">
                         <div className="h-px flex-1 bg-gradient-to-r from-transparent to-slate-200 dark:to-slate-700/50" />
-                        <span className={`text-[10px] sm:text-xs font-black uppercase tracking-[0.15em] px-3 py-1 rounded-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200/50 dark:border-slate-700/50 flex items-center gap-1.5 ${style.title} shadow-sm backdrop-blur-md`}>
+                        <span className={`text-[10px] sm:text-xs font-semibold uppercase tracking-[0.15em] px-3 py-1 rounded-full bg-slate-50 dark:bg-slate-800/50 border border-slate-200/50 dark:border-slate-700/50 flex items-center gap-1.5 ${style.title} shadow-sm backdrop-blur-md`}>
                           <span className={`w-2 h-2 rounded-full inline-block ${style.dot} shadow-sm`} />
                           {g.operator}
                           <span className="text-slate-400 font-semibold tracking-normal ml-0.5">({g.entries.length})</span>
@@ -741,14 +741,18 @@ function InfoLineaResult({ phone, rawText, onBack }) {
                                     <span className="material-icons-round text-slate-400 text-[14px]">person</span>
                                     <span className="text-slate-500 dark:text-slate-400 text-[10px] font-bold uppercase tracking-widest">Titular de la línea</span>
                                   </div>
-                                  <p className="font-extrabold text-slate-900 dark:text-white text-base sm:text-lg leading-tight">{e.titular}</p>
+                                  <p className="font-semibold text-slate-900 dark:text-white text-base sm:text-lg leading-tight">{e.titular}</p>
                                 </div>
                               )}
 
                               {e.numero && (
                                 <div
+                                role="button"
+                                tabIndex={0}
+                                aria-label="Copiar número"
                                   onClick={() => handleCopy(e.numero, 'Número')}
-                                  className="bg-white/60 dark:bg-slate-900/40 p-2.5 sm:p-3 rounded-xl border border-white/40 dark:border-slate-700/30 group/copy hover:border-emerald-300 dark:hover:border-emerald-700/50 hover:bg-emerald-50/50 dark:hover:bg-emerald-900/20 transition-all cursor-pointer active:scale-95"
+                                onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); handleCopy(e.numero, 'Número'); } }}
+                                  className="bg-white/60 dark:bg-slate-900/40 p-2.5 sm:p-3 rounded-xl border border-white/40 dark:border-slate-700/30 group/copy hover:border-emerald-300 dark:hover:border-emerald-700/50 hover:bg-emerald-50/50 dark:hover:bg-emerald-900/20 transition-all cursor-pointer active:scale-95 focus-ring"
                                   title="Copiar número"
                                 >
                                   <div className="flex justify-between items-start mb-0.5">
@@ -761,8 +765,12 @@ function InfoLineaResult({ phone, rawText, onBack }) {
 
                               {e.dni && (
                                 <div
+                                role="button"
+                                tabIndex={0}
+                                aria-label="Copiar DNI"
                                   onClick={() => handleCopy(e.dni, 'DNI')}
-                                  className="bg-white/60 dark:bg-slate-900/40 p-2.5 sm:p-3 rounded-xl border border-white/40 dark:border-slate-700/30 group/copy hover:border-emerald-300 dark:hover:border-emerald-700/50 hover:bg-emerald-50/50 dark:hover:bg-emerald-900/20 transition-all cursor-pointer active:scale-95"
+                                onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); handleCopy(e.dni, 'DNI'); } }}
+                                  className="bg-white/60 dark:bg-slate-900/40 p-2.5 sm:p-3 rounded-xl border border-white/40 dark:border-slate-700/30 group/copy hover:border-emerald-300 dark:hover:border-emerald-700/50 hover:bg-emerald-50/50 dark:hover:bg-emerald-900/20 transition-all cursor-pointer active:scale-95 focus-ring"
                                   title="Copiar DNI"
                                 >
                                   <div className="flex justify-between items-start mb-0.5">
@@ -932,7 +940,7 @@ function VerificadorResult({ data, onBack }) {
           {/* Back button (Arrow) */}
           <button
             onClick={handleBackClick}
-            className="self-start mb-4 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
+            className="self-start mb-4 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
             title="Volver"
           >
             <span className="material-icons-round text-[20px]">arrow_back</span>
@@ -977,7 +985,7 @@ function VerificadorResult({ data, onBack }) {
           {/* Download button */}
           <button
             onClick={handleDownload}
-            className="w-full py-3 rounded-lg bg-amber-500 text-white font-bold hover:bg-amber-600 transition-colors flex items-center justify-center gap-2 mb-3"
+            className="w-full py-3 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-600 transition-colors flex items-center justify-center gap-2 mb-3"
           >
             <span className="material-icons-round">download</span>
             Descargar en PDF
@@ -1062,13 +1070,13 @@ function TitularResult({ phone, rawText, onBack }) {
           {/* Back button (Arrow) */}
           <button
             onClick={handleBackClick}
-            className="self-start mb-4 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
+            className="self-start mb-4 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
             title="Volver"
           >
             <span className="material-icons-round text-[20px]">arrow_back</span>
           </button>
 
-          <h3 className="text-xl sm:text-2xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-violet-600 to-fuchsia-500 dark:from-violet-400 dark:to-fuchsia-300 mb-1 tracking-tight text-center">
+          <h3 className="text-xl sm:text-2xl font-semibold text-transparent bg-clip-text bg-gradient-to-r from-violet-600 to-fuchsia-500 dark:from-violet-400 dark:to-fuchsia-300 mb-1 tracking-tight text-center">
             Titular del {phone}
           </h3>
           <p className="text-xs sm:text-sm font-medium text-slate-500 dark:text-slate-400 mb-6 bg-slate-100 dark:bg-slate-800/50 px-3 py-1 rounded-full border border-slate-200 dark:border-slate-700/50">
@@ -1099,14 +1107,18 @@ function TitularResult({ phone, rawText, onBack }) {
                               <span className="material-icons-round text-slate-400 text-[14px]">person</span>
                               <span className="text-slate-500 dark:text-slate-400 text-[10px] font-bold uppercase tracking-widest">Titular de la línea</span>
                             </div>
-                            <p className="font-extrabold text-slate-900 dark:text-white text-base sm:text-lg leading-tight">{e.titular}</p>
+                            <p className="font-semibold text-slate-900 dark:text-white text-base sm:text-lg leading-tight">{e.titular}</p>
                           </div>
                         )}
 
                         {e.dni && (
                           <div
+                          role="button"
+                          tabIndex={0}
+                          aria-label="Copiar DNI"
                             onClick={() => handleCopy(e.dni, 'DNI')}
-                            className="bg-white/60 dark:bg-slate-900/40 p-2.5 sm:p-3 rounded-xl border border-white/40 dark:border-slate-700/30 group/copy hover:border-violet-300 dark:hover:border-violet-700/50 hover:bg-violet-50/50 dark:hover:bg-violet-900/20 transition-all cursor-pointer active:scale-95"
+                          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); handleCopy(e.dni, 'DNI'); } }}
+                            className="bg-white/60 dark:bg-slate-900/40 p-2.5 sm:p-3 rounded-xl border border-white/40 dark:border-slate-700/30 group/copy hover:border-violet-300 dark:hover:border-violet-700/50 hover:bg-violet-50/50 dark:hover:bg-violet-900/20 transition-all cursor-pointer active:scale-95 focus-ring"
                             title="Copiar DNI"
                           >
                             <div className="flex justify-between items-start mb-0.5">
@@ -1119,8 +1131,12 @@ function TitularResult({ phone, rawText, onBack }) {
 
                         {e.telefono && (
                           <div
+                          role="button"
+                          tabIndex={0}
+                          aria-label="Copiar teléfono"
                             onClick={() => handleCopy(e.telefono, 'Teléfono')}
-                            className="bg-white/60 dark:bg-slate-900/40 p-2.5 sm:p-3 rounded-xl border border-white/40 dark:border-slate-700/30 group/copy hover:border-violet-300 dark:hover:border-violet-700/50 hover:bg-violet-50/50 dark:hover:bg-violet-900/20 transition-all cursor-pointer active:scale-95"
+                          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); handleCopy(e.telefono, 'Teléfono'); } }}
+                            className="bg-white/60 dark:bg-slate-900/40 p-2.5 sm:p-3 rounded-xl border border-white/40 dark:border-slate-700/30 group/copy hover:border-violet-300 dark:hover:border-violet-700/50 hover:bg-violet-50/50 dark:hover:bg-violet-900/20 transition-all cursor-pointer active:scale-95 focus-ring"
                             title="Copiar Teléfono"
                           >
                             <div className="flex justify-between items-start mb-0.5">
@@ -1136,7 +1152,7 @@ function TitularResult({ phone, rawText, onBack }) {
                             <span className="text-slate-500 dark:text-slate-400 text-[10px] font-bold uppercase tracking-wider block mb-0.5">Operadora</span>
                             <div className="flex items-center gap-1.5">
                               <span className={`w-2 h-2 rounded-full ${style.dot} shadow-sm`}></span>
-                              <p className={`font-black uppercase tracking-wide ${style.title} text-xs sm:text-sm leading-none`}>{e.operador}</p>
+                              <p className={`font-semibold uppercase tracking-wide ${style.title} text-xs sm:text-sm leading-none`}>{e.operador}</p>
                             </div>
                           </div>
                         )}
@@ -1615,7 +1631,7 @@ export default function TelefonoDNI() {
             option={opt}
             onSelect={() => setActiveModal(opt.id)}
             onHelp={openHelp}
-            creditsLabel={opt.credits === 0 ? 'Gratis' : `${getCost(opt.id) ?? opt.credits} Credito${(getCost(opt.id) ?? opt.credits) !== 1 ? 's' : ''}`}
+            creditsLabel={opt.credits === 0 ? 'Gratis' : `${getCost(opt.id) ?? opt.credits} crédito${(getCost(opt.id) ?? opt.credits) !== 1 ? 's' : ''}`}
             accent="violet"
           />
         ))}

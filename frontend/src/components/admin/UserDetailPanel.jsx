@@ -38,11 +38,11 @@ function CreditHistoryModal({ logs, onClose }) {
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.95 }}
                 onClick={e => e.stopPropagation()}
-                className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-lg shadow-2xl flex flex-col max-h-[85dvh] overflow-hidden border border-slate-200 dark:border-slate-700"
+                className="bg-white dark:bg-slate-900 rounded-xl w-full max-w-lg shadow-md flex flex-col max-h-[85dvh] overflow-hidden border border-slate-200 dark:border-slate-700"
             >
                 <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between shrink-0">
                     <h3 className="font-bold text-base flex items-center gap-2">
-                        <span className="material-icons-round text-primary text-[20px]">receipt_long</span>
+                        <span className="material-icons-round text-slate-900 dark:text-white text-[20px]">receipt_long</span>
                         Historial de Créditos
                     </h3>
                     <button onClick={onClose} className="flex size-9 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800">
@@ -55,12 +55,12 @@ function CreditHistoryModal({ logs, onClose }) {
                         <label className="text-[10px] font-bold text-slate-400 mb-1 block">Buscar monto</label>
                         <input type="text" placeholder="Ej: 5, -2, +10" value={searchAmount}
                             onChange={e => setSearchAmount(e.target.value)}
-                            className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-primary dark:text-white" />
+                            className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400 dark:text-white" />
                     </div>
                     <div>
                         <label className="text-[10px] font-bold text-slate-400 mb-1 block">Filtrar por fecha</label>
                         <input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)}
-                            className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-primary dark:text-white" />
+                            className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-400 dark:text-white" />
                     </div>
                 </div>
 
@@ -71,9 +71,9 @@ function CreditHistoryModal({ logs, onClose }) {
                             <p className="text-sm">No se encontraron registros.</p>
                         </div>
                     ) : filteredLogs.map((log, i) => (
-                        <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-xl border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-800/50 hover:border-slate-200 dark:hover:border-slate-700 transition-colors gap-2">
+                        <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between p-3 rounded-xl border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900/50 hover:border-slate-200 dark:hover:border-slate-700 transition-colors gap-2">
                             <div className="flex items-center gap-3 min-w-0">
-                                <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-sm font-extrabold ${log.amount > 0 ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30' : 'bg-red-100 text-red-600 dark:bg-red-900/30'}`}>
+                                <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-sm font-semibold ${log.amount > 0 ? 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/30' : 'bg-red-100 text-red-600 dark:bg-red-900/30'}`}>
                                     {log.amount > 0 ? `+${log.amount}` : log.amount}
                                 </div>
                                 <div className="min-w-0">
@@ -132,15 +132,15 @@ function ManageCreditsModal({ user, onClose, onUpdate }) {
 
     return (
         <div className="fixed inset-0 z-[200] flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm" onClick={onClose}>
-            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} onClick={e => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800 max-h-[85dvh] flex flex-col">
+            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} onClick={e => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-xl w-full max-w-md shadow-md overflow-hidden border border-slate-200 dark:border-slate-800 max-h-[85dvh] flex flex-col">
                 <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                    <h3 className="font-bold text-lg flex items-center gap-2 text-slate-900 dark:text-white"><span className="material-icons-round text-primary">settings_suggest</span>Gestionar Créditos</h3>
+                    <h3 className="font-bold text-lg flex items-center gap-2 text-slate-900 dark:text-white"><span className="material-icons-round text-slate-900 dark:text-white">settings_suggest</span>Gestionar Créditos</h3>
                     <button onClick={onClose} className="flex size-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"><span className="material-icons-round">close</span></button>
                 </div>
                 <div className="p-4 sm:p-6 space-y-6 overflow-y-auto flex-1">
-                    <div className="flex p-1 bg-slate-100 dark:bg-slate-800 rounded-2xl">
-                        <button onClick={() => setAction('credits')} className={`flex-1 py-2 rounded-xl text-sm font-bold transition ${action === 'credits' ? 'bg-white dark:bg-slate-700 text-primary shadow-sm' : 'text-slate-500'}`}>Créditos</button>
-                        <button onClick={() => setAction('premium')} className={`flex-1 py-2 rounded-xl text-sm font-bold transition ${action === 'premium' ? 'bg-white dark:bg-slate-700 text-indigo-600 shadow-sm' : 'text-slate-500'}`}>Membresía</button>
+                    <div className="flex p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+                        <button onClick={() => setAction('credits')} className={`flex-1 py-2 rounded-xl text-sm font-bold transition ${action === 'credits' ? 'bg-white dark:bg-slate-900 dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'}`}>Créditos</button>
+                        <button onClick={() => setAction('premium')} className={`flex-1 py-2 rounded-xl text-sm font-bold transition ${action === 'premium' ? 'bg-white dark:bg-slate-900 dark:bg-slate-700 text-indigo-600 shadow-sm' : 'text-slate-500'}`}>Membresía</button>
                     </div>
                     {action === 'credits' ? (
                         <div className="space-y-4">
@@ -161,13 +161,13 @@ function ManageCreditsModal({ user, onClose, onUpdate }) {
                                 <input type="text" placeholder="Ej: Recarga manual..." value={reason} onChange={e => setReason(e.target.value)} className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800 border-none rounded-xl text-sm dark:text-white" />
                             </div>
                             <div className="grid grid-cols-2 gap-3 pt-2">
-                                <button onClick={() => handleAction('remove_credits')} disabled={saving} className="py-3 rounded-2xl font-bold text-sm bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400">Quitar</button>
-                                <button onClick={() => handleAction('add_credits')} disabled={saving} className="py-3 rounded-2xl font-bold text-sm bg-primary text-white shadow-lg shadow-primary/20">Añadir</button>
+                                <button onClick={() => handleAction('remove_credits')} disabled={saving} className="py-3 rounded-xl font-bold text-sm bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400">Quitar</button>
+                                <button onClick={() => handleAction('add_credits')} disabled={saving} className="py-3 rounded-xl font-bold text-sm bg-slate-900 text-white shadow-lg shadow-slate-900/10">Añadir</button>
                             </div>
                         </div>
                     ) : (
                         <div className="space-y-4">
-                            <div className="p-4 bg-indigo-50 dark:bg-indigo-900/20 rounded-2xl border border-indigo-100 dark:border-indigo-800/30">
+                            <div className="p-4 bg-indigo-50 dark:bg-indigo-900/20 rounded-xl border border-indigo-100 dark:border-indigo-800/30">
                                 <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400 mb-1">Estado Actual</p>
                                 <p className="font-bold text-slate-900 dark:text-white">{user.is_premium ? 'Premium Activo' : 'Usuario Estándar'}</p>
                                 {user.is_premium && user.unlimited_until && <p className="text-[10px] text-slate-500 mt-1 font-mono">Vence: {user.unlimited_until}</p>}
@@ -185,8 +185,8 @@ function ManageCreditsModal({ user, onClose, onUpdate }) {
                                 </div>
                             </div>
                             <div className="grid grid-cols-2 gap-3 pt-2">
-                                <button onClick={() => handleAction('revoke_unlimited')} disabled={saving || !user.is_premium} className="py-3 rounded-2xl font-bold text-sm bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 disabled:opacity-30">Quitar Acceso</button>
-                                <button onClick={() => handleAction('grant_unlimited')} disabled={saving} className="py-3 rounded-2xl font-bold text-sm bg-indigo-600 text-white shadow-lg shadow-indigo-500/30">Dar Acceso</button>
+                                <button onClick={() => handleAction('revoke_unlimited')} disabled={saving || !user.is_premium} className="py-3 rounded-xl font-bold text-sm bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 disabled:opacity-30">Quitar Acceso</button>
+                                <button onClick={() => handleAction('grant_unlimited')} disabled={saving} className="py-3 rounded-xl font-bold text-sm bg-indigo-600 text-white shadow-lg shadow-indigo-500/30">Dar Acceso</button>
                             </div>
                         </div>
                     )}
@@ -246,8 +246,8 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
     if (!userId) return null;
 
     const CREDIT_BTN = [
-        { id: 'add', label: '+ Créditos', active: 'bg-primary text-white border-primary', inactive: '' },
-        { id: 'remove', label: '− Créditos', active: 'bg-red-500 text-white border-red-500', inactive: '' },
+        { id: 'add', label: '+ Créditos', active: 'bg-slate-900 text-white border-slate-300', inactive: '' },
+        { id: 'remove', label: '− Créditos', active: 'bg-red-600 text-white border-red-600 dark:border-red-400', inactive: '' },
         { id: 'unlimited', label: '∞ Días', active: 'bg-indigo-600 text-white border-indigo-600', inactive: '' },
     ];
     return (
@@ -258,7 +258,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                 exit={{ opacity: 0, scale: 0.97, y: 16 }}
                 transition={{ duration: 0.2 }}
                 onClick={e => e.stopPropagation()}
-                className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 w-full max-w-5xl max-h-[85dvh] flex flex-col overflow-hidden"
+                className="bg-white dark:bg-slate-900 rounded-xl shadow-md border border-slate-200 dark:border-slate-700 w-full max-w-5xl max-h-[85dvh] flex flex-col overflow-hidden"
             >
                 <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type} />
 
@@ -272,7 +272,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                 <div className="overflow-y-auto flex-1 p-4 sm:p-6">
                     {loading ? (
                         <div className="flex flex-col items-center justify-center h-40 gap-3">
-                            <div className="w-8 h-8 border-2 border-slate-200 border-t-primary dark:border-t-primary-dark rounded-full animate-spin" />
+                            <div className="size-7 animate-spin rounded-full border border-slate-200 border-t-slate-900 dark:border-slate-700 dark:border-t-white" />
                             <p className="text-sm text-slate-400">Cargando usuario...</p>
                         </div>
                     ) : !detail ? (
@@ -281,9 +281,9 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                         <div className="space-y-5">
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                                 {/* User Info */}
-                                <div className="md:order-2 bg-slate-50 dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 space-y-4">
+                                <div className="md:order-2 bg-slate-50 dark:bg-slate-800 rounded-xl p-4 border border-slate-200 dark:border-slate-700 space-y-4">
                                     <div className="flex items-center gap-3">
-                                        <div className="w-12 h-12 rounded-full bg-gradient-to-br from-primary to-primary-dark flex items-center justify-center text-white font-bold text-xl shadow-md shrink-0">
+                                        <div className="flex size-12 items-center justify-center rounded-full bg-slate-900 dark:bg-white text-white font-bold text-xl shadow-md shrink-0">
                                             {detail.full_name?.charAt(0)?.toUpperCase() || '?'}
                                         </div>
                                         <div className="min-w-0">
@@ -294,7 +294,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                                     <div className="grid grid-cols-2 gap-2.5">
                                         {[
                                             { label: 'Estado', value: <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold ${detail.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>{detail.status === 'active' ? '✓ Activo' : '✗ Baneado'}</span> },
-                                            { label: 'Créditos', value: <p className="text-lg font-bold text-primary dark:text-primary-dark">{detail.is_premium ? '∞' : detail.credits ?? 0}</p> },
+                                            { label: 'Créditos', value: <p className="text-lg font-bold text-slate-900 dark:text-white">{detail.is_premium ? '∞' : detail.credits ?? 0}</p> },
                                             { label: 'Membresía', value: 
                                                 <div className="flex flex-col">
                                                     <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold w-fit ${detail.is_premium ? 'bg-purple-100 text-purple-700' : 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300'}`}>
@@ -321,9 +321,9 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
 
                                 {/* Credit Management + IP */}
                                 <div className="md:order-1 space-y-3">
-                                    <div className="bg-white dark:bg-slate-800 rounded-2xl p-5 border border-slate-200 dark:border-slate-700">
+                                    <div className="bg-white dark:bg-slate-900 rounded-xl p-5 border border-slate-200 dark:border-slate-700">
                                         <div className="flex items-center gap-3 mb-4">
-                                            <div className="w-10 h-10 rounded-2xl bg-primary/10 dark:bg-primary-dark/20 flex items-center justify-center text-primary dark:text-primary-dark">
+                                            <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 dark:bg-slate-800/20 flex items-center justify-center text-slate-900 dark:text-white">
                                                 <span className="material-icons-round">toll</span>
                                             </div>
                                             <div>
@@ -334,16 +334,16 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                                         
                                         <button 
                                             onClick={() => setShowManageModal(true)}
-                                            className="w-full py-3.5 rounded-2xl bg-primary hover:bg-primary-hover text-white font-bold text-sm shadow-lg shadow-primary/20 transition active:scale-[0.98] flex items-center justify-center gap-2"
+                                            className="w-full py-3.5 rounded-xl bg-slate-900 hover:bg-slate-700 text-white font-bold text-sm shadow-lg shadow-slate-900/10 transition active:scale-[0.98] flex items-center justify-center gap-2"
                                         >
                                             <span className="material-icons-round text-[18px]">manage_accounts</span>
                                             Gestionar Créditos
                                         </button>
                                     </div>
 
-                                    <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700">
+                                    <div className="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-700">
                                         <h3 className="font-bold text-slate-900 dark:text-white mb-3 flex items-center gap-2 text-sm">
-                                            <span className="material-icons-round text-red-500 text-[18px]">router</span>
+                                            <span className="material-icons-round text-red-600 dark:text-red-400 text-[18px]">router</span>
                                             Control de IP
                                         </h3>
                                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -352,7 +352,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                                                 <code className="text-sm font-mono font-bold text-slate-800 dark:text-slate-200 break-all">{detail.last_ip || '—'}</code>
                                             </div>
                                             {detail.last_ip && (
-                                                <button onClick={handleBanIP} disabled={banIpLoading} className="w-full sm:w-auto justify-center px-3 py-2 bg-red-500 hover:bg-red-600 text-white rounded-xl text-xs font-bold transition-colors active:scale-95 disabled:opacity-50 flex items-center gap-1.5 shrink-0">
+                                                <button onClick={handleBanIP} disabled={banIpLoading} className="w-full sm:w-auto justify-center px-3 py-2 bg-red-600 hover:bg-red-600 text-white rounded-xl text-xs font-bold transition-colors active:scale-95 disabled:opacity-50 flex items-center gap-1.5 shrink-0">
                                                     <span className="material-icons-round text-[14px]">block</span>
                                                     {banIpLoading ? 'Baneando...' : 'Banear IP'}
                                                 </button>
@@ -360,12 +360,12 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                                         </div>
                                     </div>
 
-                                    <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700">
+                                    <div className="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-700">
                                         <h3 className="font-bold text-slate-900 dark:text-white mb-2 flex items-center gap-2 text-sm">
-                                            <span className="material-icons-round text-primary text-[18px]">receipt_long</span>
+                                            <span className="material-icons-round text-slate-900 dark:text-white text-[18px]">receipt_long</span>
                                             Historial de Créditos
                                         </h3>
-                                        <button onClick={() => setShowCreditModal(true)} className="w-full py-2 rounded-xl border-2 border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-primary hover:text-primary transition-colors flex items-center justify-center gap-1.5">
+                                        <button onClick={() => setShowCreditModal(true)} className="w-full py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 hover:border-slate-300 hover:text-slate-900 dark:text-white transition-colors flex items-center justify-center gap-1.5">
                                             <span className="material-icons-round text-[16px]">open_in_new</span>
                                             Ver historial completo
                                         </button>
@@ -374,22 +374,22 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                             </div>
 
                             {/* Search History */}
-                            <div className="bg-white dark:bg-slate-800 rounded-2xl p-4 border border-slate-200 dark:border-slate-700">
+                            <div className="bg-white dark:bg-slate-900 rounded-xl p-4 border border-slate-200 dark:border-slate-700">
                                 <div className="flex items-center justify-between mb-3">
                                     <h3 className="font-bold text-slate-900 dark:text-white flex items-center gap-2 text-sm">
-                                        <span className="material-icons-round text-primary text-[18px]">history</span>
+                                        <span className="material-icons-round text-slate-900 dark:text-white text-[18px]">history</span>
                                         Historial de Búsquedas
                                     </h3>
                                     <span className="text-xs text-slate-400">{filteredHistory.length} resultado{filteredHistory.length !== 1 ? 's' : ''}</span>
                                 </div>
                                 <div className="relative mb-3 group">
-                                    <span className="material-icons-round absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-lg transition-colors group-focus-within:text-primary">search</span>
+                                    <span className="material-icons-round absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-lg transition-colors group-focus-within:text-slate-900 dark:text-white">search</span>
                                     <input type="text" value={histSearch} onChange={e => setHistSearch(e.target.value)} placeholder="Buscar en historial..."
-                                        className="w-full pl-11 pr-4 h-[44px] rounded-2xl border-2 border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-[13px] font-bold focus:border-primary outline-none dark:text-white transition" />
+                                        className="w-full pl-11 pr-4 h-[44px] rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-[13px] font-bold focus:border-slate-300 outline-none dark:text-white transition" />
                                 </div>
                                 <div className="flex flex-wrap gap-1.5 mb-3">
                                     {HIST_CATEGORIES_PANEL.map(f => (
-                                        <button key={String(f.id)} onClick={() => setHistFilter(f.id)} className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition ${histFilter === f.id ? 'bg-primary text-white border-primary' : 'bg-white dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-600 hover:border-primary'}`}>
+                                        <button key={String(f.id)} onClick={() => setHistFilter(f.id)} className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition ${histFilter === f.id ? 'bg-slate-900 text-white border-slate-300' : 'bg-white dark:bg-slate-900 text-slate-500 border-slate-200 dark:border-slate-600 hover:border-slate-300'}`}>
                                             {f.label}
                                         </button>
                                     ))}

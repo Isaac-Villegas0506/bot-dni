@@ -271,10 +271,10 @@ export default function PagosReales() {
             {result && (
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mx-auto flex w-full max-w-3xl flex-col">
                     <div className="mb-4 flex items-center gap-3">
-                        <button onClick={volver} aria-label="Volver" className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
+                        <button onClick={volver} aria-label="Volver" className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
                             <span className="material-icons-round text-[20px]">arrow_back</span>
                         </button>
-                        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-1 dark:border-slate-700">
+                        <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 p-1 dark:border-slate-700">
                             <img src={result.logo} alt="" className="size-full object-contain" />
                         </div>
                         <div className="min-w-0 flex-1">
@@ -282,7 +282,7 @@ export default function PagosReales() {
                             <p className="text-xs text-slate-500 dark:text-slate-400">Voucher generado correctamente</p>
                         </div>
                     </div>
-                    <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+                    <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-3 dark:border-slate-700 dark:bg-slate-800">
                         <div className="space-y-3">
                             {result.archivos.map((ruta) => (
                                 esImagen(ruta)

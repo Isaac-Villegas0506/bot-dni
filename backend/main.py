@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, Depends, status, Form, Body, Query, Header, Request, UploadFile, File
+from fastapi import FastAPI, HTTPException, Depends, status, Form, Body, Query, Header, Request, UploadFile, File, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
@@ -14,6 +14,7 @@ import asyncio
 import uuid
 import base64
 from pathlib import Path
+from urllib.parse import urlparse
 import logging
 from auth import verify_password, get_password_hash, create_access_token, decode_access_token
 from google.oauth2 import id_token
@@ -68,7 +69,23 @@ app.mount("/api/files", StaticFiles(directory=str(files_dir)), name="files_local
 
 # --- Mount parent static folder as /api/static ---
 static_dir = Path(__file__).parent / "static"
-app.mount("/api/static", StaticFiles(directory=str(static_dir)), name="static_root")
+class ProtectedStaticFiles(StaticFiles):
+    """Sirve estáticos públicos sin exponer comprobantes de compra.
+
+    Los banners usan el prefijo banner_ dentro de static/receipts por
+    compatibilidad. Cualquier otro archivo de esa carpeta es privado y
+    solo se entrega por /api/admin/purchases/{id}/receipt.
+    """
+
+    async def get_response(self, path, scope):
+        normalized = path.replace('\\', '/')
+        if normalized == 'receipts' or normalized.startswith('receipts/'):
+            if not Path(normalized).name.startswith('banner_'):
+                raise HTTPException(status_code=404, detail='Not found')
+        return await super().get_response(path, scope)
+
+
+app.mount("/api/static", ProtectedStaticFiles(directory=str(static_dir)), name="static_root")
 
 # --- CORS ---
 if IS_PROD and not ALLOWED_ORIGINS:
@@ -2046,38 +2063,12 @@ async def create_purchase(
     if not plan or not plan.get('is_active'):
         raise HTTPException(400, "Plan inválido o inactivo")
 
-    # Save receipt image
-    content, file_extension = await read_limited_image_upload(receipt, "El comprobante")
-    filename = f"{uuid.uuid4().hex}.{file_extension}"
-    
-    # Intentar subir a ImgBB primero
-    receipt_url = None
-    imgbb_key = os.getenv("IMGBB_API_KEY")
-    if imgbb_key:
-        import base64
-        try:
-            b64_image = base64.b64encode(content).decode('utf-8')
-            async with httpx.AsyncClient() as client:
-                res = await client.post(
-                    "https://api.imgbb.com/1/upload",
-                    data={"key": imgbb_key, "image": b64_image, "name": filename}
-                )
-                res_data = res.json()
-                if res.status_code == 200 and res_data.get("success"):
-                    receipt_url = res_data["data"]["url"]
-                    logger.info(f"Imagen subida a ImgBB: {receipt_url}")
-                else:
-                    logger.error(f"Error subiendo a ImgBB: {res_data}")
-        except Exception as e:
-            logger.error(f"Excepción subiendo a ImgBB: {e}")
-    
-    if not receipt_url:
-        # Fallback local
-        dest = RECEIPTS_DIR / filename
-        with dest.open('wb') as f:
-            f.write(content)
-        receipt_url = f"/api/static/receipts/{filename}"
-
+    # El comprobante se guarda en Postgres, no en disco ni en un host
+    # público. Render borra el disco entre despliegues y los recibos
+    # quedaban con una URL 404. La descarga pasa por un endpoint con
+    # permisos de administrador.
+    content, _ = await read_limited_image_upload(receipt, "El comprobante")
+    logger.info(f"Comprobante normalizado para compra ({len(content)} bytes)")
 
     purchase_id = await db.create_credit_purchase(
         user_id=current_user['id'],
@@ -2087,8 +2078,10 @@ async def create_purchase(
         credits_to_assign=plan.get('credits', 0),
         is_premium_plan=plan.get('is_premium', False),
         payment_method=payment_method,
-        receipt_url=receipt_url,
-        unlimited_days=plan.get('unlimited_days', None)
+        receipt_url=None,
+        unlimited_days=plan.get('unlimited_days', None),
+        receipt_data=content,
+        receipt_mime='image/jpeg',
     )
     if not purchase_id:
         raise HTTPException(500, "No se pudo registrar la solicitud")
@@ -2212,6 +2205,96 @@ async def get_purchase_detail(purchase_id: int, admin: dict = Depends(get_curren
         if hasattr(v, 'isoformat'):
             row[k] = v.isoformat()
     return row
+
+
+LEGACY_RECEIPT_HOSTS = {'i.ibb.co', 'firebasestorage.googleapis.com'}
+MAX_LEGACY_RECEIPT_BYTES = 8 * 1024 * 1024
+
+
+def _mime_de_comprobante(data: bytes) -> str | None:
+    formato = image_convert.detectar_formato(data)
+    return {
+        'jpg': 'image/jpeg',
+        'jpeg': 'image/jpeg',
+        'png': 'image/png',
+        'gif': 'image/gif',
+        'webp': 'image/webp',
+        'avif': 'image/avif',
+        'bmp': 'image/bmp',
+    }.get(formato or '')
+
+
+async def _cargar_comprobante_privado(purchase_id: int) -> tuple[bytes, str]:
+    """Devuelve el comprobante solo para el endpoint administrativo.
+
+    Los comprobantes nuevos viven en credit_purchase_receipts (BYTEA).
+    Los antiguos quedaron en ImgBB o en el disco efímero de Render; se
+    migran a Postgres la primera vez que un admin los abre.
+    """
+    registro = await db.get_purchase_receipt(purchase_id)
+    if not registro:
+        raise HTTPException(404, "Solicitud no encontrada")
+
+    data = registro.get('image_data')
+    if data:
+        return bytes(data), registro.get('mime_type') or 'image/jpeg'
+
+    url = (registro.get('receipt_image_url') or '').strip()
+    data = None
+    if url.startswith('/api/static/receipts/'):
+        nombre = Path(urlparse(url).path).name
+        destino = (RECEIPTS_DIR / nombre).resolve()
+        if (nombre and destino.parent == RECEIPTS_DIR.resolve() and destino.is_file()
+            and destino.stat().st_size <= MAX_LEGACY_RECEIPT_BYTES):
+            data = destino.read_bytes()
+    elif url.startswith('https://'):
+        host = (urlparse(url).hostname or '').lower()
+        if host in LEGACY_RECEIPT_HOSTS:
+            try:
+                async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+                    res = await client.get(url)
+                    if res.status_code == 200 and 0 < len(res.content) <= MAX_LEGACY_RECEIPT_BYTES:
+                        data = res.content
+            except Exception as e:
+                logger.warning(f"No se pudo recuperar comprobante legado {purchase_id}: {e}")
+
+    if not data or len(data) > MAX_LEGACY_RECEIPT_BYTES:
+        raise HTTPException(404, "Comprobante no disponible")
+    mime = _mime_de_comprobante(data)
+    if not mime:
+        raise HTTPException(404, "Comprobante no disponible")
+
+    # Migración perezosa: deja de depender de ImgBB o del disco efímero.
+    try:
+        await db.save_purchase_receipt(purchase_id, data, mime, clear_legacy_url=True)
+    except Exception as e:
+        logger.warning(f"No se pudo migrar comprobante {purchase_id}: {e}")
+    return data, mime
+
+
+@app.get("/api/admin/purchases/{purchase_id}/receipt")
+async def get_purchase_receipt_image(
+    purchase_id: int,
+    thumbnail: bool = False,
+    admin: dict = Depends(get_current_admin)
+):
+    """Entrega el comprobante con autenticación de administrador."""
+    data, mime = await _cargar_comprobante_privado(purchase_id)
+    if thumbnail:
+        try:
+            data = image_convert.miniatura_jpeg(data)
+            mime = 'image/jpeg'
+        except Exception as e:
+            logger.warning(f"No se pudo generar miniatura de comprobante {purchase_id}: {e}")
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={
+            'Cache-Control': 'private, no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Disposition': f'inline; filename="comprobante-{purchase_id}"',
+        },
+    )
 
 
 class PurchaseRejectBody(BaseModel):

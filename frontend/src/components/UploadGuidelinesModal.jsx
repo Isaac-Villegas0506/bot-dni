@@ -108,9 +108,9 @@ export default function UploadGuidelinesModal({ isOpen, onComplete }) {
             isOpen={isOpen}
             onClose={completeOnce}
             size="sm"
-            closeOnOverlay={false}
-            panelClassName="overflow-hidden"
+                        panelClassName="overflow-hidden"
             zIndex={Z_INDEX.modalAbove}
+      ariaLabel="Guía para subir tu fotografía"
         >
             <ModalCloseButton onClick={completeOnce} label="Cerrar guía" />
 
@@ -151,7 +151,7 @@ export default function UploadGuidelinesModal({ isOpen, onComplete }) {
                     </motion.div>
                 </AnimatePresence>
 
-                <div className="flex justify-center gap-2" aria-label="Progreso de la guía">
+                <div className="flex justify-center gap-2" role="progressbar" aria-label="Progreso de la guía" aria-valuemin={1} aria-valuemax={slides.length} aria-valuenow={currentSlide + 1}>
                     {slides.map((item, idx) => (
                         <span
                             key={item.id}
@@ -164,7 +164,7 @@ export default function UploadGuidelinesModal({ isOpen, onComplete }) {
 
                 <ModalButton onClick={completeOnce} className="w-full">
                     Continuar
-                    <span className="text-xs font-medium opacity-70">
+                    <span className="text-xs font-medium">
                         ({timeLeft}s)
                     </span>
                 </ModalButton>

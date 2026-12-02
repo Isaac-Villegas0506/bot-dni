@@ -186,7 +186,7 @@ export default function ModalLoading({ loading, showDonation, onClose, onCancel,
                                     onClick={openQRViewer}
                                     onKeyDown={handleQRKeyDown}
                                     aria-label="Ver QR de donación ampliado"
-                                    className="rounded-lg border border-slate-200 bg-white p-2 shadow-sm transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:focus:ring-offset-slate-900"
+                                    className="rounded-lg border border-slate-200 bg-white dark:bg-slate-900 p-2 shadow-sm transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:focus:ring-offset-slate-900"
                                 >
                                     <img src="/yape-qr.png" alt="Código QR de donación por Yape" className="mx-auto h-28 w-28 object-contain md:h-40 md:w-40" />
                                 </button>
@@ -198,7 +198,7 @@ export default function ModalLoading({ loading, showDonation, onClose, onCancel,
                                     <p className="mb-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                                         Tu apoyo mantiene este servicio gratuito.
                                     </p>
-                                    <div className="rounded-lg border border-slate-200 bg-white p-3 text-left dark:border-slate-700 dark:bg-slate-900">
+                                    <div className="rounded-lg border border-slate-200 bg-white dark:bg-slate-900 p-3 text-left dark:border-slate-700 dark:bg-slate-900">
                                         <p className="text-sm font-bold text-slate-900 dark:text-white">YER** VIL.</p>
                                         <span className="mt-2 inline-flex rounded-md bg-primary px-2 py-0.5 text-xs font-bold text-white">Yape</span>
                                     </div>
@@ -220,7 +220,7 @@ export default function ModalLoading({ loading, showDonation, onClose, onCancel,
                                     onClick={openQRViewer}
                                     onKeyDown={handleQRKeyDown}
                                     aria-label="Ver QR de donación ampliado"
-                                    className="mx-auto rounded-lg border border-slate-200 bg-white p-2 shadow-sm transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:focus:ring-offset-slate-900"
+                                    className="mx-auto rounded-lg border border-slate-200 bg-white dark:bg-slate-900 p-2 shadow-sm transition-colors hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:focus:ring-offset-slate-900"
                                 >
                                     <img src="/yape-qr.png" alt="Código QR de donación por Yape" className="h-48 w-48 object-contain md:h-64 md:w-64" />
                                 </button>

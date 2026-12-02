@@ -150,7 +150,7 @@ export default function AlertModal({
                             Tu saldo
                         </p>
                         <p className="flex items-center gap-2 text-lg font-bold text-slate-900 dark:text-white">
-                            <span className="material-icons-round text-amber-500" aria-hidden="true">toll</span>
+                            <span className="material-icons-round text-amber-600 dark:text-amber-400" aria-hidden="true">toll</span>
                             {user.credits} créditos
                         </p>
                     </ModalSection>

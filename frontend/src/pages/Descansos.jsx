@@ -47,7 +47,7 @@ const OPCIONES = [
         title: 'Descanso EsSalud',
         desc: 'EsSalud · certificado CITT en PDF',
         icon: 'medical_services',
-        color: 'bg-sky-600',
+        color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/descansos/essalud',
         cost: 25,
         campos: ['hospital', 'nombre', 'dni', 'motivo', 'inicio', 'fin'],
@@ -60,7 +60,7 @@ const OPCIONES = [
         title: 'Descanso La Luz',
         desc: 'Clínica La Luz · descanso médico en PDF',
         icon: 'local_hospital',
-        color: 'bg-violet-600',
+        color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/descansos/laluz',
         cost: 25,
         campos: ['nombre', 'dni', 'provincia', 'diagnostico', 'especialidad', 'dias', 'fecha', 'hora'],
@@ -73,7 +73,7 @@ const OPCIONES = [
         title: 'Descanso MINSA',
         desc: 'MINSA · descanso médico en PDF',
         icon: 'health_and_safety',
-        color: 'bg-teal-600',
+        color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/descansos/minsa',
         cost: 25,
         campos: ['hospital', 'nombre', 'dni', 'motivo', 'inicio', 'fin'],
@@ -314,7 +314,7 @@ export default function Descansos() {
             {result && (
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mx-auto flex w-full max-w-3xl flex-col">
                     <div className="mb-4 flex items-center gap-3">
-                        <button onClick={volver} aria-label="Volver" className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
+                        <button onClick={volver} aria-label="Volver" className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
                             <span className="material-icons-round text-[20px]" aria-hidden="true">arrow_back</span>
                         </button>
                         <div className={`flex size-10 shrink-0 items-center justify-center rounded-lg text-white ${result.option.color}`}>

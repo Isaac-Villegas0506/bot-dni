@@ -419,7 +419,20 @@ class Database:
                 except Exception as e:
                     print(f"Error adding unlimited cols to credit_purchases: {e}")
 
-            # 10. Credit Packages (purchase plans shown in shop)
+            # 9b. Private receipt images for credit purchases
+            # Se guardan en Postgres (no en disco) para que sobrevivan a reinicios y
+            # despliegues de Render. El BYTEA solo se lee desde el endpoint admin.
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS credit_purchase_receipts (
+                purchase_id INT PRIMARY KEY,
+                image_data BYTEA NOT NULL,
+                mime_type VARCHAR(80) NOT NULL DEFAULT 'image/jpeg',
+                created_at TIMESTAMP DEFAULT NOW(),
+                FOREIGN KEY (purchase_id) REFERENCES credit_purchases(id) ON DELETE CASCADE
+            )
+            """)
+
+        # 10. Credit Packages (purchase plans shown in shop)
             cursor.execute("""
             CREATE TABLE IF NOT EXISTS credit_packages (
                 id SERIAL PRIMARY KEY,
@@ -1749,7 +1762,7 @@ class Database:
     async def create_credit_purchase(self, user_id, plan_key, plan_label,
                                      amount_soles, credits_to_assign,
                                      is_premium_plan, payment_method, receipt_url,
-                                     unlimited_days=None):
+                                     unlimited_days=None, receipt_data=None, receipt_mime='image/jpeg'):
         await self._ensure_connection()
         try:
             cursor = self.conn.cursor(cursor_factory=RealDictCursor)
@@ -1766,14 +1779,64 @@ class Database:
             """, (user_id, plan_key, plan_label, amount_soles, credits_to_assign,
                    is_premium_plan, unlimited_days, unlimited_expires_at,
                    payment_method, receipt_url))
-            self.conn.commit()
             row = cursor.fetchone()
             purchase_id = row['id'] if row else None
+            if purchase_id and receipt_data:
+                cursor.execute("""
+                    INSERT INTO credit_purchase_receipts
+                    (purchase_id, image_data, mime_type)
+                    VALUES (%s, %s, %s)
+                    ON CONFLICT (purchase_id) DO UPDATE
+                    SET image_data = EXCLUDED.image_data,
+                        mime_type = EXCLUDED.mime_type
+                """, (purchase_id, receipt_data, receipt_mime))
+            self.conn.commit()
             cursor.close()
             return purchase_id
         except Exception as e:
+            self.conn.rollback()
             print(f"Error create_credit_purchase: {e}")
             return None
+
+
+    async def get_purchase_receipt(self, purchase_id):
+        """Devuelve el comprobante privado y la URL legada de respaldo."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute("""
+                SELECT r.image_data, r.mime_type, cp.receipt_image_url
+                FROM credit_purchases cp
+                LEFT JOIN credit_purchase_receipts r ON r.purchase_id = cp.id
+                WHERE cp.id = %s
+            """, (purchase_id,))
+            row = cursor.fetchone()
+            cursor.close()
+            return dict(row) if row else None
+        except Exception as e:
+            print(f"Error get_purchase_receipt: {e}")
+            return None
+
+    async def save_purchase_receipt(self, purchase_id, data, mime_type='image/jpeg', clear_legacy_url=False):
+        """Guarda/migra el comprobante en Postgres y elimina la URL pública."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute("""
+                INSERT INTO credit_purchase_receipts (purchase_id, image_data, mime_type)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (purchase_id) DO UPDATE
+                SET image_data = EXCLUDED.image_data, mime_type = EXCLUDED.mime_type
+            """, (purchase_id, data, mime_type))
+            if clear_legacy_url:
+                cursor.execute("UPDATE credit_purchases SET receipt_image_url = NULL WHERE id = %s", (purchase_id,))
+            self.conn.commit()
+            cursor.close()
+            return True
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error save_purchase_receipt: {e}")
+            return False
 
 
     async def get_user_purchases(self, user_id):
