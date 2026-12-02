@@ -23,6 +23,8 @@ import httpx
 import image_hosting
 import image_convert
 import unlimited_expiry
+from email_outbox import process_email_outbox, email_outbox_worker
+from query_recovery import QueryRecoveryMiddleware, respuesta_desde_fila
 from telegram.gastos_parser import parse_consumos_pdf, parse_historial_txt
 
 # pypdf solo se usa para leer el PDF de /consu. Si falta la dependencia, la
@@ -110,6 +112,7 @@ async def root():
 # --- Initialize Services ---
 bot_client = BotClient()
 db = Database()
+_email_worker_task = None
 
 def parse_user_agent(ua_string: str):
     if not ua_string: return {"device": "Desconocido", "browser": "Desconocido", "os": "Desconocido"}
@@ -279,6 +282,19 @@ async def _get_user_from_token(token: Optional[str]):
 
     return await db.get_user_by_email(user_email)
 
+async def _resolve_query_user(authorization: Optional[str]):
+    """Resuelve el dueño de una operación recuperable a partir del Bearer."""
+    if not authorization:
+        return None
+    token = authorization[7:].strip() if authorization.lower().startswith('bearer ') else authorization.strip()
+    if not token:
+        return None
+    return await _get_user_from_token(token)
+
+
+app.add_middleware(QueryRecoveryMiddleware, db=db, resolve_user=_resolve_query_user)
+
+
 async def get_current_user(token: str = Depends(oauth2_scheme)):
     user = await _get_user_from_token(token)
     if not user:
@@ -372,6 +388,54 @@ async def cleanup_loop():
             logger.error(f"Error en loop de limpieza: {e}")
             await asyncio.sleep(60)
 
+async def _admin_notification_emails() -> list[str]:
+    """Administradores de la base más destinatarios explícitos del entorno."""
+    correos = list(await db.get_admin_emails())
+    for correo in os.getenv("ADMIN_NOTIFICATION_EMAILS", "").split(","):
+        correo = correo.strip()
+        if correo and correo not in correos:
+            correos.append(correo)
+    return correos
+
+
+# --- Recuperación de consultas ---------------------------------------------
+@app.get("/api/query-status/{query_id}")
+async def get_query_status(query_id: str, current_user: Optional[dict] = Depends(get_optional_user)):
+    """Entrega el resultado de una consulta aunque el navegador se haya ido.
+
+    El UUID es aleatorio y, cuando la operación tiene dueño, se exige el mismo
+    token. Nunca se devuelve el resultado de otra persona.
+    """
+    try:
+        query_uuid = str(uuid.UUID(query_id))
+    except Exception:
+        raise HTTPException(404, "No encontramos esa consulta.")
+
+    await db.expire_stale_query_operation(query_uuid)
+    fila = await db.get_query_operation(query_uuid)
+    if not fila:
+        raise HTTPException(404, "No encontramos esa consulta.")
+    if fila.get('user_id') is not None:
+        if not current_user or int(current_user.get('id')) != int(fila['user_id']):
+            raise HTTPException(404, "No encontramos esa consulta.")
+
+    estado = fila.get('status')
+    if estado == 'completed':
+        return respuesta_desde_fila(fila)
+    if estado == 'failed':
+        return Response(
+            status_code=409,
+            media_type='application/json',
+            content='{"detail":"La consulta anterior no se pudo completar. Inicia una nueva.","code":"QUERY_FAILED"}',
+        )
+    return Response(
+        status_code=202,
+        media_type='application/json',
+        headers={'Retry-After': '2'},
+        content='{"detail":"La consulta sigue procesándose.","code":"QUERY_IN_PROGRESS"}',
+    )
+
+
 # --- Events ---
 # --- Events ---
 @app.on_event("startup")
@@ -396,9 +460,18 @@ async def startup_event():
 
     # Iniciar tarea de limpieza en background
     asyncio.create_task(cleanup_loop())
+    global _email_worker_task
+    _email_worker_task = asyncio.create_task(email_outbox_worker(db))
 
 @app.on_event("shutdown")
 async def shutdown_event():
+    global _email_worker_task
+    if _email_worker_task:
+        _email_worker_task.cancel()
+        try:
+            await _email_worker_task
+        except asyncio.CancelledError:
+            pass
     await bot_client.stop()
     await db.disconnect()
 
@@ -2086,29 +2159,34 @@ async def create_purchase(
     if not purchase_id:
         raise HTTPException(500, "No se pudo registrar la solicitud")
 
-    # Send notification email to admins
-    admin_emails = await db.get_admin_emails()
-    configured_admin_emails = [
-        email.strip()
-        for email in os.getenv("ADMIN_NOTIFICATION_EMAILS", "").split(",")
-        if email.strip()
-    ]
-    for email in configured_admin_emails:
-        if email not in admin_emails:
-            admin_emails.append(email)
-        
-    if admin_emails:
-        purchase_details = {
-            'user_email': current_user.get('email', 'Desconocido'),
-            'plan_label': plan['name'],
-            'amount_soles': plan['price_soles'],
-            'payment_method': payment_method,
-            'purchase_id': purchase_id
-        }
-        for email in admin_emails:
-            asyncio.create_task(send_purchase_notification_email(email, purchase_details))
+       # Aviso al administrador mediante outbox persistente. El fallo de correo
+    # nunca revierte ni bloquea la compra; el worker reintenta con una clave
+    # única por compra y destinatario.
+    purchase_row = await db.get_purchase_by_id(purchase_id)
+    purchase_details = {
+        'user_id': current_user.get('id'),
+        'user_name': current_user.get('full_name'),
+        'user_email': current_user.get('email', 'Desconocido'),
+        'plan_label': plan['name'],
+        'credits': plan.get('credits', 0),
+        'amount_soles': str(plan['price_soles']),
+        'payment_method': payment_method,
+        'purchase_id': purchase_id,
+        'created_at': purchase_row.get('created_at') if purchase_row else None,
+        'status_label': 'Pendiente de verificación',
+        'transaction_id': f"compra-{purchase_id}",
+    }
+    for email in await _admin_notification_emails():
+        await db.enqueue_email(
+            event_key=f"purchase:{purchase_id}:admin:{email}",
+            event_type='purchase_admin',
+            recipient=email,
+            payload=purchase_details,
+            purchase_id=purchase_id,
+        )
+    asyncio.create_task(process_email_outbox(db))
 
-    # Send confirmation email to the user
+ # Send confirmation email to the user
     user_email = current_user.get('email')
     if user_email:
         asyncio.create_task(send_purchase_received_email(
@@ -2117,7 +2195,7 @@ async def create_purchase(
             amount_soles=str(plan['price_soles'])
         ))
 
-    return {"ok": True, "purchase_id": purchase_id}
+    return {"ok": True, "purchase_id": purchase_id, "status": "pending", "message": "Solicitud registrada. El pago se verificará manualmente."}
 
 
 @app.get("/api/user/unlimited-status")
@@ -2305,9 +2383,14 @@ class PurchaseRejectBody(BaseModel):
 async def approve_purchase(purchase_id: int, admin: dict = Depends(get_current_admin)):
     ok, msg, purchase = await db.approve_purchase(purchase_id, admin['id'])
     if not ok:
-        raise HTTPException(400, msg)
-        
-    # Send email notification to the user asynchronously
+        if "no encontrada" in msg.lower():
+            raise HTTPException(404, msg)
+        if "ya fue procesada" in msg.lower():
+            raise HTTPException(409, "Esta solicitud ya fue aprobada o rechazada. Actualiza la lista.")
+        raise HTTPException(500, msg)
+
+    # El aviso de aprobación es informativo: si el proveedor falla, la compra
+    # y los créditos ya quedaron confirmados y no se revierten.
     if purchase and purchase.get('email'):
         if purchase.get('amount_soles') == 1 or purchase.get('plan_key') == 'cr_promo_1sol':
             from email_utils import send_promo_purchase_email
@@ -2321,16 +2404,49 @@ async def approve_purchase(purchase_id: int, admin: dict = Depends(get_current_a
                 plan_name=purchase.get('plan_label', 'Paquete de Créditos'),
                 is_premium=bool(purchase.get('is_premium_plan', False) or purchase.get('unlimited_days'))
             ))
-        
-    return {"ok": True, "message": msg}
+
+    return {
+        "ok": True,
+        "message": msg,
+        "purchase_id": purchase_id,
+        "reviewed_by": admin.get('email'),
+    }
 
 
 @app.put("/api/admin/purchases/{purchase_id}/reject")
 async def reject_purchase(purchase_id: int, body: PurchaseRejectBody, admin: dict = Depends(get_current_admin)):
-    ok = await db.reject_purchase(purchase_id, admin['id'], body.reason)
+    motivo = (body.reason or '').strip()
+    if len(motivo) < 3:
+        raise HTTPException(422, "Escribe un motivo de rechazo de al menos 3 caracteres.")
+    ok, msg, purchase = await db.reject_purchase(purchase_id, admin['id'], motivo)
     if not ok:
-        raise HTTPException(500, "Error rechazando solicitud")
-    return {"ok": True}
+        if "no encontrada" in msg.lower():
+            raise HTTPException(404, msg)
+        if "ya fue procesada" in msg.lower():
+            raise HTTPException(409, "Esta solicitud ya fue aprobada o rechazada. Actualiza la lista.")
+        raise HTTPException(500, msg)
+
+    # Se encola el correo al usuario, sin exponer el comprobante.
+    if purchase and purchase.get('email'):
+        await db.enqueue_email(
+            event_key=f"purchase:{purchase_id}:rejected:user:{purchase['email']}",
+            event_type='purchase_rejected',
+            recipient=purchase['email'],
+            payload={
+                'to_email': purchase['email'],
+                'plan_label': purchase.get('plan_label', 'Paquete'),
+                'amount_soles': str(purchase.get('amount_soles', '0.00')),
+                'reason': motivo,
+            },
+            purchase_id=purchase_id,
+        )
+        asyncio.create_task(process_email_outbox(db))
+
+    return {
+        "ok": True,
+        "message": "Solicitud rechazada. El usuario fue notificado.",
+        "reviewed_by": admin.get('email'),
+    }
 
 
 @app.put("/api/admin/purchases/{purchase_id}/process")

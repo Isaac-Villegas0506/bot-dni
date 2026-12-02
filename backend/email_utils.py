@@ -196,6 +196,124 @@ async def send_purchase_notification_email(admin_email: str, purchase_details: d
         logger.error(f"Error sending purchase notification to {admin_email}: {e}")
         return False
 
+import html as _html
+import os as _os
+from zoneinfo import ZoneInfo
+
+
+def _formatear_fecha_lima(valor):
+    if not valor:
+        return "No registrada"
+    try:
+        if hasattr(valor, "strftime"):
+            if getattr(valor, "tzinfo", None) is not None:
+                valor = valor.astimezone(ZoneInfo("America/Lima"))
+            return valor.strftime("%d/%m/%Y %H:%M")
+        texto = str(valor).replace("T", " ")
+        return texto[:16]
+    except Exception:
+        return str(valor)[:40]
+
+
+def build_purchase_admin_email(details: dict) -> tuple[str, str]:
+    """Construye el aviso de una compra pendiente sin exponer el comprobante."""
+    subject = "Nueva solicitud de pago pendiente de verificación"
+    base = (_os.getenv("APP_URL") or "https://bot-dni.vercel.app").rstrip("/")
+    purchase_id = details.get("purchase_id", "")
+    panel_url = f"{base}/admin?tab=compras&purchase={purchase_id}"
+    esc = lambda value: _html.escape("" if value is None else str(value))
+
+    plan = esc(details.get("plan_label") or "Paquete")
+    credits = esc(details.get("credits") if details.get("credits") is not None else 0)
+    amount = esc(details.get("amount_soles", "0.00"))
+    method = esc((details.get("payment_method") or "No indicado").upper())
+    created = esc(_formatear_fecha_lima(details.get("created_at")))
+    estado = esc(details.get("status_label") or "Pendiente de verificación")
+    user_name = esc(details.get("user_name") or "Sin nombre registrado")
+    user_email = esc(details.get("user_email") or "Sin correo")
+    user_id = esc(details.get("user_id") or "N/D")
+    transaction_id = esc(details.get("transaction_id") or f"compra-{purchase_id}")
+
+    body = f"""<html>
+<body style="font-family: Arial, sans-serif; color: #1e293b; line-height: 1.6; background: #f8fafc; padding: 16px;">
+  <div style="max-width: 620px; margin: 0 auto; padding: 24px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px;">
+    <h2 style="color: #1d4ed8; margin-top: 0;">Nueva solicitud de pago pendiente de verificación</h2>
+    <p>Se registró una compra con comprobante. El pago <strong>no</strong> se considera confirmado
+    hasta que un administrador lo verifique manualmente en el panel.</p>
+    <table style="width: 100%; border-collapse: collapse; margin: 18px 0;">
+      <tr><td style="padding: 7px 0; color: #64748b;">Usuario</td><td style="padding: 7px 0; font-weight: bold;">{user_name}</td></tr>
+      <tr><td style="padding: 7px 0; color: #64748b;">Correo</td><td style="padding: 7px 0;">{user_email}</td></tr>
+      <tr><td style="padding: 7px 0; color: #64748b;">ID de usuario</td><td style="padding: 7px 0;">{user_id}</td></tr>
+      <tr><td style="padding: 7px 0; color: #64748b;">Paquete</td><td style="padding: 7px 0; font-weight: bold;">{plan}</td></tr>
+      <tr><td style="padding: 7px 0; color: #64748b;">Créditos</td><td style="padding: 7px 0;">{credits}</td></tr>
+      <tr><td style="padding: 7px 0; color: #64748b;">Importe</td><td style="padding: 7px 0;">S/ {amount}</td></tr>
+      <tr><td style="padding: 7px 0; color: #64748b;">Método de pago</td><td style="padding: 7px 0;">{method}</td></tr>
+      <tr><td style="padding: 7px 0; color: #64748b;">Fecha de solicitud</td><td style="padding: 7px 0;">{created}</td></tr>
+      <tr><td style="padding: 7px 0; color: #64748b;">Estado</td><td style="padding: 7px 0; color: #b45309; font-weight: bold;">{estado}</td></tr>
+      <tr><td style="padding: 7px 0; color: #64748b;">ID de transacción</td><td style="padding: 7px 0; font-family: monospace;">{transaction_id}</td></tr>
+      <tr><td style="padding: 7px 0; color: #64748b;">Compra</td><td style="padding: 7px 0; font-family: monospace;">#{esc(purchase_id)}</td></tr>
+    </table>
+    <div style="text-align: center; margin: 26px 0;">
+      <a href="{esc(panel_url)}" style="display: inline-block; padding: 12px 22px; background: #1d4ed8; color: #ffffff; text-decoration: none; border-radius: 8px; font-weight: bold;">Revisar en el panel</a>
+    </div>
+    <p style="font-size: 13px; color: #475569;">Por seguridad, el comprobante no se adjunta ni se enlaza públicamente.
+    Inicia sesión como administrador para verlo. El enlace abre directamente esta solicitud.</p>
+    <p style="font-size: 12px; color: #64748b;">Este aviso se generó automáticamente. Si ya revisaste esta compra, ignora el mensaje.</p>
+  </div>
+</body>
+</html>"""
+    return subject, body
+
+
+async def send_purchase_admin_notification(recipient: str, details: dict) -> tuple[bool, str]:
+    """Envía el aviso enriquecido y devuelve el detalle para el outbox."""
+    subject, body = build_purchase_admin_email(details)
+    msg = MIMEMultipart()
+    msg['From'] = f"Bot DNI <{SMTP_USER}>"
+    msg['To'] = recipient
+    msg['Subject'] = subject
+    msg.attach(MIMEText(body, 'html'))
+    try:
+        await asyncio.to_thread(_send_email_sync, msg)
+        logger.info("Aviso de compra enviado a %s", recipient)
+        return True, "ok"
+    except Exception as exc:
+        logger.error("No se pudo enviar el aviso de compra a %s: %s", recipient, exc)
+        return False, str(exc)
+
+
+async def send_purchase_rejected_email(to_email: str, plan_name: str, amount_soles: str, reason: str) -> bool:
+    subject = "Tu solicitud de compra fue rechazada"
+    safe_reason = _html.escape(reason or "No especificado")
+    safe_plan = _html.escape(plan_name or "Paquete")
+    body = f"""<html>
+<body style="font-family: Arial, sans-serif; color: #333; line-height: 1.6;">
+  <div style="max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+    <h2 style="color: #b91c1c;">Solicitud de compra rechazada</h2>
+    <p>Hola,</p>
+    <p>Revisamos tu solicitud para <strong>{safe_plan}</strong> por S/ {_html.escape(str(amount_soles))}
+    y no pudimos aprobarla.</p>
+    <p><strong>Motivo:</strong> {safe_reason}</p>
+    <p>La solicitud y el comprobante quedan registrados para revisión de soporte. Si crees que
+    es un error, responde a este correo con el número de compra.</p>
+    <p>Saludos,<br><strong>El equipo de Bot DNI</strong></p>
+  </div>
+</body>
+</html>"""
+    msg = MIMEMultipart()
+    msg['From'] = f"Bot DNI <{SMTP_USER}>"
+    msg['To'] = to_email
+    msg['Subject'] = subject
+    msg.attach(MIMEText(body, 'html'))
+    try:
+        await asyncio.to_thread(_send_email_sync, msg)
+        logger.info("Correo de rechazo enviado a %s", to_email)
+        return True
+    except Exception as exc:
+        logger.error("No se pudo enviar el rechazo a %s: %s", to_email, exc)
+        return False
+
+
 async def send_purchase_approved_email(to_email: str, plan_name: str, is_premium: bool):
     subject = "¡Compra Aprobada! - Bot DNI"
     body = f"""

@@ -72,11 +72,17 @@ export default function SearchBar({ searchMode, setSearchMode, searchDni, search
     return (
         <div className="flex w-full flex-col items-center lg:items-start">
             {/* Titular: una sola voz, tamaño moderado, sin efectos. */}
-            <h1 className="max-w-2xl text-balance text-center text-[clamp(1.9rem,5vw,2.75rem)] font-medium leading-[1.08] tracking-[-0.025em] text-slate-900 dark:text-white lg:text-left">
-                Consulta de datos del DNI
-            </h1>
+            <div className="flex flex-wrap items-center justify-center gap-2 lg:justify-start">
+ <h1 className="text-balance text-center text-[clamp(1.9rem,5vw,2.75rem)] font-medium leading-[1.08] tracking-[-0.025em] text-slate-900 dark:text-white lg:text-left">
+ Consulta de datos del DNI
+ </h1>
+ <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+ Gratis
+ </span>
+ </div>
             <p className="mt-3 max-w-md text-balance text-center text-[15px] leading-relaxed text-slate-500 dark:text-slate-400 lg:text-left">
                 Verifica la identidad de una persona con su número de documento o por nombre completo.
+ La búsqueda por DNI básica y la búsqueda por nombre son gratis; no necesitas cuenta.
             </p>
 
             <div className="mt-8 flex w-full max-w-xl flex-col items-center lg:items-stretch">
@@ -172,8 +178,8 @@ export default function SearchBar({ searchMode, setSearchMode, searchDni, search
                         className="mx-auto mt-4 flex w-fit max-w-full gap-1 rounded-full border border-slate-200/70 bg-slate-100/80 p-1 shadow-[0_8px_20px_-16px_rgba(15,23,42,0.5)] dark:border-slate-700/60 dark:bg-slate-900/70 dark:shadow-[0_10px_28px_-20px_rgba(0,0,0,0.85)]"
                     >
                         {[
-                            { value: 'basic', label: 'Datos básicos', feature: 'option_dni_gratis' },
-                            { value: 'premium', label: 'Datos premium', feature: 'option_dni_premium' },
+                            { value: 'basic', label: 'Datos básicos · Gratis', feature: 'option_dni_gratis' },
+                            { value: 'premium', label: 'Datos premium · Con créditos', feature: 'option_dni_premium' },
                         ].filter((opt) => isFeatureEnabled(opt.feature)).map(({ value, label }) => {
                             const isActive = searchDni.searchType === value;
                             return (
