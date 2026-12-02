@@ -152,13 +152,13 @@ export default function EmailCampaigns() {
                     </p>
                 </div>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
-                    <span className="size-1.5 rounded-full bg-emerald-500" />
+                    <span className="size-1.5 rounded-full bg-emerald-600" />
                     {estado?.transporte || 'Brevo (API)'}
                 </span>
             </div>
 
             {/* Cupo diario */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+            <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-4 dark:border-slate-700 dark:bg-slate-800">
                 <div className="flex items-baseline justify-between">
                     <span className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                         Cupo de hoy
@@ -169,7 +169,7 @@ export default function EmailCampaigns() {
                 </div>
                 <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
                     <div
-                        className={`h-full rounded-full transition-all ${sinCupo ? 'bg-amber-500' : 'bg-emerald-500'}`}
+                        className={`h-full rounded-full transition-all ${sinCupo ? 'bg-amber-600' : 'bg-emerald-600'}`}
                         style={{ width: `${limiteDia ? (restantesHoy / limiteDia) * 100 : 0}%` }}
                     />
                 </div>
@@ -182,7 +182,7 @@ export default function EmailCampaigns() {
             </div>
 
             {/* Configuración */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+            <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-4 dark:border-slate-700 dark:bg-slate-800">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <label className="block">
                         <span className="mb-1.5 block text-xs font-bold text-slate-600 dark:text-slate-300">
@@ -192,7 +192,7 @@ export default function EmailCampaigns() {
                             value={plantilla}
                             onChange={(e) => setPlantilla(e.target.value)}
                             disabled={estado?.corriendo}
-                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                            className="w-full rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-slate-300 focus:ring-2 focus:ring-slate-400/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         >
                             {Object.entries(plantillas).map(([clave, etiqueta]) => (
                                 <option key={clave} value={clave}>{etiqueta}</option>
@@ -208,7 +208,7 @@ export default function EmailCampaigns() {
                             value={segmento}
                             onChange={(e) => setSegmento(e.target.value)}
                             disabled={estado?.corriendo}
-                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                            className="w-full rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-slate-300 focus:ring-2 focus:ring-slate-400/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         >
                             {Object.entries(segmentos).map(([clave, etiqueta]) => (
                                 <option key={clave} value={clave}>{etiqueta}</option>
@@ -228,7 +228,7 @@ export default function EmailCampaigns() {
                             value={pausa}
                             onChange={(e) => setPausa(e.target.value)}
                             disabled={estado?.corriendo}
-                            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                            className="w-full rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-slate-300 focus:ring-2 focus:ring-slate-400/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
                     </label>
                 </div>
@@ -237,7 +237,7 @@ export default function EmailCampaigns() {
                     <button
                         onClick={iniciar}
                         disabled={trabajando || estado?.corriendo || pendientes === 0}
-                        className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-bold text-white transition-colors hover:bg-primary-hover disabled:opacity-50"
+                        className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 text-sm font-bold text-white transition-colors hover:bg-slate-900-hover disabled:opacity-50"
                     >
                         <span className="material-icons-round text-[18px]">
                             {estado?.corriendo ? 'hourglass_top' : 'send'}
@@ -256,7 +256,7 @@ export default function EmailCampaigns() {
             </div>
 
             {/* Progreso */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+            <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-4 dark:border-slate-700 dark:bg-slate-800">
                 <div className="flex items-baseline justify-between">
                     <span className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                         Progreso
@@ -267,7 +267,7 @@ export default function EmailCampaigns() {
                 </div>
                 <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700">
                     <motion.div
-                        className="h-full rounded-full bg-primary"
+                        className="h-full rounded-full bg-slate-900"
                         initial={false}
                         animate={{ width: `${porcentaje}%` }}
                         transition={{ duration: 0.3 }}
@@ -306,7 +306,7 @@ export default function EmailCampaigns() {
             </div>
 
             {/* Prueba */}
-            <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+            <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-4 dark:border-slate-700 dark:bg-slate-800">
                 <p className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                     Enviar prueba
                 </p>
@@ -316,7 +316,7 @@ export default function EmailCampaigns() {
                         value={correoPrueba}
                         onChange={(e) => setCorreoPrueba(e.target.value)}
                         placeholder="tu@correo.com"
-                        className="min-h-[44px] flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 outline-none focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        className="min-h-[44px] flex-1 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-3 text-sm font-semibold text-slate-900 outline-none focus:border-slate-300 focus:ring-2 focus:ring-slate-400/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                     <button
                         onClick={enviarPrueba}

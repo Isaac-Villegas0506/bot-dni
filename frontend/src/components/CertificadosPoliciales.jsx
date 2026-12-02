@@ -70,7 +70,7 @@ export default function CertificadosPoliciales() {
       id: 'antecedentes_penales',
       title: 'Certificado de Antecedentes Penales',
       icon: 'gavel',
-      color: 'bg-red-800',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Acredita condenas por delitos penales',
       credits: getCost('antecedentes_penales', 2),
       helpDesc: 'Documento que acredita si la persona ha sido procesada o condenada por delitos penales.',
@@ -84,7 +84,7 @@ export default function CertificadosPoliciales() {
       id: 'antecedentes_judiciales',
       title: 'Certificado de Antecedentes Judiciales',
       icon: 'account_balance',
-      color: 'bg-indigo-900',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Procesos judiciales activos o sentencias',
       credits: getCost('antecedentes_judiciales', 2),
       helpDesc: 'Documento emitido por el Poder Judicial que indica si la persona tiene procesos judiciales activos o sentencias registradas.',
@@ -358,7 +358,7 @@ export default function CertificadosPoliciales() {
               option={opt}
               onSelect={handleOptionClick}
               onHelp={openHelp}
-              creditsLabel={`${opt.credits} Creditos`}
+              creditsLabel={`${opt.credits} créditos`}
             />
           ))}
         </motion.div>
@@ -375,14 +375,14 @@ export default function CertificadosPoliciales() {
             {/* Back button (Arrow) */}
             <button
               onClick={handleBackClick}
-              className="absolute top-4 left-4 sm:top-6 sm:left-6 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
+              className="absolute top-4 left-4 sm:top-6 sm:left-6 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
               title="Volver"
             >
               <span className="material-icons-round">arrow_back</span>
             </button>
 
             {/* 1. Success Icon */}
-            <div className="w-16 h-16 rounded-full bg-emerald-500 flex items-center justify-center text-white mb-4 shadow-lg shadow-emerald-500/30">
+            <div className="w-16 h-16 rounded-full bg-emerald-600 flex items-center justify-center text-white mb-4 shadow-lg shadow-emerald-500/30">
               <span className="material-icons-round text-4xl">check</span>
             </div>
 
@@ -429,14 +429,14 @@ export default function CertificadosPoliciales() {
               </div>
             ) : generatedData.data?.raw_text && (
               <div className="w-full mb-8 overflow-x-auto custom-scrollbar flex justify-center bg-slate-100 dark:bg-slate-800 p-4 rounded-xl">
-                <div ref={certificateRef} className="w-full min-w-0 max-w-[500px] bg-white p-6 sm:p-8 border-4 border-double border-slate-300 relative overflow-hidden text-slate-900 shadow-sm" style={{ fontFamily: 'monospace' }}>
+                <div ref={certificateRef} className="w-full min-w-0 max-w-[500px] bg-white dark:bg-slate-900 p-6 sm:p-8 border-4 border-double border-slate-300 relative overflow-hidden text-slate-900 shadow-sm" style={{ fontFamily: 'monospace' }}>
                   {/* Background watermark icon */}
                   <div className="absolute inset-0 flex items-center justify-center opacity-5 pointer-events-none">
                      <span className="material-icons-round text-[250px]">{generatedData.type.icon}</span>
                   </div>
                   
                   <div className="text-center mb-6 relative z-10 border-b-2 border-slate-200 pb-4">
-                    <h2 className="text-xl sm:text-2xl font-black tracking-widest text-slate-800 uppercase">{generatedData.type.title}</h2>
+                    <h2 className="text-xl sm:text-2xl font-semibold tracking-widest text-slate-800 uppercase">{generatedData.type.title}</h2>
                     <p className="text-slate-500 font-mono text-sm mt-2 font-bold tracking-widest">DNI: {generatedData.dni}</p>
                   </div>
 

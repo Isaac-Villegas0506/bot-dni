@@ -117,7 +117,7 @@ export default function Vehiculos() {
       id: 'record',
       title: 'Récord Vehicular',
       icon: 'directions_car',
-      color: 'bg-indigo-600',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Récord vehicular de un conductor por DNI',
       credits: getCost('record_vehicular', 7),
       placeholder: 'DNI',
@@ -132,7 +132,7 @@ export default function Vehiculos() {
       id: 'vehiculo_placa',
       title: 'Consulta Vehicular',
       icon: 'directions_car',
-      color: 'bg-sky-700',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Datos registrales del vehículo por placa',
       credits: getCost('vehiculo_placa', 2),
       placeholder: 'Ej: P2G636',
@@ -147,7 +147,7 @@ export default function Vehiculos() {
       id: 'soat',
       title: 'Certificado SOAT',
       icon: 'health_and_safety',
-      color: 'bg-emerald-700',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'SOAT vigente del vehículo por placa',
       credits: getCost('soat', 3),
       placeholder: 'Ej: P2G636',
@@ -163,7 +163,7 @@ export default function Vehiculos() {
       id: 'revitec',
       title: 'Revisión Técnica',
       icon: 'fact_check',
-      color: 'bg-amber-700',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Certificados de revisión técnica del vehículo',
       credits: getCost('revitec', 3),
       placeholder: 'Ej: P2G636',
@@ -177,7 +177,7 @@ export default function Vehiculos() {
       id: 'tiveg',
       title: 'Tarjeta TIVE',
       icon: 'badge',
-      color: 'bg-indigo-700',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Tarjeta de identificación vehicular',
       credits: getCost('tiveg', 3),
       placeholder: 'Ej: C3M-695',
@@ -423,7 +423,7 @@ export default function Vehiculos() {
               option={opt}
               onSelect={handleOptionClick}
               onHelp={openHelp}
-              creditsLabel={`${opt.credits} Creditos`}
+              creditsLabel={`${opt.credits} créditos`}
             />
           ))}
         </motion.div>
@@ -446,13 +446,13 @@ export default function Vehiculos() {
           <div className="flex items-center justify-between mb-8 pb-6 border-b border-slate-200 dark:border-slate-800">
             <button
               onClick={handleBackClick}
-              className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 flex items-center justify-center gap-2"
+              className="min-h-[44px] rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 flex items-center justify-center gap-2"
             >
               <span className="material-icons-round text-slate-400 text-[18px]">arrow_back</span>
               <span>Regresar</span>
             </button>
-            <h2 className="hidden sm:flex text-xl font-black text-slate-800 dark:text-white items-center gap-2">
-              <span className="material-icons-round text-green-500">check_circle</span>
+            <h2 className="hidden sm:flex text-xl font-semibold text-slate-800 dark:text-white items-center gap-2">
+              <span className="material-icons-round text-emerald-600 dark:text-emerald-400">check_circle</span>
               Resultados de Búsqueda
             </h2>
           </div>
@@ -496,8 +496,8 @@ export default function Vehiculos() {
 
             {/* Datos Parseados (Abajo) */}
             <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-6 border border-slate-200 dark:border-slate-700">
-              <h3 className="text-lg font-black text-slate-800 dark:text-white mb-6 flex items-center gap-2">
-                <span className="material-icons-round text-indigo-500">directions_car</span>
+              <h3 className="text-lg font-semibold text-slate-800 dark:text-white mb-6 flex items-center gap-2">
+                <span className="material-icons-round text-blue-600 dark:text-blue-400">directions_car</span>
                 Detalles del Récord
               </h3>
               <div className="flex flex-col gap-6">

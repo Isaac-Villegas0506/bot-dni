@@ -1,157 +1,183 @@
-/* Hallmark · v2.0.0
-   redesign: full · scope: site (SPA de consultas DNI)
-   genre: modern-minimal · built: the project
-   critique: sistema Apple-blue sobre slate; se conserva la identidad y se
-   endurecen jerarquía, estados y densidad móvil. Reparto 60/30/10 declarado
-   en --color-surface-60 / --color-surface-30 / --color-accent-10.
-   waive: 1 (--font-display conserva la pila del sistema: es la identidad del producto)
-   waive: 74 (escala slate de Tailwind: es la paleta de la marca, no un default)
-   waive: 7b (card-light #FFFFFF: superficie blanca Apple sobre slate, es la marca)
-   answered: 26b (todos los controles tienen :active vía sus utilidades)
-*/
+/* ─────────────────────────────────────────────────────────────────────────────
+   BOT DNI · Sistema de diseño v3
+   Una sola rampa neutra (tinta), un acento (azul de marca) y jerarquía por
+   tamaño y color, no por peso. La identidad de la plataforma se conserva:
+   superficies claras, cifras tabulares, hairlines y el azul solo en la acción.
+   ──────────────────────────────────────────────────────────────────────────── */
 @import "tailwindcss";
 
 @variant dark (&:where(.dark, .dark *));
 
 @theme {
-  /* ── Brand Colors ─────────────────────────────── */
-  --color-primary:        #0071E3;   /* Apple Blue */
-  --color-primary-hover:  #0058B0;   
-  --color-primary-dark:   #2997FF;   /* Apple Blue Dark Mode */
+  /* ── Marca ─────────────────────────────────────────────────────────────── */
+  --color-primary: #0071E3;
+  --color-primary-hover: #0066CC;
+  --color-primary-dark: #2997FF;
 
-  /* ── Backgrounds ──────────────────────────────── */
-  --color-background-light: #F8FAFC; /* Slate 50 */
-  --color-background-dark:  #020617; /* Slate 950 */
-
-  /* ── Surface / Cards ──────────────────────────── */
+  /* ── Superficies (claro) ───────────────────────────────────────────────── */
+  --color-background-light: #F5F5F7;
   --color-card-light: #FFFFFF;
-  --color-card-dark:  #0F172A;       /* Slate 900 */
+  --color-card-dark: #141416;
+  --color-background-dark: #0B0B0D;
+  --color-surface-60-light: #F5F5F7;
+  --color-surface-60-dark: #0B0B0D;
+  --color-surface-30-light: #E8E8EC;
+  --color-surface-30-dark: #1C1C1F;
 
-  /* ── Text ─────────────────────────────────────── */
-  --color-text-main-light:      #1D1D1F; /* Apple Dark Gray Text */
-  --color-text-main-dark:       #F5F5F7; /* Apple Light Text */
-  --color-text-secondary-light: #86868B; /* Apple Secondary Gray */
-  --color-text-secondary-dark:  #8D8D93; /* Apple Secondary Dark */
+  /* ── Texto ─────────────────────────────────────────────────────────────── */
+  --color-text-main-light: #1D1D1F;
+  --color-text-main-dark: #F5F5F7;
+  --color-text-secondary-light: #6E6E73;
+  --color-text-secondary-dark: #A1A1A6;
+  --color-text-tertiary-light: #86868B;
+  --color-text-tertiary-dark: #8E8E93;
 
-  /* ── Accent ───────────────────────────────────── */
-  --color-accent-blue:   #0071E3;
-  --color-accent-amber:  #F59E0B;
-  --color-accent-emerald:#34C759;    /* iOS Green */
+  /* ── Acento y semántica ────────────────────────────────────────────────── */
+  --color-accent-blue: #0071E3;
+  --color-accent-amber: #B25000;
+  --color-accent-emerald: #1F8A4C;
+  --color-surface-hover-light: #F2F2F4;
+  --color-surface-hover-dark: #232326;
+  --color-hairline-light: #E4E4E8;
+  --color-hairline-dark: #2A2A2E;
 
-  /* ── Fonts ────────────────────────────────────── */
-  --font-display: -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
-  --font-body:    -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
-  --font-mono:    'JetBrains Mono', 'Fira Code', monospace;
-  --font-icons:   'Material Symbols Rounded', 'Material Icons Round', sans-serif;
+  /* ── Rampa índice: el gris de todo el producto ─────────────────────────── */
+  --color-slate-50: #F7F7F8;
+  --color-slate-100: #F2F2F4;
+  --color-slate-200: #E6E6E9;
+  --color-slate-300: #D2D2D7;
+  --color-slate-400: #A1A1A6;
+  --color-slate-500: #86868B;
+  --color-slate-600: #6E6E73;
+  --color-slate-700: #48484A;
+  --color-slate-800: #2C2C2E;
+  --color-slate-900: #1C1C1E;
+  --color-slate-950: #0B0B0D;
 
-  /* ── Border Radius (Apple heavily uses rounded corners) ────────── */
-  --radius-sm:  0.5rem;    /* 8px  */
-  --radius-md:  0.75rem;   /* 12px */
-  --radius-lg:  1rem;      /* 16px */
-  --radius-xl:  1.25rem;   /* 20px */
-  --radius-2xl: 1.5rem;    /* 24px */
-  --radius-3xl: 2rem;      /* 32px */
+  /* ── Azul de marca: alinea las utilidades azules ya existentes ─────────── */
+  --color-blue-50: #EAF3FF;
+  --color-blue-100: #D6E8FF;
+  --color-blue-200: #B3D4FF;
+  --color-blue-300: #7FB8FF;
+  --color-blue-400: #4A9EFF;
+  --color-blue-500: #0A84FF;
+  --color-blue-600: #0071E3;
+  --color-blue-700: #0066CC;
+  --color-blue-800: #004586;
+  --color-blue-900: #00315F;
+  --color-blue-950: #001B33;
+
+  /* ── Tipografía: tres pesos reales ─────────────────────────────────────── */
+  --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, monospace;
+  --font-icons: "Material Icons Round", sans-serif;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 600;
+  --font-weight-extrabold: 600;
+  --font-weight-black: 600;
+
+  /* ── Radios: control 10 · tarjeta 16 · panel 20 · modal 24 ─────────────── */
+  --radius-xs: 0.25rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.375rem;
+  --radius-4xl: 1.75rem;
   --radius-full: 9999px;
 
-  /* ── Shadows (Apple soft drop shadows) ────────────────── */
-  --shadow-xs:   0 1px 2px 0 rgba(0,0,0,0.02);
-  --shadow-sm:   0 2px 8px 0 rgba(0,0,0,0.04);
-  --shadow-md:   0 4px 16px 0 rgba(0,0,0,0.06);
-  --shadow-lg:   0 8px 24px 0 rgba(0,0,0,0.08);
-  --shadow-xl:   0 12px 32px 0 rgba(0,0,0,0.1);
-  --shadow-glow: 0 0 0 4px rgba(0, 113, 227, 0.2);
-  /* Elevación de botones (antes no existía y los CTA salían planos) */
-  --shadow-btn:       0 1px 2px rgba(2,6,23,0.10), 0 4px 12px -2px rgba(2,6,23,0.18);
-  --shadow-btn-hover: 0 2px 4px rgba(2,6,23,0.12), 0 8px 20px -4px rgba(2,6,23,0.26);
+  /* ── Elevación: solo lo que flota ──────────────────────────────────────── */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.05), 0 1px 2px rgba(0, 0, 0, 0.03);
+  --shadow-md: 0 6px 20px -6px rgba(0, 0, 0, 0.10);
+  --shadow-lg: 0 16px 40px -12px rgba(0, 0, 0, 0.16);
+  --shadow-xl: 0 24px 64px -16px rgba(0, 0, 0, 0.22);
+  --shadow-glow: 0 0 0 4px rgba(0, 113, 227, 0.16);
+  --shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-btn-hover: 0 2px 8px -1px rgba(0, 0, 0, 0.14);
 
-  /* ── Distribución de color 60 / 30 / 10 ─────────────────
-     El sistema se reparte así en toda la app:
-       60%  --color-surface-60  (fondo dominante; neutro frío)
-       30%  --color-surface-30  (superficies y texto de apoyo)
-       10%  --color-accent-10   (acción y énfasis: SOLO el CTA primario) */
-  --color-surface-60-light: #F8FAFC;
-  --color-surface-60-dark:  #020617;
-  --color-surface-30-light: #E2E8F0;
-  --color-surface-30-dark:  #0F172A;
-  --color-accent-10:        #0071E3;
-  --color-accent-10-hover:  #0058B0;
+  /* ── Movimiento: una curva, cuatro duraciones ──────────────────────────── */
+  --ease-smooth: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 140ms;
+  --duration-base: 220ms;
+  --duration-slow: 380ms;
+  --animate-fade-in: fadeIn 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  --animate-slide-up: slideUp 0.45s cubic-bezier(0.22, 1, 0.36, 1);
 
-  /* ── Superficies de vidrio y bordes ───────────────────── */
-  --glass-dark:        rgba(15, 23, 42, 0.9);
-  --glass-dark-border: rgba(255, 255, 255, 0.08);
-  --glass-dark-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-  --border-muted:      #CBD5E1;
-  --border-dark:       #1E293B;
-  --surface-dark-hover:#16233B;
-  --border-dark-hover: #334155;
-  --glass-light:        rgba(255, 255, 255, 0.9);
-  --glass-light-border: rgba(255, 255, 255, 0.4);
-  --on-accent:          #FFFFFF;
-
-  /* ── Transitions ──────────────────────────────── */
-  --duration-fast:   150ms;
-  --duration-base:   250ms;
-  --duration-slow:   350ms;
-  --ease-smooth:     cubic-bezier(0.25, 1, 0.5, 1); /* Apple-like springy ease */
-
-  /* ── Animations ───────────────────────────────── */
-  --animate-fade-in:  fadeIn  0.4s cubic-bezier(0.25, 1, 0.5, 1);
-  --animate-slide-up: slideUp 0.4s cubic-bezier(0.25, 1, 0.5, 1);
-
-  @keyframes fadeIn {
-    from { opacity: 0; }
-    to   { opacity: 1; }
-  }
-
-  @keyframes slideUp {
-    from { transform: translateY(20px); opacity: 0; }
-    to   { transform: translateY(0);    opacity: 1; }
-  }
-
-  @keyframes shimmer {
-    0%   { background-position: -200% center; }
-    100% { background-position:  200% center; }
-  }
+  @keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+  @keyframes slideUp { from { opacity: 0; transform: translateY(10px) } to { opacity: 1; transform: none } }
 }
 
-/* ── Base Layer ────────────────────────────────────────────────────────────── */
+/* ── Base ──────────────────────────────────────────────────────────────────── */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
+  --hairline: rgba(29, 29, 31, 0.09);
+  --header-h: 64px;
 }
 
-*, *::before, *::after {
-  box-sizing: border-box;
+html.dark {
+  color-scheme: dark;
+  --hairline: rgba(148, 176, 209, 0.16);
+
+  /* Rampa nocturna: azul-tinta en lugar de gris plano. Mantiene los mismos
+     escalones semánticos para que toda la interfaz gane profundidad sin
+     tocar los componentes uno por uno. */
+  --color-slate-50: #F4F8FC;
+  --color-slate-100: #E7EEF7;
+  --color-slate-200: #D3DFEC;
+  --color-slate-300: #B4C5D8;
+  --color-slate-400: #92A7BC;
+  --color-slate-500: #768CA3;
+  --color-slate-600: #5D738B;
+  --color-slate-700: #40566D;
+  --color-slate-800: #26384B;
+  --color-slate-900: #0F1A27;
+  --color-slate-950: #070E18;
+
+  --color-background-dark: #070E18;
+  --color-card-dark: #0F1A27;
+  --color-surface-60-dark: #070E18;
+  --color-surface-30-dark: #19283A;
+  --color-surface-hover-dark: #1B2A3C;
+  --color-hairline-dark: #24364A;
+  --color-text-main-dark: #F3F7FC;
+  --color-text-secondary-dark: #A9B9C9;
+  --color-text-tertiary-dark: #8194A8;
+  --color-primary-dark: #4C9EFF;
 }
+
+*, *::before, *::after { box-sizing: border-box; }
 
 html {
-  scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
   min-height: 100%;
-  /* clip en vez de hidden: `hidden` rompe position: sticky en los ancestros
-     y era la causa de que algunas tarjetas anchas se salieran de pantalla. */
   overflow-x: clip;
+  scroll-behavior: smooth;
 }
+html.lenis, html.lenis body { height: auto; }
+.lenis.lenis-smooth { scroll-behavior: auto !important; }
+.lenis.lenis-smooth [data-lenis-prevent] { overscroll-behavior: contain; }
+.lenis.lenis-stopped { overflow: hidden; }
 
 body {
   font-family: var(--font-body);
   font-size: 1rem;
-  line-height: 1.6;
+  line-height: 1.55;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--color-background-light);
   color: var(--color-text-main-light);
-  transition: background-color 300ms ease, color 300ms ease;
   min-height: 100dvh;
   margin: 0;
   overflow-x: clip;
-}
-
-#root {
-  min-height: 100dvh;
+  font-feature-settings: "cv05", "cv11";
 }
 
 .dark body {
@@ -159,134 +185,167 @@ body {
   color: var(--color-text-main-dark);
 }
 
-/* Improve default focus outline */
+::selection { background: rgba(0, 113, 227, 0.18); }
+
+h1, h2, h3, h4 {
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+p { text-wrap: pretty; }
+
 :focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
+.dark :focus-visible { outline-color: var(--color-primary-dark); }
 
-/* ── Glass Card ────────────────────────────────────────────────────────────── */
-@utility glass-card {
-  background: var(--glass-light);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--glass-light-border);
-  box-shadow: var(--shadow-md);
-}
+/* En campos compuestos el foco se dibuja en la carcasa, no dentro del input. */
+.field-input:focus-visible { outline: none; }
+/* El panel del bottom sheet recibe foco programático; no debe dibujar anillo. */
+.no-focus-outline:focus-visible { outline: none; }
 
-.dark .glass-card {
-  background: var(--glass-dark);
-  border: 1px solid var(--glass-dark-border);
-  box-shadow: var(--glass-dark-shadow);
-}
+/* Números siempre alineados: cifras, fechas, saldos y tablas. */
+.tabular-nums, table { font-variant-numeric: tabular-nums; }
 
-/* ── Focus Ring Utility ────────────────────────────────────────────────────── */
+#root { min-height: 100dvh; }
+
 @utility focus-ring {
-  @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-offset-slate-900;
+  @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 focus-visible:ring-offset-white dark:focus-visible:ring-blue-400 dark:focus-visible:ring-offset-slate-950;
 }
 
-/* ── Botones base ──────────────────────────────────────────────────────────
-   `btn-primary-minimal` y `btn-secondary-minimal` se usaban en Home.jsx pero
-   nunca estuvieron definidas: los dos CTA de la portada salían planos, sin
-   sombra ni foco. Aquí quedan con elevación real y el acento al 10%.        */
+/* ── Superficies ───────────────────────────────────────────────────────────── */
+@utility surface-card {
+  background-color: var(--color-card-light);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-2xl);
+}
+.dark .surface-card { background-color: var(--color-card-dark); }
 
+@utility surface-soft {
+  background-color: var(--color-surface-60-light);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-xl);
+}
+.dark .surface-soft { background-color: var(--color-card-dark); }
+
+@utility hairline { border-color: var(--hairline); }
+
+@utility glass-card {
+  background: rgba(255, 255, 255, 0.82);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border: 1px solid var(--hairline);
+}
+.dark .glass-card { background: rgba(20, 20, 22, 0.82); }
+
+/* ── Controles ─────────────────────────────────────────────────────────────── */
+@utility ds-input {
+  width: 100%;
+  min-height: 44px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-slate-300);
+  background-color: var(--color-card-light);
+  color: var(--color-slate-900);
+  padding: 0.625rem 0.875rem;
+  font-size: 0.9375rem;
+  transition: border-color var(--duration-fast) var(--ease-smooth), box-shadow var(--duration-fast) var(--ease-smooth);
+}
+.ds-input::placeholder { color: var(--color-slate-500); }
+.ds-input:hover { border-color: var(--color-slate-400); }
+.ds-input:focus { outline: none; border-color: var(--color-primary); box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.14); }
+.dark .ds-input { background-color: var(--color-slate-900); border-color: var(--color-slate-700); color: var(--color-slate-50); }
+.dark .ds-input:hover { border-color: var(--color-slate-600); }
+
+@utility ds-label {
+  display: block;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: var(--color-text-secondary-light);
+  margin-bottom: 0.375rem;
+}
+.dark .ds-label { color: var(--color-text-secondary-dark); }
+
+/* Botones: píldora para la acción principal, control para el resto. */
 @utility btn-primary-minimal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.625rem;
+  gap: 0.5rem;
   min-height: 44px;
-  border-radius: var(--radius-lg);
-  background-color: var(--color-accent-10);
-  color: var(--on-accent);
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  padding-inline: 1.25rem;
+  border-radius: 9999px;
+  background-color: var(--color-primary);
+  color: #fff;
+  font-weight: 500;
+  font-size: 0.9375rem;
   border: 1px solid transparent;
-  box-shadow: var(--shadow-btn);
-  transition-property: background-color, box-shadow, transform;
-  transition-duration: var(--duration-fast);
-  transition-timing-function: var(--ease-smooth);
+  transition: background-color var(--duration-fast) var(--ease-smooth), transform var(--duration-fast) var(--ease-smooth);
   cursor: pointer;
-
-  &:hover {
-    background-color: var(--color-accent-10-hover);
-    box-shadow: var(--shadow-btn-hover);
-    transform: translateY(-1px);
-  }
-
-  &:active {
-    transform: translateY(0);
-    box-shadow: var(--shadow-xs);
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--color-accent-10);
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-    box-shadow: none;
-    transform: none;
-  }
 }
+.btn-primary-minimal:hover { background-color: var(--color-primary-hover); }
+.btn-primary-minimal:active { transform: scale(0.985); }
+.btn-primary-minimal:disabled { opacity: 0.5; cursor: not-allowed; }
+.dark .btn-primary-minimal { background-color: #F5F5F7; color: #1D1D1F; }
+.dark .btn-primary-minimal:hover { background-color: #FFFFFF; }
 
 @utility btn-secondary-minimal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 0.625rem;
+  gap: 0.5rem;
   min-height: 44px;
-  border-radius: var(--radius-lg);
-  background-color: var(--color-card-light);
-  color: var(--color-text-main-light);
-  font-weight: 700;
-  letter-spacing: 0.01em;
-  border: 1px solid var(--color-surface-30-light);
-  box-shadow: var(--shadow-btn);
-  transition-property: background-color, border-color, box-shadow, transform;
-  transition-duration: var(--duration-fast);
-  transition-timing-function: var(--ease-smooth);
+  padding-inline: 1.25rem;
+  border-radius: 9999px;
+  background-color: transparent;
+  color: var(--color-slate-900);
+  font-weight: 500;
+  font-size: 0.9375rem;
+  border: 1px solid var(--color-slate-300);
+  transition: background-color var(--duration-fast) var(--ease-smooth), border-color var(--duration-fast) var(--ease-smooth);
   cursor: pointer;
+}
+.btn-secondary-minimal:hover { background-color: var(--color-slate-100); border-color: var(--color-slate-400); }
+.dark .btn-secondary-minimal { color: var(--color-slate-50); border-color: var(--color-slate-700); }
+.dark .btn-secondary-minimal:hover { background-color: var(--color-slate-800); border-color: var(--color-slate-600); }
 
-  &:hover {
-    background-color: var(--on-accent);
-    border-color: var(--border-muted);
-    box-shadow: var(--shadow-btn-hover);
-    transform: translateY(-1px);
-  }
+/* ── Detalles de producto ──────────────────────────────────────────────────── */
+@utility ds-eyebrow {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  color: var(--color-text-tertiary-light);
+  letter-spacing: 0.01em;
+}
+.dark .ds-eyebrow { color: var(--color-text-tertiary-dark); }
 
-  &:active {
-    transform: translateY(0);
-    box-shadow: var(--shadow-xs);
-  }
+@utility ds-card-hover {
+  transition: border-color var(--duration-fast) var(--ease-smooth), background-color var(--duration-fast) var(--ease-smooth);
+}
+.ds-card-hover:hover { border-color: var(--color-slate-300); }
+.dark .ds-card-hover:hover { border-color: var(--color-slate-700); }
 
-  &:focus-visible {
-    outline: 2px solid var(--color-accent-10);
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
-    box-shadow: none;
-    transform: none;
-  }
+/* Marca de registro: la firma visual del producto (índice + cifra). */
+@utility record-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+  color: var(--color-text-tertiary-light);
+}
+.dark .record-mark { color: var(--color-text-tertiary-dark); }
+.record-mark::before {
+  content: "";
+  width: 18px;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.6;
 }
 
-.dark .btn-secondary-minimal {
-  background-color: var(--color-card-dark);
-  color: var(--color-text-main-dark);
-  border-color: var(--border-dark);
-
-  &:hover {
-    background-color: var(--surface-dark-hover);
-    border-color: var(--border-dark-hover);
-  }
-}
-
-/* ── Material Icons ────────────────────────────────────────────────────────── */
+/* ── Iconos ────────────────────────────────────────────────────────────────── */
 .material-symbols-rounded,
 .material-icons-round {
   font-family: var(--font-icons);
@@ -304,29 +363,28 @@ body {
   user-select: none;
 }
 
-/* ── Z-Index Scale ─────────────────────────────────────────────────────────── */
-.z-header  { z-index: 40; }
+/* ── Capas ─────────────────────────────────────────────────────────────────── */
+.z-header { z-index: 40; }
 .z-sidebar { z-index: 45; }
-.z-modal   { z-index: 50; }
-.z-toast   { z-index: 60; }
+.z-modal { z-index: 50; }
+.z-toast { z-index: 60; }
 
-/* ── Scrollbar (Webkit) ────────────────────────────────────────────────────── */
-::-webkit-scrollbar       { width: 6px; height: 6px; }
+/* ── Scroll ────────────────────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb {
-  background: var(--border-muted);
-  border-radius: 9999px;
-}
-.dark ::-webkit-scrollbar-thumb { background: var(--border-dark-hover); }
+::-webkit-scrollbar-thumb { background: rgba(134, 134, 139, 0.35); border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: rgba(134, 134, 139, 0.55); }
 
-/* ── Accesibilidad: movimiento reducido ────────────────────────────────────── */
+/* ── Entradas (GSAP las usa; el CSS es el fallback sin JS) ─────────────────── */
+[data-reveal] { opacity: 0; transform: translateY(10px); }
+.reveal-ready [data-reveal] { opacity: 1; transform: none; }
+
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+  [data-reveal] { opacity: 1 !important; transform: none !important; }
 }

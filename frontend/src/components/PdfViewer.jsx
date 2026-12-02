@@ -77,7 +77,7 @@ export default function PdfViewer({ url, height = '500px', className = '' }) {
                             href={url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="flex items-center gap-2 px-5 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-white font-bold rounded-xl text-sm transition-[background-color,transform] active:scale-95 shadow-lg shadow-emerald-500/20"
+                            className="flex items-center gap-2 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-600 text-white font-bold rounded-xl text-sm transition-[background-color,transform] active:scale-95 shadow-lg shadow-emerald-500/20"
                         >
                             <span className="material-icons-round text-base">open_in_new</span>
                             Abrir PDF
@@ -93,7 +93,7 @@ export default function PdfViewer({ url, height = '500px', className = '' }) {
                             className="flex flex-col items-center gap-4 py-4 px-2"
                         >
                             {/* Renderizar la página actual */}
-                            <div className="rounded-lg shadow-md overflow-hidden bg-white shrink-0">
+                            <div className="rounded-lg shadow-md overflow-hidden bg-white dark:bg-slate-900 shrink-0">
                                 {containerWidth > 0 && (
                                     <Page
                                         pageNumber={pageNumber}
@@ -109,7 +109,7 @@ export default function PdfViewer({ url, height = '500px', className = '' }) {
             </div>
 
             {/* Barra de navegación y Zoom */}
-            <div className="w-full flex items-center justify-between px-3 py-2.5 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 shrink-0 flex-wrap gap-2">
+            <div className="w-full flex items-center justify-between px-3 py-2.5 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 dark:bg-slate-800 shrink-0 flex-wrap gap-2">
                 
                 {/* Paginación */}
                 <div className="flex items-center gap-1.5">

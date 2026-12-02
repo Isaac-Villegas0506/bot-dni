@@ -21,8 +21,8 @@ const options = [
     id: 'familiares_arbol_visual',
     title: 'Ver Familiares (PDF + Fotos)',
     icon: 'family_restroom',
-    color: 'bg-rose-600',
-    colorShadow: 'shadow-rose-500/30',
+    color: 'bg-slate-800 dark:bg-slate-700',
+    colorShadow: 'shadow-slate-900/10',
     credits: 3,
     badgeColor: 'bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300',
     desc: 'Reporte detallado con árbol genealógico y fotos.',
@@ -37,8 +37,8 @@ const options = [
     id: 'familiares_texto',
     title: 'Ver Familiares (Texto)',
     icon: 'group',
-    color: 'bg-violet-600',
-    colorShadow: 'shadow-violet-500/30',
+    color: 'bg-slate-800 dark:bg-slate-700',
+    colorShadow: 'shadow-slate-900/10',
     credits: 1,
     badgeColor: 'bg-violet-100 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300',
     desc: 'Lista rápida de familiares en formato texto.',
@@ -554,46 +554,20 @@ export default function FamiliaresDNI() {
       />
 
       {/* Cards — PDF first, Texto second */}
-      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }}
-        className="w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 max-w-5xl">
-        {options.filter(opt => isFeatureEnabled('option_' + opt.id)).map((opt) => (
-          <div
-            key={opt.id}
-            onClick={() => handleOptionClick(opt)}
-            className="group relative bg-white dark:bg-slate-900 p-5 rounded-lg border border-slate-200 dark:border-slate-800 hover:border-violet-400 dark:hover:border-violet-500 transition-colors text-left flex flex-col gap-3 min-h-[140px] cursor-pointer">
-
-            <button
-              onClick={(e) => openHelp(e, opt)}
-              className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-700 flex items-center justify-center transition-colors z-20 border border-slate-100 dark:border-slate-700"
-              aria-label="¿Qué hace esta opción?"
-            >
-              <span className="material-icons-round text-slate-400 dark:text-slate-500 text-base">help_outline</span>
-            </button>
-
-            <div className="flex items-start justify-between">
-              <div className={`w-12 h-12 rounded-lg ${opt.color} flex items-center justify-center text-white shrink-0`}>
-                <span className="material-icons-round text-2xl">{opt.icon}</span>
-              </div>
-            </div>
-
-            <div>
-              <h3 className="text-lg font-bold text-slate-800 dark:text-white mb-0.5">{opt.title}</h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-2">{opt.desc}</p>
-            </div>
-
-            <div className="mt-auto pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-bold text-xs">
-                <span className="material-icons-round text-sm">toll</span>
-                {getCost(opt.id)} crédito{getCost(opt.id) > 1 ? 's' : ''}
-              </div>
-              <div className="flex items-center gap-1 text-[10px] text-slate-400 group-hover:text-violet-500 dark:group-hover:text-violet-400 transition-colors font-black">
-                Consultar
-                <span className="material-icons-round text-xs">arrow_forward</span>
-              </div>
-            </div>
-          </div>
-        ))}
-      </motion.div>
+      <div className="w-full max-w-5xl">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {options.filter(opt => isFeatureEnabled('option_' + opt.id)).map((opt) => (
+                            <OptionCard
+                                key={opt.id}
+                                option={opt}
+                                onSelect={handleOptionClick}
+                                onHelp={openHelp}
+                                creditsLabel={`${getCost(opt.id)} crédito${getCost(opt.id) !== 1 ? 's' : ''}`}
+                                actionLabel="Consultar"
+                            />
+                        ))}
+                    </div>
+                </div>
 
       {/* Shared modals */}
       <SharedModals
@@ -618,14 +592,14 @@ export default function FamiliaresDNI() {
           {/* Back button (Arrow) */}
           <button
             onClick={handleBackClick}
-            className="absolute top-6 left-6 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
+            className="absolute top-6 left-6 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
             title="Volver"
           >
             <span className="material-icons-round">arrow_back</span>
           </button>
 
           {/* Success icon + title */}
-          <div className="w-16 h-16 rounded-full bg-emerald-500 flex items-center justify-center text-white mb-4 shadow-lg shadow-emerald-500/30">
+          <div className="w-16 h-16 rounded-full bg-emerald-600 flex items-center justify-center text-white mb-4 shadow-lg shadow-emerald-500/30">
             <span className="material-icons-round text-4xl">check</span>
           </div>
           <h3 className="text-xl font-bold text-emerald-600 dark:text-emerald-400 mb-6">
@@ -647,7 +621,7 @@ export default function FamiliaresDNI() {
                 {isHeader && (
                   <div className="flex items-center gap-2 mb-3">
                     <span className="material-icons-round text-violet-600 dark:text-violet-400 text-base">person_pin</span>
-                    <span className="text-xs font-extrabold px-2 py-0.5 rounded-full bg-violet-200 dark:bg-violet-800 text-violet-800 dark:text-violet-200">
+                    <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-violet-200 dark:bg-violet-800 text-violet-800 dark:text-violet-200">
                       TITULAR
                     </span>
                   </div>
@@ -685,7 +659,7 @@ export default function FamiliaresDNI() {
                   <div className="mb-5 rounded-xl border border-primary/25 bg-primary/5 p-4 dark:border-primary-dark/30 dark:bg-primary-dark/10">
                     <div className="mb-3 flex items-center gap-2">
                       <span className="material-icons-round text-primary dark:text-primary-dark text-base">home</span>
-                      <span className="text-xs font-extrabold text-slate-600 dark:text-slate-300">Datos de la vivienda</span>
+                      <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Datos de la vivienda</span>
                     </div>
                     <div className="grid grid-cols-1 gap-x-4 gap-y-2.5 text-sm sm:grid-cols-2">
                       {vivienda.clasificacion && (
@@ -716,8 +690,8 @@ export default function FamiliaresDNI() {
                 {titular && (
                   <div className="mb-5">
                     <div className="flex items-center gap-2 mb-2 px-1">
-                      <span className="material-icons-round text-violet-500 text-sm">family_restroom</span>
-                      <span className="text-xs font-extrabold text-slate-500 dark:text-slate-400">
+                      <span className="material-icons-round text-blue-600 dark:text-blue-400 text-sm">family_restroom</span>
+                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                         Familiares de:
                       </span>
                     </div>
@@ -742,7 +716,7 @@ export default function FamiliaresDNI() {
                       {/* Section label */}
                       <div className="flex items-center gap-2 mb-2">
                         <div className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
-                        <span className="text-xs font-extrabold text-slate-500 dark:text-slate-400 px-2">{g.label}</span>
+                        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 px-2">{g.label}</span>
                         <div className="h-px flex-1 bg-slate-200 dark:bg-slate-700" />
                       </div>
                       <div className="space-y-2.5">

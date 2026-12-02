@@ -23,7 +23,7 @@ const OPCIONES = [
         title: 'Compras de una persona',
         desc: 'SUNAT · consumos y comprobantes electrónicos',
         icon: 'receipt_long',
-        color: 'bg-rose-600',
+        color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/gastos/compras',
         cost: 25,
         campos: ['dni'],
@@ -35,7 +35,7 @@ const OPCIONES = [
         title: 'Historial de trabajos',
         desc: 'SUNAT · aportes y empleos registrados',
         icon: 'work_history',
-        color: 'bg-cyan-700',
+        color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/gastos/historial',
         cost: 25,
         campos: ['dni'],
@@ -411,7 +411,7 @@ export default function Gastos() {
             {result && (
                 <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mx-auto flex w-full max-w-3xl flex-col">
                     <div className="mb-4 flex items-center gap-3">
-                        <button onClick={volver} aria-label="Volver" className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
+                        <button onClick={volver} aria-label="Volver" className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
                             <span className="material-icons-round text-[20px]">arrow_back</span>
                         </button>
                         <div className={`flex size-10 shrink-0 items-center justify-center rounded-lg text-white ${result.option.color}`}>

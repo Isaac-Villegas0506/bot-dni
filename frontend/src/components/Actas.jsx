@@ -33,7 +33,7 @@ const OPCIONES = [
         id: 'acta_nacimiento',
         title: 'Acta de Nacimiento',
         icon: 'cake',
-        color: 'bg-emerald-600 text-white',
+        color: 'bg-slate-800 dark:bg-slate-700',
         desc: 'Partida de nacimiento oficial por DNI',
         placeholder: 'Ej: 72928276',
         campos: ['dni'],
@@ -65,7 +65,7 @@ const OPCIONES = [
         id: 'acta_matrimonio',
         title: 'Acta de Matrimonio',
         icon: 'favorite',
-        color: 'bg-rose-600 text-white',
+        color: 'bg-slate-800 dark:bg-slate-700',
         desc: 'Acta matrimonial de ambos cónyuges',
         placeholder: 'Ej: 44445555',
         campos: ['dni', 'dni_el', 'fecha'],
@@ -393,7 +393,7 @@ export default function Actas() {
                             option={opt}
                             onSelect={abrirOpcion}
                             onHelp={abrirAyuda}
-                            creditsLabel={`${opt.credits} Creditos`}
+                            creditsLabel={`${opt.credits} créditos`}
                             badge={opt.isNew ? 'Nuevo' : undefined}
                         />
                     ))}
@@ -410,7 +410,7 @@ export default function Actas() {
                         <button
                             onClick={volver}
                             aria-label="Volver"
-                            className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
+                            className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
                         >
                             <span className="material-icons-round text-[20px]">arrow_back</span>
                         </button>
@@ -429,7 +429,7 @@ export default function Actas() {
                     </div>
 
                     {generatedData.archivos.length > 0 ? (
-                        <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+                        <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-3 dark:border-slate-700 dark:bg-slate-800">
                             <PdfViewer
                                 url={getApiUrl(`/api/static/${generatedData.archivos[0]}`)}
                                 height="460px"

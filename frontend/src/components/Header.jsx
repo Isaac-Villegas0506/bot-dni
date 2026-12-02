@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import Sidebar from './Sidebar';
+import ThemeToggle from './ui/ThemeToggle';
 
 export default function Header({ setView, darkMode, setDarkMode, onBack }) {
     const [scrolled, setScrolled] = useState(false);
@@ -10,7 +11,7 @@ export default function Header({ setView, darkMode, setDarkMode, onBack }) {
     const navigate = useNavigate();
 
     useEffect(() => {
-        const handleScroll = () => setScrolled(window.scrollY > 20);
+        const handleScroll = () => setScrolled(window.scrollY > 8);
         window.addEventListener('scroll', handleScroll, { passive: true });
         return () => window.removeEventListener('scroll', handleScroll);
     }, []);
@@ -21,66 +22,59 @@ export default function Header({ setView, darkMode, setDarkMode, onBack }) {
     };
 
     return (
-        <header className={`
-            sticky top-0 z-header py-3 transition-all duration-200
-            ${scrolled
-                ? 'bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 shadow-sm'
-                : 'bg-transparent border-b border-transparent'
-            }
-        `}>
-            <div className="container mx-auto px-4 sm:px-6 flex items-center justify-between h-12">
+        <header
+            className={`sticky top-0 z-header transition-[background-color,border-color] duration-200 ${scrolled
+                ? 'border-b border-slate-200/70 bg-white/80 backdrop-blur-xl backdrop-saturate-150 dark:border-slate-800/70 dark:bg-slate-950/80'
+                : 'border-b border-transparent bg-transparent'}`}
+        >
+            <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4">
+                <div className="flex min-w-0 items-center gap-1">
+                    <button
+                        id="sidebar-toggle-btn"
+                        onClick={() => setMenuOpen(true)}
+                        aria-label="Abrir menú"
+                        aria-expanded={menuOpen}
+        aria-controls="desktop-sidebar"
+                        className="-ml-2 hidden size-9 shrink-0 items-center justify-center rounded-lg text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white md:flex focus-ring"
+                    >
+                        <span className="material-icons-round text-[20px]" aria-hidden="true">menu</span>
+                    </button>
 
-                {/* Left: Hamburger (Desktop Only) */}
-                <button
-                    id="sidebar-toggle-btn"
-                    onClick={() => setMenuOpen(true)}
-                    aria-label="Abrir menú"
-                    className="hidden md:flex w-11 h-11 items-center justify-center shrink-0 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 focus-ring"
-                >
-                    <span className="material-icons-round text-2xl">menu</span>
-                </button>
+                    <button
+                        onClick={() => navigate('/')}
+                        className="min-h-11 rounded-lg text-[15px] font-medium tracking-[-0.01em] text-slate-900 dark:text-white focus-ring"
+                        aria-label="Ir al inicio"
+                    >
+                        Bot DNI
+                    </button>
+                </div>
 
-                {/* Left: User Avatar (Mobile Only) */}
-                <div className="flex md:hidden items-center justify-center shrink-0">
+                <div className="flex items-center gap-1">
                     {user ? (
-                        <button onClick={() => navigate('/tienda')} className="w-11 h-11 rounded-lg bg-blue-100 dark:bg-blue-900/40 flex items-center justify-center text-primary dark:text-primary-dark font-bold text-base overflow-hidden border border-transparent hover:border-blue-200 dark:hover:border-blue-800 transition-colors shrink-0">
+                        <button
+                            onClick={() => navigate('/tienda')}
+                            aria-label="Mi cuenta y créditos"
+                            className="mr-1 flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-100 text-[12px] font-medium text-slate-700 transition-colors hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 focus-ring"
+                        >
                             {user.avatar_url ? (
-                                <img src={user.avatar_url} alt="Avatar" className="w-full h-full object-cover" />
+                                <img src={user.avatar_url} alt="" className="h-full w-full object-cover" />
                             ) : (
                                 user.full_name?.charAt(0).toUpperCase() || 'U'
                             )}
                         </button>
                     ) : (
-                        <button onClick={openLoginModal} className="min-h-[44px] rounded-lg bg-primary px-3 text-sm font-bold text-white hover:bg-primary-hover transition-colors focus-ring">
+                        <button
+                            onClick={openLoginModal}
+                            className="mr-1 flex h-8 items-center rounded-lg bg-slate-900 px-3 text-[12px] font-medium text-white transition-colors hover:bg-slate-700 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200 focus-ring"
+                        >
                             Ingresar
                         </button>
                     )}
+                    <ThemeToggle darkMode={darkMode} setDarkMode={setDarkMode} />
                 </div>
-
-                {/* Center: Version Badge */}
-                <div className="absolute left-1/2 -translate-x-1/2 pointer-events-none">
-                    <span className="text-xs font-semibold text-slate-400 dark:text-slate-500 bg-slate-50 dark:bg-slate-800/50 px-3 py-1 rounded-full border border-slate-100 dark:border-slate-700">
-                        v2.0.2                    </span>
-                </div>
-
-                {/* Right: Theme Toggle */}
-                <button
-                    onClick={() => setDarkMode(!darkMode)}
-                    aria-label={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
-                    className="w-11 h-11 flex items-center justify-center shrink-0 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors duration-150 focus-ring"
-                >
-                    <span className="material-icons-round text-2xl">
-                        {darkMode ? 'light_mode' : 'dark_mode'}
-                    </span>
-                </button>
-
-                {/* Sidebar */}
-                <Sidebar
-                    isOpen={menuOpen}
-                    onClose={() => setMenuOpen(false)}
-                    onNav={handleNav}
-                />
             </div>
+
+            <Sidebar isOpen={menuOpen} onClose={() => setMenuOpen(false)} onNav={handleNav} />
         </header>
     );
 }

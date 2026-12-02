@@ -16,6 +16,9 @@ import ModalLoading from './components/ModalLoading';
 import { useLoading } from './context/LoadingContext';
 import { createPortal } from 'react-dom';
 import MobileNav from './components/MobileNav';
+import RouteFallback from './components/ui/RouteFallback';
+import PageHeader from './components/ui/PageHeader';
+import { PAGE_META } from './config/pageMeta';
 import PromoModal from './components/PromoModal';
 import UnlimitedExpiredModal from './components/UnlimitedExpiredModal';
 import TermsModal from './components/TermsModal';
@@ -77,6 +80,15 @@ const VIEW_ROUTES = {
     descansos: '/descansos',
 };
 
+const CUSTOM_TITLES = {
+    '/historial': 'Historial — Bot DNI',
+    '/tienda': 'Tienda de créditos — Bot DNI',
+    '/creditos': 'Ganar créditos — Bot DNI',
+    '/terminos': 'Términos y condiciones — Bot DNI',
+    '/facial': 'Búsqueda facial — Bot DNI',
+    '/admin': 'Administración — Bot DNI',
+};
+
 export default function App() {
     const navigate = useNavigate();
     const location = useLocation();
@@ -96,6 +108,11 @@ export default function App() {
     const [darkMode, setDarkMode] = useState(() => localStorage.getItem('theme') !== 'light');
 
     const isAdminRoute = location.pathname === '/admin';
+ const pageMeta = PAGE_META[location.pathname];
+    useEffect(() => {
+        document.title = CUSTOM_TITLES[location.pathname]
+            || (PAGE_META[location.pathname] ? `${PAGE_META[location.pathname].title} — Bot DNI` : 'Bot DNI — Consulta Reniec y datos del DNI');
+    }, [location.pathname]);
     const [showPromoModal, setShowPromoModal] = useState(false);
 
     // Dark mode effect
@@ -146,32 +163,25 @@ export default function App() {
     };
 
     return (
-        <div className={`
-            min-h-[100dvh] flex flex-col transition-colors duration-300 relative overflow-x-hidden font-body
-            bg-background-light dark:bg-background-dark text-text-main-light dark:text-text-main-dark
-            ${isAdminRoute ? 'p-0 overflow-hidden h-[100dvh] items-stretch' : 'justify-start items-center px-4 sm:px-8 pt-[max(1rem,var(--safe-top))] pb-[max(6rem,var(--safe-bottom))] lg:pt-10 lg:pb-10'}
-        `}>
+        <div className={`relative flex min-h-[100dvh] flex-col overflow-x-hidden font-body text-slate-900 transition-colors duration-300 dark:text-slate-100 ${isAdminRoute
+ ? 'h-[100dvh] items-stretch overflow-hidden p-0'
+ : 'items-center bg-[var(--color-background-light)] dark:bg-[var(--color-background-dark)]'}`}>
 
-            {/* Background gradient */}
-            {!isAdminRoute && (
-                <div className="absolute top-0 left-0 w-full h-96 bg-gradient-to-b from-blue-100/50 to-transparent dark:from-blue-900/10 dark:to-transparent pointer-events-none z-0" />
-            )}
+ {/* Header */}
+ {!isAdminRoute && (
+ <div className="w-full">
+ <Header setView={handleViewChange} darkMode={darkMode} setDarkMode={setDarkMode} />
+ </div>
+ )}
 
-            {/* Header */}
-            {!isAdminRoute && (
-                <div className="w-full">
-                    <Header
-                        setView={handleViewChange}
-                        darkMode={darkMode}
-                        setDarkMode={setDarkMode}
-                    />
-                </div>
-            )}
-
-            {/* Main content */}
-            <main className={`flex-grow flex flex-col w-full ${isAdminRoute ? 'w-full h-full' : 'items-center justify-start max-w-6xl pb-[calc(5rem+var(--safe-bottom))] md:pb-0'}`}>
-                <Suspense fallback={<div className="flex items-center justify-center w-full h-64"><div className="w-10 h-10 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div></div>}>
-                    <Routes>
+ {/* Main content */}
+ <main className={`flex w-full flex-grow flex-col ${isAdminRoute
+ ? 'h-full w-full'
+ : 'items-center justify-start px-4 pt-6 pb-[calc(5.5rem+var(--safe-bottom))] sm:px-6 md:pb-16 lg:pt-10'}`}>
+ <div className={isAdminRoute ? 'contents' : 'flex w-full max-w-5xl flex-col items-center'}>
+ {pageMeta && <PageHeader title={pageMeta.title} description={pageMeta.description} />}
+ <Suspense fallback={<RouteFallback />}>
+ <Routes>
                         <Route path="/" element={<Home darkMode={darkMode} />} />
                         <Route path="/historial" element={<RequireAuth openModalOnFail={true}><HistorialPage /></RequireAuth>} />
                         <Route path="/tienda" element={<RequireAuth openModalOnFail={true}><TiendaPage /></RequireAuth>} />
@@ -192,13 +202,14 @@ export default function App() {
               <Route path="/gastos" element={<RequireAuth openModalOnFail={true}><GastosPage /></RequireAuth>} />
               <Route path="/descansos" element={<RequireAuth openModalOnFail={true}><DescansosPage /></RequireAuth>} />
                         <Route path="/vehiculos" element={<VehiculosPage />} />
-                        <Route path="/admin" element={<RequireAdmin><AdminPage /></RequireAdmin>} />
-                        <Route path="/terminos" element={<TermsPage />} />
                         <Route path="/facial" element={<FacialPage />} />
-                        <Route path="/creditos" element={<RequireAuth openModalOnFail={true}><ReferidosPage /></RequireAuth>} />
-                        <Route path="*" element={<Navigate to="/" replace />} />
-                    </Routes>
-                </Suspense>
+                <Route path="/creditos" element={<RequireAuth openModalOnFail={true}><ReferidosPage /></RequireAuth>} />
+                <Route path="/terminos" element={<TermsPage />} />
+                <Route path="/admin" element={<RequireAdmin><AdminPage /></RequireAdmin>} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+                        </Routes>
+                    </Suspense>
+                </div>
             </main>
 
             {!isAdminRoute && <MobileNav />}

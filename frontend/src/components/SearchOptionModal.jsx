@@ -18,7 +18,6 @@ export default function SearchOptionModal({ isOpen, onClose, onConfirm, user, ta
                 <ModalHeader
                     title="Selecciona el tipo de consulta"
                     description={`Para: ${targetUser?.nombre_completo || 'Usuario'}`}
-                    align="center"
                 />
 
                 <div className="space-y-3">
@@ -26,9 +25,9 @@ export default function SearchOptionModal({ isOpen, onClose, onConfirm, user, ta
                         checked={searchType === 'basic'}
                         onChange={() => setSearchType('basic')}
                         value="basic"
-                        title="Datos basicos"
+                        title="Datos básicos"
                         badge="Gratis"
-                        description="Consulta estandar ilimitada."
+                        description="Consulta estándar ilimitada."
                         tone="blue"
                     />
 
@@ -38,13 +37,13 @@ export default function SearchOptionModal({ isOpen, onClose, onConfirm, user, ta
                         value="premium"
                         title="Datos premium"
                         description="Incluye fotos de rostro, firma y huellas."
-                        note={!user ? 'Requiere registro/login.' : (!user.is_premium ? '5 creditos cada 24h (gratis).' : '')}
+                        note={!user ? 'Requiere iniciar sesión.' : (!user.is_premium ? '5 créditos cada 24 h (gratis).' : '')}
                         tone="amber"
                     />
                 </div>
             </div>
 
-            <div className="flex flex-col-reverse gap-2 border-t border-slate-200 bg-slate-50 p-4 sm:flex-row sm:justify-end dark:border-slate-700 dark:bg-slate-800/50">
+            <div className="flex flex-col-reverse gap-2 border-t border-slate-100 p-5 sm:flex-row sm:justify-end dark:border-slate-800">
                 <ModalButton onClick={onClose} variant="secondary">
                     Cancelar
                 </ModalButton>
@@ -56,19 +55,14 @@ export default function SearchOptionModal({ isOpen, onClose, onConfirm, user, ta
     );
 }
 
-function Choice({ checked, onChange, value, title, badge, description, note, tone }) {
-    const activeClass = tone === 'amber'
-        ? 'border-amber-500 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/25'
-        : 'border-blue-500 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/25';
-    const inactiveClass = tone === 'amber'
-        ? 'border-slate-200 hover:border-amber-300 dark:border-slate-700 dark:hover:border-amber-700'
-        : 'border-slate-200 hover:border-blue-300 dark:border-slate-700 dark:hover:border-blue-700';
-    const dotClass = tone === 'amber' ? 'bg-amber-500' : 'bg-blue-600';
+function Choice({ checked, onChange, value, title, badge, description, note }) {
+    const activeClass = 'border-slate-900 bg-slate-50/70 dark:border-white dark:bg-slate-800/40';
+    const inactiveClass = 'border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600';
 
     return (
-        <label className={`flex cursor-pointer items-start gap-4 rounded-lg border p-4 transition-colors ${checked ? activeClass : inactiveClass}`}>
-            <div className={`mt-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${checked ? 'border-current' : 'border-slate-400'}`}>
-                {checked && <div className={`h-2.5 w-2.5 rounded-full ${dotClass}`} />}
+        <label className={`flex cursor-pointer items-start gap-3.5 rounded-xl border p-4 transition-colors ${checked ? activeClass : inactiveClass}`}>
+            <div className={`mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full border ${checked ? 'border-slate-900 dark:border-white' : 'border-slate-300 dark:border-slate-600'}`}>
+                {checked && <span className="size-2 rounded-full bg-slate-900 dark:bg-white" />}
             </div>
             <input
                 type="radio"
@@ -80,15 +74,15 @@ function Choice({ checked, onChange, value, title, badge, description, note, ton
             />
             <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-bold text-slate-900 dark:text-white">{title}</span>
+                    <span className="text-[14px] font-medium text-slate-900 dark:text-white">{title}</span>
                     {badge && (
-                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-bold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                        <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                             {badge}
                         </span>
                     )}
                 </div>
-                <p className="mt-1 text-sm leading-relaxed text-slate-500 dark:text-slate-400">{description}</p>
-                {note && <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">{note}</p>}
+                <p className="mt-0.5 text-[12px] leading-relaxed text-slate-500 dark:text-slate-400">{description}</p>
+                {note && <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{note}</p>}
             </div>
         </label>
     );

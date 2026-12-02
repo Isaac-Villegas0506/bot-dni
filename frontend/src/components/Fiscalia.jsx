@@ -135,7 +135,7 @@ export default function Fiscalia() {
       id: 'fiscalia_dni',
       title: 'Casos fiscales de un DNI',
       icon: 'badge',
-      color: 'bg-blue-800',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Historial de casos fiscales vinculados a un DNI',
       credits: getCost('fiscalia_dni', 2),
       placeholder: 'Ej: 72345678',
@@ -150,7 +150,7 @@ export default function Fiscalia() {
       id: 'fiscalia_nombre',
       title: 'Casos fiscales por nombre',
       icon: 'person_search',
-      color: 'bg-indigo-700',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Historial de casos fiscales buscando por nombre',
       credits: getCost('fiscalia_nombre', 2),
       placeholder: 'Ej: JUAN PEREZ',
@@ -165,7 +165,7 @@ export default function Fiscalia() {
       id: 'fiscalia_ruc',
       title: 'Casos fiscales de un RUC',
       icon: 'domain',
-      color: 'bg-emerald-800',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Historial de casos fiscales vinculados a un RUC',
       credits: getCost('fiscalia_ruc', 2),
       placeholder: 'Ej: 10723456781',
@@ -180,7 +180,7 @@ export default function Fiscalia() {
       id: 'caso_fiscal',
       title: 'Información de Caso fiscal',
       icon: 'gavel',
-      color: 'bg-amber-800',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Consulta directa de un caso fiscal específico',
       credits: getCost('caso_fiscal', 2),
       placeholder: 'Ej: 01805114504-2023-000045-0000',
@@ -405,7 +405,7 @@ export default function Fiscalia() {
               option={opt}
               onSelect={handleOptionClick}
               onHelp={openHelp}
-              creditsLabel={`${opt.credits} Creditos`}
+              creditsLabel={`${opt.credits} créditos`}
               badge={opt.isNew ? 'Nuevo' : undefined}
             />
           ))}
@@ -423,7 +423,7 @@ export default function Fiscalia() {
               {/* Back button (Arrow) */}
               <button
                 onClick={handleBackClick}
-                className="self-start mb-4 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
+                className="self-start mb-4 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
                 title="Volver"
               >
                 <span className="material-icons-round text-[20px]">arrow_back</span>
@@ -487,13 +487,13 @@ export default function Fiscalia() {
               <div className="flex items-center justify-between mb-8 pb-6 border-b border-slate-200 dark:border-slate-800">
                 <button
                   onClick={handleBackClick}
-                  className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 flex items-center justify-center gap-2"
+                  className="min-h-[44px] rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 flex items-center justify-center gap-2"
                 >
                   <span className="material-icons-round text-slate-400 text-[18px]">arrow_back</span>
                   <span>Regresar</span>
                 </button>
-                <h2 className="hidden sm:flex text-xl font-black text-slate-800 dark:text-white items-center gap-2">
-                  <span className="material-icons-round text-green-500">check_circle</span>
+                <h2 className="hidden sm:flex text-xl font-semibold text-slate-800 dark:text-white items-center gap-2">
+                  <span className="material-icons-round text-emerald-600 dark:text-emerald-400">check_circle</span>
                   Resultados de Búsqueda
                 </h2>
               </div>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getApiUrl } from '../utils/api';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -9,6 +9,8 @@ export default function PromoModal({ isOpen, onClose }) {
     const [banners, setBanners] = useState([]);
     const [currentIndex, setCurrentIndex] = useState(0);
     const [loading, setLoading] = useState(true);
+const panelRef = useRef(null);
+const closeRef = useRef(null);
 
     const fetchBanners = useCallback(async () => {
         setLoading(true);
@@ -50,6 +52,32 @@ export default function PromoModal({ isOpen, onClose }) {
         
         return () => clearInterval(timer);
     }, [isOpen, banners.length]);
+
+// Focus trap, Escape y bloqueo de scroll mientras el modal está abierto
+useEffect(() => {
+if (!isOpen) return undefined;
+const previous = document.activeElement;
+const previousOverflow = document.body.style.overflow;
+document.body.style.overflow = 'hidden';
+const focusTimer = setTimeout(() => closeRef.current?.focus(), 0);
+const handleKeyDown = (event) => {
+if (event.key === 'Escape') { event.preventDefault(); onClose(); return; }
+if (event.key !== 'Tab') return;
+const nodes = [...(panelRef.current?.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])') || [])].filter((node) => !node.disabled && node.offsetParent !== null);
+if (nodes.length === 0) return;
+const first = nodes[0];
+const last = nodes[nodes.length - 1];
+if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+};
+document.addEventListener('keydown', handleKeyDown);
+return () => {
+clearTimeout(focusTimer);
+document.removeEventListener('keydown', handleKeyDown);
+document.body.style.overflow = previousOverflow;
+previous?.focus?.();
+};
+}, [isOpen, onClose]);
 
     if (!isOpen || banners.length === 0) return null;
 
@@ -95,7 +123,7 @@ export default function PromoModal({ isOpen, onClose }) {
 
     return (
         <div 
-            className="fixed inset-0 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
+            className="fixed inset-0 flex items-center justify-center bg-slate-950/70 px-4 py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))]"
             style={{ zIndex: Z_INDEX.modalAbove }}
             onClick={onClose}
         >
@@ -104,12 +132,13 @@ export default function PromoModal({ isOpen, onClose }) {
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 10 }}
                 onClick={(e) => e.stopPropagation()}
-                className="relative bg-transparent rounded-2xl md:rounded-3xl shadow-2xl overflow-hidden flex items-center justify-center max-w-4xl w-full max-h-[90vh]"
+                ref={panelRef} role="dialog" aria-modal="true" aria-label="Promociones" className="relative flex max-h-[90dvh] w-full max-w-4xl items-center justify-center overflow-hidden rounded-2xl shadow-none"
             >
                 {/* Close Button */}
                 <button
-                    onClick={onClose}
-                    className="absolute top-3 right-3 z-50 h-11 w-11 md:h-11 md:w-11 flex items-center justify-center rounded-full bg-black/40 hover:bg-black/60 text-white backdrop-blur-md transition-colors"
+                    ref={closeRef} type="button" onClick={onClose}
+                    aria-label="Cerrar promociones"
+                    className="absolute right-3 top-3 z-50 flex size-9 items-center justify-center rounded-full bg-slate-950/60 text-white transition-colors hover:bg-slate-950/80 focus-ring"
                 >
                     <span className="material-icons-round text-lg md:text-xl">close</span>
                 </button>
@@ -120,8 +149,7 @@ export default function PromoModal({ isOpen, onClose }) {
                     </div>
                 ) : (
                     <div 
-                        className="relative w-full cursor-pointer group rounded-2xl md:rounded-3xl overflow-hidden aspect-[4/5] md:aspect-[21/9]"
-                        onClick={handleBannerClick}
+                        className="relative group aspect-[4/5] w-full overflow-hidden rounded-2xl md:aspect-[21/9]"
                     >
                         <AnimatePresence mode="wait">
                             <motion.div
@@ -144,32 +172,35 @@ export default function PromoModal({ isOpen, onClose }) {
                                 </picture>
                             </motion.div>
                         </AnimatePresence>
+<button type="button" onClick={handleBannerClick} aria-label={`Abrir promoción: ${currentBanner.title || 'Promoción'}`} className="absolute inset-0 z-10 cursor-pointer focus-ring" />
 
                         {/* Navigation Arrows (only if multiple banners) */}
                         {banners.length > 1 && (
                             <>
                                 <button 
                                     onClick={prevSlide}
-                                    className="absolute left-2 md:left-4 top-1/2 -translate-y-1/2 h-11 w-11 rounded-full bg-black/20 hover:bg-black/50 text-white backdrop-blur flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                                    aria-label="Banner anterior"
+                                    className="absolute z-20 left-2 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/60 text-white opacity-0 transition-opacity focus-visible:opacity-100 hover:bg-slate-950/80 focus-ring group-hover:opacity-100 md:left-4"
                                 >
                                     <span className="material-icons-round">chevron_left</span>
                                 </button>
                                 <button 
                                     onClick={nextSlide}
-                                    className="absolute right-2 md:right-4 top-1/2 -translate-y-1/2 h-11 w-11 rounded-full bg-black/20 hover:bg-black/50 text-white backdrop-blur flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+                                    aria-label="Siguiente banner"
+                                    className="absolute z-20 right-2 top-1/2 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/60 text-white opacity-0 transition-opacity focus-visible:opacity-100 hover:bg-slate-950/80 focus-ring group-hover:opacity-100 md:right-4"
                                 >
                                     <span className="material-icons-round">chevron_right</span>
                                 </button>
 
                                 {/* Dots */}
-                                <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 z-40 bg-black/20 px-3 py-1.5 rounded-full backdrop-blur">
+                                <div className="absolute bottom-3 left-1/2 z-40 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-slate-950/50 px-2.5 py-1.5">
                                     {banners.map((_, idx) => (
                                         <button
                                             key={idx}
                                             onClick={(e) => { e.stopPropagation(); setCurrentIndex(idx); }}
                                             className={`transition-all duration-300 rounded-full ${
                                                 idx === currentIndex 
-                                                ? 'w-4 h-1.5 bg-white' 
+                                                ? 'w-4 h-1.5 bg-white dark:bg-slate-900' 
                                                 : 'w-1.5 h-1.5 bg-white/50 hover:bg-white/80'
                                             }`}
                                             aria-label={`Ir a banner ${idx + 1}`}

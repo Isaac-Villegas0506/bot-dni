@@ -5,7 +5,7 @@ import Modal from '../ui/Modal';
 import { ERRORES_RED } from '../../utils/mensajes';
 
 const HIST_TYPE_INFO = {
-    dni: { icon: 'badge', label: 'DNI Básico', color: 'bg-primary/15 text-primary dark:bg-primary-dark/25 dark:text-primary-dark' },
+    dni: { icon: 'badge', label: 'DNI Básico', color: 'bg-slate-900/15 text-slate-900 dark:text-white dark:bg-slate-800/25 dark:text-white' },
     dni_premium: { icon: 'verified_user', label: 'DNI Premium', color: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300' },
     name: { icon: 'person_search', label: 'Búsq. Nombre', color: 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300' },
     reniec_c4_azul: { icon: 'article', label: 'C4 Azul Onyx', color: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/40 dark:text-cyan-300' },
@@ -21,7 +21,7 @@ const HIST_TYPE_INFO = {
     busqueda_facial: { icon: 'face', label: 'Búsq. Facial', color: 'bg-pink-100 text-pink-700 dark:bg-pink-900/40 dark:text-pink-300' },
     delitos_dni: { icon: 'gavel', label: 'Delitos (DNI)', color: 'bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-300' },
     delitos_placa: { icon: 'directions_car', label: 'Delitos (Placa)', color: 'bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300' },
-    fiscalia_dni: { icon: 'badge', label: 'Fiscalía (DNI)', color: 'bg-primary/15 text-primary dark:bg-primary-dark/25 dark:text-primary-dark' },
+    fiscalia_dni: { icon: 'badge', label: 'Fiscalía (DNI)', color: 'bg-slate-900/15 text-slate-900 dark:text-white dark:bg-slate-800/25 dark:text-white' },
     fiscalia_nombre: { icon: 'person_search', label: 'Fiscalía (Nom)', color: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300' },
     fiscalia_ruc: { icon: 'domain', label: 'Fiscalía (RUC)', color: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300' },
     caso_fiscal: { icon: 'gavel', label: 'Caso Fiscal', color: 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300' },
@@ -73,16 +73,16 @@ function HistoryModal({ h, onClose }) {
     }, [h.ip_address]);
 
     return (
-        <Modal showCloseButton={false} isOpen onClose={onClose} size="xl" panelClassName="p-0 overflow-hidden">
+        <Modal showCloseButton={false} isOpen onClose={onClose} size="xl" panelClassName="p-0 overflow-hidden" ariaLabel="Detalles del registro">
             <div className="flex max-h-[85dvh] flex-col">
                 {/* Modal Header */}
                 <div className="flex items-center justify-between p-5 sm:p-6 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 shrink-0">
                     <div className="flex items-center gap-4 min-w-0">
-                        <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${info.color.split(' ')[0]} ${info.color.split(' ')[2] || ''}`}>
+                        <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${info.color.split(' ')[0]} ${info.color.split(' ')[2] || ''}`}>
                             <span className="material-icons-round text-2xl">{info.icon}</span>
                         </div>
                         <div className="min-w-0">
-                            <h3 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">Detalles del Registro</h3>
+                            <h3 className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">Detalles del Registro</h3>
                             <p className="text-sm font-medium text-slate-500 dark:text-slate-400">ID de búsqueda: {h.id || 'N/A'}</p>
                         </div>
                     </div>
@@ -97,11 +97,11 @@ function HistoryModal({ h, onClose }) {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         {/* Grupo 1: Búsqueda y Usuario */}
                         <div className="space-y-4">
-                            <h4 className="text-xs font-black text-slate-400 flex items-center gap-2">
+                            <h4 className="text-xs font-semibold text-slate-400 flex items-center gap-2">
                                 <span className="material-icons-round text-[16px]">person_search</span>
                                 Búsqueda y Usuario
                             </h4>
-                            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
+                            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
                                 <DetailItem label="Término de Búsqueda" value={h.search_term} highlight />
                                 <DetailItem label="Tipo de Servicio" value={info.label} />
                                 <DetailItem label="Email de Usuario" value={h.user_email || 'No registrado'} />
@@ -113,11 +113,11 @@ function HistoryModal({ h, onClose }) {
 
                         {/* Grupo 2: Red y Ubicación */}
                         <div className="space-y-4">
-                            <h4 className="text-xs font-black text-slate-400 flex items-center gap-2">
+                            <h4 className="text-xs font-semibold text-slate-400 flex items-center gap-2">
                                 <span className="material-icons-round text-[16px]">public</span>
                                 Red y Ubicación
                             </h4>
-                            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
+                            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
                                 <DetailItem label="Dirección IP" value={h.ip_address || 'Desconocida'} highlight />
                                 <DetailItem label="País" value={loadingIp ? 'Cargando...' : (ipInfo?.location?.country || 'No disponible')} />
                                 <DetailItem label="Ciudad Aproximada" value={loadingIp ? 'Cargando...' : (ipInfo?.location?.city || 'No disponible')} />
@@ -127,11 +127,11 @@ function HistoryModal({ h, onClose }) {
 
                         {/* Grupo 3: Dispositivo y Navegador */}
                         <div className="space-y-4">
-                            <h4 className="text-xs font-black text-slate-400 flex items-center gap-2">
+                            <h4 className="text-xs font-semibold text-slate-400 flex items-center gap-2">
                                 <span className="material-icons-round text-[16px]">devices</span>
                                 Dispositivo y Navegador
                             </h4>
-                            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
+                            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
                                 <DetailItem label="Tipo de Dispositivo" value={h.device || 'Desconocido'} />
                                 <DetailItem label="Sistema Operativo" value={h.os || 'Desconocido'} />
                                 <DetailItem label="Navegador y Versión" value={h.browser || 'Desconocido'} />
@@ -142,11 +142,11 @@ function HistoryModal({ h, onClose }) {
 
                         {/* Grupo 4: Sesión y Navegación */}
                         <div className="space-y-4">
-                            <h4 className="text-xs font-black text-slate-400 flex items-center gap-2">
+                            <h4 className="text-xs font-semibold text-slate-400 flex items-center gap-2">
                                 <span className="material-icons-round text-[16px]">travel_explore</span>
                                 Navegación y Rendimiento
                             </h4>
-                            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
+                            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
                                 <DetailItem label="Referencia (Referrer)" value="Directo / No disponible" />
                                 <DetailItem label="Páginas Visitadas" value="1 (Solo registro actual)" />
                                 <DetailItem label="Tiempo en Página" value="No registrado" />
@@ -162,7 +162,7 @@ function HistoryModal({ h, onClose }) {
                     {/* User Agent Raw */}
                     {h.user_agent && (
                         <div className="space-y-2 mt-4">
-                            <h4 className="text-xs font-black text-slate-400">User Agent Raw</h4>
+                            <h4 className="text-xs font-semibold text-slate-400">User Agent Raw</h4>
                             <div className="bg-slate-900 rounded-xl p-3 border border-slate-800">
                                 <p className="text-[11px] font-mono text-slate-400 break-all">{h.user_agent}</p>
                             </div>
@@ -179,7 +179,7 @@ function DetailItem({ label, value, highlight }) {
     return (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between py-1 gap-1 sm:gap-4 border-b border-slate-200/50 dark:border-slate-700/50 last:border-0">
             <span className="text-xs font-bold text-slate-500 dark:text-slate-400">{label}</span>
-            <span className={`text-sm ${highlight ? 'font-black text-primary dark:text-primary-dark font-mono' : 'font-medium text-slate-900 dark:text-slate-200'} text-right truncate max-w-[200px] sm:max-w-[300px]`} title={value}>
+            <span className={`text-sm ${highlight ? 'font-semibold text-slate-900 dark:text-white font-mono' : 'font-medium text-slate-900 dark:text-slate-200'} text-right truncate max-w-[200px] sm:max-w-[300px]`} title={value}>
                 {value}
             </span>
         </div>
@@ -268,29 +268,29 @@ export default function HistorialAdmin() {
                     </button>
                 </div>
             )}
-                    <h2 className="text-lg md:text-2xl font-black text-primary dark:text-primary-dark">Registro de Auditoría</h2>
+                    <h2 className="text-[20px] font-medium tracking-[-0.02em] text-slate-900 dark:text-white">Registro de Auditoría</h2>
                     <p className="text-slate-500 dark:text-slate-400 mt-1 text-xs md:text-sm font-medium">Monitoreo en tiempo real de las últimas 300 transacciones.</p>
                 </div>
                 <div className="flex items-center gap-2 w-full">
                     <div className="relative flex-1 group">
-                        <span className="material-icons-round absolute left-3 md:left-4 top-1/2 -translate-y-1/2 text-slate-400 text-base md:text-lg transition-colors group-focus-within:text-primary">search</span>
+                        <span className="material-icons-round absolute left-3 md:left-4 top-1/2 -translate-y-1/2 text-slate-400 text-base md:text-lg transition-colors group-focus-within:text-slate-900 dark:text-white">search</span>
                         <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar..."
-                            className="w-full pl-10 md:pl-11 pr-3 md:pr-4 h-[42px] md:h-[46px] rounded-xl md:rounded-2xl border-2 border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 outline-none focus:border-primary text-xs md:text-[13px] font-bold dark:text-white transition shadow-sm" />
+                            className="w-full pl-10 md:pl-11 pr-3 md:pr-4 h-[42px] md:h-[46px] rounded-xl md:rounded-xl border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 outline-none focus:border-slate-300 text-xs md:text-[13px] font-bold dark:text-white transition shadow-sm" />
                     </div>
-                    <button onClick={loadHistory} className={`w-[42px] h-[42px] md:w-[46px] md:h-[46px] shrink-0 flex items-center justify-center rounded-xl md:rounded-2xl bg-white dark:bg-slate-800 border-2 border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition shadow-sm active:scale-90 ${loading ? 'animate-spin' : ''}`}>
+                    <button onClick={loadHistory} className={`w-[42px] h-[42px] md:w-[46px] md:h-[46px] shrink-0 flex items-center justify-center rounded-xl md:rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition shadow-sm active:scale-90 ${loading ? 'animate-spin' : ''}`}>
                         <span className="material-icons-round text-slate-400 text-lg md:text-xl">refresh</span>
                     </button>
                 </div>
             </div>
 
             {/* Filtros Dropdown */}
-            <div className="flex flex-col sm:flex-row items-center gap-3 w-full bg-slate-50 dark:bg-slate-800/50 p-3 rounded-2xl border border-slate-100 dark:border-slate-700/50">
+            <div className="flex flex-col sm:flex-row items-center gap-3 w-full bg-slate-50 dark:bg-slate-800/50 p-3 rounded-xl border border-slate-100 dark:border-slate-700/50">
                 <div className="flex-1 w-full flex flex-col sm:flex-row gap-3">
                     <div className="flex-1 relative">
                         <span className="material-icons-round absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">filter_alt</span>
                         <select 
                             value={activeFilter} onChange={(e) => setActiveFilter(e.target.value)}
-                            className="w-full pl-9 pr-8 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-300 outline-none focus:border-primary appearance-none cursor-pointer"
+                            className="w-full pl-9 pr-8 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-300 outline-none focus:border-slate-300 appearance-none cursor-pointer"
                         >
                             {HIST_FILTERS.map(f => (
                                 <option key={f.id} value={f.id}>{f.label}</option>
@@ -303,7 +303,7 @@ export default function HistorialAdmin() {
                         <span className="material-icons-round absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">calendar_today</span>
                         <select 
                             value={dateFilter} onChange={(e) => setDateFilter(e.target.value)}
-                            className="w-full pl-9 pr-8 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-300 outline-none focus:border-primary appearance-none cursor-pointer"
+                            className="w-full pl-9 pr-8 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-300 outline-none focus:border-slate-300 appearance-none cursor-pointer"
                         >
                             <option value="all">Cualquier Fecha</option>
                             <option value="today">Hoy</option>
@@ -317,7 +317,7 @@ export default function HistorialAdmin() {
                         <span className="material-icons-round absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">person</span>
                         <select 
                             value={userFilter} onChange={(e) => setUserFilter(e.target.value)}
-                            className="w-full pl-9 pr-8 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-300 outline-none focus:border-primary appearance-none cursor-pointer"
+                            className="w-full pl-9 pr-8 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-300 outline-none focus:border-slate-300 appearance-none cursor-pointer"
                         >
                             <option value="all">Todos los usuarios</option>
                             <option value="registered">Registrados</option>
@@ -327,23 +327,23 @@ export default function HistorialAdmin() {
                     </div>
                 </div>
                 
-                <div className="shrink-0 flex items-center justify-center px-4 py-2.5 rounded-xl bg-primary/10 dark:bg-primary-dark/15 border border-primary/15 dark:border-primary-dark/30 text-xs font-black text-primary dark:text-primary-dark min-w-[120px]">
+                <div className="shrink-0 flex items-center justify-center px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700/30 text-xs font-semibold text-slate-900 dark:text-white min-w-[120px]">
                     <span className="material-icons-round text-sm mr-1">list_alt</span>
                     {filtered.length} reg.
                 </div>
             </div>
 
             {/* ── Tabla (desktop) ───────────────────────────────────── */}
-            <div className="hidden md:block bg-white dark:bg-slate-800 rounded-2xl border-2 border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
+            <div className="hidden md:block bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
                 <div className="overflow-x-auto max-h-[85dvh] scrollbar-thin scrollbar-thumb-slate-300 dark:scrollbar-thumb-slate-600 scrollbar-track-transparent">
                     <table className="w-full text-left border-collapse min-w-[900px]">
                         <thead>
                             <tr className="bg-slate-50/50 dark:bg-slate-800/30 border-b border-slate-100 dark:border-slate-800">
-                                <th className="px-6 py-5 text-[10px] font-black text-slate-400 dark:text-slate-500">Servicio</th>
-                                <th className="px-6 py-5 text-[10px] font-black text-slate-400 dark:text-slate-500">Búsqueda</th>
-                                <th className="px-6 py-5 text-[10px] font-black text-slate-400 dark:text-slate-500">Usuario</th>
-                                <th className="px-6 py-5 text-[10px] font-black text-slate-400 dark:text-slate-500">Red / Dispositivo</th>
-                                <th className="px-6 py-5 text-[10px] font-black text-slate-400 dark:text-slate-500 text-right">Fecha y Hora</th>
+                                <th className="px-6 py-5 text-[10px] font-semibold text-slate-400 dark:text-slate-500">Servicio</th>
+                                <th className="px-6 py-5 text-[10px] font-semibold text-slate-400 dark:text-slate-500">Búsqueda</th>
+                                <th className="px-6 py-5 text-[10px] font-semibold text-slate-400 dark:text-slate-500">Usuario</th>
+                                <th className="px-6 py-5 text-[10px] font-semibold text-slate-400 dark:text-slate-500">Red / Dispositivo</th>
+                                <th className="px-6 py-5 text-[10px] font-semibold text-slate-400 dark:text-slate-500 text-right">Fecha y Hora</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-50 dark:divide-slate-800/50">
@@ -356,7 +356,7 @@ export default function HistorialAdmin() {
                                     <td colSpan={5} className="px-6 py-24 text-center">
                                         <div className="flex flex-col items-center opacity-20">
                                             <span className="material-icons-round text-6xl">cloud_off</span>
-                                            <p className="text-sm font-black mt-4">Sin registros</p>
+                                            <p className="text-sm font-semibold mt-4">Sin registros</p>
                                         </div>
                                     </td>
                                 </tr>
@@ -388,7 +388,7 @@ export default function HistorialAdmin() {
                                         </td>
                                         <td className="px-6 py-4">
                                             <div className="flex items-center gap-3">
-                                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[11px] font-black border ${h.user_email ? 'bg-primary/10 text-primary border-primary/20 dark:bg-primary-dark/20 dark:border-primary-dark/30' : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:border-slate-700'}`}>
+                                                <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-[11px] font-semibold border ${h.user_email ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border-slate-300/20 dark:bg-slate-800/20 dark:border-slate-700/30' : 'bg-slate-100 text-slate-500 border-slate-200 dark:bg-slate-800 dark:border-slate-700'}`}>
                                                     {h.user_email ? h.user_email.charAt(0).toUpperCase() : '?'}
                                                 </div>
                                                 <div className="flex flex-col min-w-0">
@@ -427,7 +427,7 @@ export default function HistorialAdmin() {
                                         </td>
                                         <td className="px-6 py-4 text-right">
                                             <div className="flex flex-col items-end">
-                                                <span className="text-[11px] font-black text-slate-600 dark:text-slate-300 tracking-tighter">
+                                                <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 tracking-tighter">
                                                     {new Date(h.created_at).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Lima' })}
                                                 </span>
                                                 <span className="text-[10px] text-slate-400 font-mono opacity-70">
@@ -448,9 +448,9 @@ export default function HistorialAdmin() {
                 {loading ? (
                     <HistorySkeleton />
                 ) : filtered.length === 0 ? (
-                    <div className="py-16 flex flex-col items-center gap-3 text-slate-400 border-2 border-dashed border-slate-100 dark:border-slate-800 rounded-2xl">
+                    <div className="py-16 flex flex-col items-center gap-3 text-slate-400 border border-dashed border-slate-100 dark:border-slate-800 rounded-xl">
                         <span className="material-icons-round text-5xl opacity-20">cloud_off</span>
-                        <p className="text-xs font-black ">Sin registros</p>
+                        <p className="text-xs font-semibold ">Sin registros</p>
                     </div>
                 ) : filtered.map((h, i) => {
                     const info = HIST_TYPE_INFO[h.search_type] || { icon: 'search', label: h.search_type, color: 'bg-slate-100 text-slate-600' };
@@ -466,7 +466,7 @@ export default function HistorialAdmin() {
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ delay: i < 30 ? i * 0.015 : 0 }}
                             onClick={() => setSelectedHistory(h)}
-                            className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-100 dark:border-slate-700 p-3 flex items-start gap-3 cursor-pointer hover:border-primary/50 transition-colors"
+                            className="bg-white dark:bg-slate-900 rounded-xl border border-slate-100 dark:border-slate-700 p-3 flex items-start gap-3 cursor-pointer hover:border-slate-300/50 transition-colors"
                         >
                             {/* Icono de tipo */}
                             <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${bgCls} ${darkBgCls}`}>
@@ -478,7 +478,7 @@ export default function HistorialAdmin() {
                                 <div className="flex items-start justify-between gap-2">
                                     <div className="min-w-0">
                                         <p className="font-mono text-sm font-bold text-slate-900 dark:text-white truncate">{h.search_term}</p>
-                                        <p className={`text-[9px] font-black mt-0.5 ${textCls} ${darkTextCls}`}>{info.label}</p>
+                                        <p className={`text-[9px] font-semibold mt-0.5 ${textCls} ${darkTextCls}`}>{info.label}</p>
                                     </div>
                                     <span className="text-[9px] font-mono text-slate-400 shrink-0 whitespace-nowrap">
                                         {new Date(h.created_at).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', timeZone: 'America/Lima' })}

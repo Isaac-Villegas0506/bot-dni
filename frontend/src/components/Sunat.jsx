@@ -30,7 +30,7 @@ const OPCIONES = [
         id: 'ruc_por_dni',
         title: 'RUC por DNI',
         icon: 'person_search',
-        color: 'bg-emerald-600 text-white',
+        color: 'bg-slate-800 dark:bg-slate-700',
         desc: 'Busca el RUC 10 asociado a un DNI',
         placeholder: 'Ej: 44445555',
         campo: 'dni',
@@ -47,7 +47,7 @@ const OPCIONES = [
         id: 'ruc_razon_social',
         title: 'RUC por Razón Social',
         icon: 'business',
-        color: 'bg-sky-600 text-white',
+        color: 'bg-slate-800 dark:bg-slate-700',
         desc: 'Busca empresas por su nombre comercial',
         placeholder: 'Ej: INTERBANK',
         campo: 'razon_social',
@@ -64,7 +64,7 @@ const OPCIONES = [
         id: 'sunat_pdf',
         title: 'Ficha RUC en PDF',
         icon: 'picture_as_pdf',
-        color: 'bg-indigo-600 text-white',
+        color: 'bg-slate-800 dark:bg-slate-700',
         desc: 'Ficha oficial del RUC en PDF',
         placeholder: 'Ej: 20467534026',
         campo: 'ruc',
@@ -315,7 +315,7 @@ export default function Sunat() {
                             option={opt}
                             onSelect={abrirOpcion}
                             onHelp={abrirAyuda}
-                            creditsLabel={`${opt.credits} Creditos`}
+                            creditsLabel={`${opt.credits} créditos`}
                         />
                     ))}
                 </motion.div>
@@ -331,7 +331,7 @@ export default function Sunat() {
                         <button
                             onClick={volver}
                             aria-label="Volver"
-                            className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
+                            className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
                         >
                             <span className="material-icons-round text-[20px]">arrow_back</span>
                         </button>
@@ -350,7 +350,7 @@ export default function Sunat() {
 
                     {/* Datos principales */}
                     {campos.length > 0 && (
-                        <div className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+                        <div className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-white dark:bg-slate-900 dark:border-slate-700 dark:bg-slate-800">
                             <div className="divide-y divide-slate-100 dark:divide-slate-700">
                                 {campos.map(([k, v]) => (
                                     <div key={k} className="flex items-baseline justify-between gap-3 px-3.5 py-2.5">
@@ -368,7 +368,7 @@ export default function Sunat() {
 
                     {/* Empresas (razón social devuelve varias) */}
                     {generatedData.raw_text && generatedData.tipo === 'ruc_razon_social' && (
-                        <div className="mb-3 whitespace-pre-wrap rounded-xl border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                        <div className="mb-3 whitespace-pre-wrap rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-3 text-xs leading-relaxed text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                             {generatedData.raw_text
                                 .split('\n')
                                 .filter((l) => !l.includes('CUENTA') && !l.includes('USUARIO') && !l.includes('#BITX'))
@@ -380,7 +380,7 @@ export default function Sunat() {
 
                     {/* PDF */}
                     {generatedData.archivos.length > 0 && (
-                        <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+                        <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-3 dark:border-slate-700 dark:bg-slate-800">
                             <PdfViewer
                                 url={getApiUrl(`/api/static/${generatedData.archivos[0]}`)}
                                 height="440px"

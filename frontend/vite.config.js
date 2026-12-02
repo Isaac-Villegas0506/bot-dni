@@ -8,33 +8,54 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['logo.png'],
+    includeAssets: ['favicon-32x32.png', 'apple-touch-icon.png'],
       manifest: {
+ id: '/',
+ start_url: '/',
+ scope: '/',
+ lang: 'es',
         name: 'Bot DNI Web App',
         short_name: 'Bot DNI',
-        description: 'Plataforma para consultas y certificados',
-        theme_color: '#020617',
-        background_color: '#020617',
+ description: 'Consulta datos del DNI, familiares, teléfonos, vehículos y más desde una sola plataforma.',
+ theme_color: '#0B0B0D',
+ background_color: '#0B0B0D',
         display: 'standalone',
-        icons: [
-          {
-            src: 'logo.png',
-            sizes: '192x192',
-            type: 'image/png'
-          },
-          {
-            src: 'logo.png',
-            sizes: '512x512',
-            type: 'image/png'
-          },
-          {
-            src: 'logo.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any maskable'
-          }
-        ]
-      }
+ icons: [
+ {
+ src: 'pwa-192x192.png',
+ sizes: '192x192',
+ type: 'image/png',
+ purpose: 'any',
+ },
+ {
+ src: 'pwa-512x512.png',
+ sizes: '512x512',
+ type: 'image/png',
+ purpose: 'any',
+ },
+ {
+ src: 'pwa-maskable-512x512.png',
+ sizes: '512x512',
+ type: 'image/png',
+ purpose: 'maskable',
+ },
+ ]
+ },
+    // Los chunks de PDF se cargan bajo demanda; no engordar la instalación.
+    workbox: {
+      globIgnores: [
+        '**/jspdf*.js',
+        '**/html2canvas*.js',
+        '**/PdfViewer*.js',
+        '**/purify*.js',
+        '**/index.es-*.js',
+        '**/pdf.worker*.mjs',
+        '**/logo.png',
+        '**/og-image.png',
+        '**/yape-qr.png',
+      ],
+      cleanupOutdatedCaches: true,
+    },
     })
   ],
   server: {

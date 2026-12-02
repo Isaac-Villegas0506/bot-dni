@@ -1,5 +1,3 @@
-import { motion } from 'framer-motion';
-
 const TERMS_TEXT = `TÉRMINOS Y CONDICIONES DE USO
 Bot DNI
 Versión 2.0 — Última actualización: Mayo 2026
@@ -120,30 +118,81 @@ Estos Términos y Condiciones constituyen el acuerdo completo entre el usuario y
 ✅ DECLARACIÓN EXPRESA DE ACEPTACIÓN TOTAL
 "Declaro libre y voluntariamente que he leído, comprendido y acepto en su totalidad e integridad los presentes Términos y Condiciones de Uso. Entiendo que soy el único y exclusivo responsable del uso que haga de la información consultada en este sitio web. Acepto que el Operador queda completa, plena e irrevocablemente eximido de cualquier responsabilidad civil, penal, administrativa o de cualquier otra naturaleza derivada de mis acciones, y que toda consecuencia de mis actos recae exclusiva e íntegramente sobre mi persona. Acepto además la jurisdicción exclusiva de los tribunales de Trujillo, Perú, para cualquier controversia derivada del uso del servicio."`;
 
+const TERMS_BLOCKS = (() => {
+    const blocks = [];
+    let list = null;
+    const flush = () => {
+        if (list) {
+            blocks.push({ type: 'list', items: list });
+            list = null;
+        }
+    };
+    for (const raw of TERMS_TEXT.split('\n')) {
+        const line = raw.trim();
+        if (!line) { flush(); continue; }
+        if (/^\d+\.\s/.test(line)) {
+            flush();
+            blocks.push({ type: 'heading', text: line });
+        } else if (line.startsWith('- ')) {
+            (list ||= []).push(line.slice(2));
+        } else {
+            flush();
+            blocks.push({ type: 'paragraph', text: line });
+        }
+    }
+    flush();
+    return blocks;
+})();
+
+const firstSection = TERMS_BLOCKS.findIndex((block) => block.type === 'heading');
+const intro = TERMS_BLOCKS.slice(0, firstSection).filter(
+    (block) => !/^TÉRMINOS Y CONDICIONES DE USO$/.test(block.text) && !/^Bot DNI$/.test(block.text) && !/^Versión/.test(block.text),
+);
+
 export default function TermsPage() {
     return (
-        <motion.div 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="w-full max-w-4xl mx-auto space-y-8"
-        >
-            <div className="text-center space-y-2">
-                <div className="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center text-white shadow-xl shadow-blue-500/30 mx-auto mb-4">
-                    <span className="material-icons-round text-3xl">gavel</span>
-                </div>
-                <h1 className="text-3xl font-black text-slate-900 dark:text-white uppercase tracking-tight">Términos y Condiciones</h1>
-                <p className="text-slate-500 dark:text-slate-400 font-bold uppercase tracking-widest text-xs">Versión 2.0 — Mayo 2026</p>
-            </div>
+        <div className="mx-auto w-full max-w-3xl pb-16">
+            <header className="border-b border-slate-200/80 pb-6 dark:border-slate-800">
+                <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-slate-400 dark:text-slate-500">Legal</p>
+                <h1 className="mt-2 text-[28px] font-medium leading-tight tracking-[-0.03em] text-slate-900 dark:text-white">
+                    Términos y condiciones
+                </h1>
+                <p className="mt-2 text-[13px] text-slate-500 dark:text-slate-400">Versión 2.0 · Última actualización: mayo 2026</p>
+            </header>
 
-            <div className="bg-white dark:bg-slate-900 rounded-[2.5rem] border border-slate-200 dark:border-slate-800 shadow-xl overflow-hidden">
-                <div className="p-8 md:p-12 text-slate-600 dark:text-slate-300 text-sm md:text-base leading-relaxed whitespace-pre-line font-medium">
-                    {TERMS_TEXT}
-                </div>
-            </div>
+            <article className="mt-8 space-y-4">
+                {intro.map((block, index) => (
+                    <p key={`intro-${index}`} className="text-[13px] leading-7 text-slate-600 dark:text-slate-300">
+                        {block.text}
+                    </p>
+                ))}
 
-            <div className="text-center pb-10">
-                <p className="text-slate-400 text-xs font-medium">© 2026 Bot DNI · Todos los derechos reservados.</p>
-            </div>
-        </motion.div>
+                {TERMS_BLOCKS.slice(firstSection).map((block, index) => {
+                    if (block.type === 'heading') {
+                        return (
+                            <h2 key={`heading-${index}`} className="pt-5 text-[15px] font-medium leading-snug tracking-[-0.01em] text-slate-900 dark:text-white">
+                                {block.text.replace(/^✅\s*/, '')}
+                            </h2>
+                        );
+                    }
+                    if (block.type === 'list') {
+                        return (
+                            <ul key={`list-${index}`} className="list-disc space-y-1.5 pl-5 text-[13px] leading-7 text-slate-600 marker:text-slate-400 dark:text-slate-300">
+                                {block.items.map((item) => <li key={item}>{item}</li>)}
+                            </ul>
+                        );
+                    }
+                    return (
+                        <p key={`paragraph-${index}`} className="text-[13px] leading-7 text-slate-600 dark:text-slate-300">
+                            {block.text}
+                        </p>
+                    );
+                })}
+            </article>
+
+            <footer className="mt-12 border-t border-slate-200/80 pt-5 dark:border-slate-800">
+                <p className="text-[11px] text-slate-400 dark:text-slate-500">© 2026 Bot DNI · Todos los derechos reservados.</p>
+            </footer>
+        </div>
     );
 }

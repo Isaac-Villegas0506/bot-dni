@@ -1,12 +1,14 @@
 import { motion } from 'framer-motion';
 import { useEffect, useRef } from 'react';
 import { useSettings } from '../context/settingsContextValue';
+import { useSlidingIndicator } from '../hooks/useMotion';
 
 export default function SearchBar({ searchMode, setSearchMode, searchDni, searchName, loading }) {
     const { isFeatureEnabled } = useSettings();
     const autoSearchTriggered = useRef(false);
     // Destructure to keep effect deps stable (searchDni is a fresh object each parent render).
     const { value: dniValue, handleSubmit: handleDniSubmit } = searchDni;
+    const tabsRef = useSlidingIndicator(searchMode);
 
     // Auto-search when DNI reaches 8 digits
     useEffect(() => {
@@ -40,61 +42,94 @@ export default function SearchBar({ searchMode, setSearchMode, searchDni, search
         else searchName.handleSubmit(e);
     };
 
+    const tabs = [
+        { mode: 'dni', label: 'Por DNI' },
+        { mode: 'name', label: 'Por nombre' },
+    ].filter((tab) => {
+        // Si Por Nombre está desactivado, no lo mostramos.
+        if (tab.mode === 'name' && !isFeatureEnabled('option_busqueda_nombres')) return false;
+        // Si ambos dni están desactivados, ocultamos Por DNI (raro, pero bueno)
+        if (tab.mode === 'dni' && !isFeatureEnabled('option_dni_gratis') && !isFeatureEnabled('option_dni_premium')) return false;
+        return true;
+    });
+
+  // Roving tabindex: las flechas mueven el foco entre las pestañas y activan el modo.
+  const handleTabsKeyDown = (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const items = [...event.currentTarget.querySelectorAll('[role="tab"]')];
+    const current = items.indexOf(document.activeElement);
+    if (current < 0) return;
+    event.preventDefault();
+    let next = current;
+    if (event.key === 'ArrowRight') next = (current + 1) % items.length;
+    if (event.key === 'ArrowLeft') next = (current - 1 + items.length) % items.length;
+    if (event.key === 'Home') next = 0;
+    if (event.key === 'End') next = items.length - 1;
+    setSearchMode(tabs[next].mode);
+    items[next].focus();
+  };
+
     return (
-        <div className="w-full flex flex-col items-center">
-
-            {/* ── Heading ─────────────────────────────────────────────────── */}
-            <h1 className="text-5xl sm:text-6xl lg:text-7xl font-extrabold tracking-tight text-center mb-10 lg:mb-12 text-text-main-light dark:text-text-main-dark transition-colors duration-300">
-                Consulta{' '}
-                <span className="relative inline-block">
-                    <span className="text-primary dark:text-primary-dark">DNI</span>
-                    <span className="absolute -bottom-1 left-0 w-full h-0.5 bg-primary/30 dark:bg-primary-dark/30 rounded-full" />
-                </span>
+        <div className="flex w-full flex-col items-center lg:items-start">
+            {/* Titular: una sola voz, tamaño moderado, sin efectos. */}
+            <h1 className="max-w-2xl text-balance text-center text-[clamp(1.9rem,5vw,2.75rem)] font-medium leading-[1.08] tracking-[-0.025em] text-slate-900 dark:text-white lg:text-left">
+                Consulta de datos del DNI
             </h1>
+            <p className="mt-3 max-w-md text-balance text-center text-[15px] leading-relaxed text-slate-500 dark:text-slate-400 lg:text-left">
+                Verifica la identidad de una persona con su número de documento o por nombre completo.
+            </p>
 
-            {/* ── Mode Tabs ────────────────────────────────────────────────── */}
-            <div role="tablist" aria-label="Modo de búsqueda" className="flex gap-1.5 bg-slate-100 dark:bg-slate-800/70 p-1.5 rounded-2xl mb-10 lg:mb-12 border border-slate-200/80 dark:border-slate-700/60 w-full max-w-xs sm:max-w-sm lg:max-w-md shadow-sm">
-                {[
-                    { mode: 'dni', label: 'Por DNI', option: 'option_dni_gratis' }, // Fallback to option_dni_premium if this is disabled? 
-                    { mode: 'name', label: 'Por Nombre', option: 'option_busqueda_nombres' },
-                ].filter(tab => {
-                    // Si Por Nombre está desactivado, no lo mostramos.
-                    if (tab.mode === 'name' && !isFeatureEnabled('option_busqueda_nombres')) return false;
-                    // Si ambos dni están desactivados, ocultamos Por DNI (raro, pero bueno)
-                    if (tab.mode === 'dni' && !isFeatureEnabled('option_dni_gratis') && !isFeatureEnabled('option_dni_premium')) return false;
-                    return true;
-                }).map(({ mode, label }) => (
-                    <button
-                        key={mode}
-                        role="tab"
-                        aria-selected={searchMode === mode}
-                        onClick={() => setSearchMode(mode)}
-                        className={`
-                            flex-1 min-h-[44px] py-2.5 lg:py-3 px-4 rounded-xl text-sm lg:text-base font-semibold
-                            transition-all duration-200 ease-smooth focus-ring
-                            ${searchMode === mode
-                                ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm'
-                                : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
-                            }
-                        `}
+            <div className="mt-8 flex w-full max-w-xl flex-col items-center lg:items-stretch">
+                {/* Selector de modo: el indicador se desliza entre opciones. */}
+                {tabs.length > 1 && (
+                    <div
+                        ref={tabsRef}
+                        role="tablist"
+      onKeyDown={handleTabsKeyDown}
+                        aria-label="Modo de búsqueda"
+                        className="relative mb-6 flex w-full max-w-xs rounded-full bg-slate-100/80 p-1 dark:bg-slate-800/60 lg:self-start"
                     >
-                        {label}
-                    </button>
-                ))}
-            </div>
+                        <span
+                            data-indicator
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-1 left-0 rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:bg-slate-700"
+                        />
+                        {tabs.map(({ mode, label }) => {
+                            const active = searchMode === mode;
+                            return (
+                                <button
+                                    key={mode}
+        id={`search-tab-${mode}`}
+        aria-controls="search-panel"
+        tabIndex={active ? 0 : -1}
+                                    role="tab"
+                                    data-active={active}
+                                    aria-selected={active}
+                                    onClick={() => setSearchMode(mode)}
+                                    className={`relative z-10 flex min-h-9 flex-1 items-center justify-center rounded-full px-4 text-[13px] transition-colors duration-150 focus-ring ${active
+                                        ? 'font-medium text-slate-900 dark:text-white'
+                                        : 'font-normal text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'}`}
+                                >
+                                    {label}
+                                </button>
+                            );
+                        })}
+                    </div>
+                )}
 
-            {/* ── Search Input ─────────────────────────────────────────────── */}
-            <div className="w-full max-w-sm sm:max-w-lg lg:max-w-2xl relative group">
+                {/* Entrada principal y acción primaria en una sola pieza. */}
+      <div id="search-panel" role="tabpanel" aria-labelledby={`search-tab-${searchMode}`} className="w-full">
                 <form
                     onSubmit={handleSubmit}
-                    className="relative flex items-center bg-white dark:bg-card-dark rounded-lg border border-slate-200 dark:border-slate-700 group-focus-within:border-primary dark:group-focus-within:border-primary-dark transition-colors duration-150"
+                    className="group flex w-full items-center gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition-[border-color,box-shadow] duration-150 focus-within:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:focus-within:border-slate-500"
                 >
+                    <span className="material-icons-round ml-3 hidden shrink-0 text-[20px] text-slate-400 sm:block" aria-hidden="true">search</span>
                     {searchMode === 'dni' ? (
                         <input
-                            className="w-full bg-transparent text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 text-lg sm:text-xl lg:text-2xl px-6 sm:px-8 py-4 sm:py-5 lg:py-6 rounded-lg focus:outline-none font-mono tracking-wider"
+                            className="field-input h-11 min-w-0 flex-1 rounded-xl bg-transparent px-2 text-[17px] tabular-nums tracking-[0.06em] text-slate-900 placeholder:tracking-normal placeholder:text-slate-400 focus:outline-none focus-visible:outline-none dark:text-white dark:placeholder:text-slate-500 sm:text-lg"
                             inputMode="numeric"
                             maxLength={8}
-                            placeholder="Ingresa un DNI..."
+                            placeholder="Número de DNI"
                             aria-label="Número de DNI"
                             value={searchDni.value}
                             onChange={searchDni.onChange}
@@ -102,8 +137,8 @@ export default function SearchBar({ searchMode, setSearchMode, searchDni, search
                         />
                     ) : (
                         <input
-                            className="w-full bg-transparent text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 text-lg sm:text-xl lg:text-2xl px-6 sm:px-8 py-4 sm:py-5 lg:py-6 rounded-lg focus:outline-none"
-                            placeholder="Nombres y apellidos..."
+                            className="field-input h-11 min-w-0 flex-1 rounded-xl bg-transparent px-2 text-[17px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus-visible:outline-none dark:text-white dark:placeholder:text-slate-500"
+                            placeholder="Nombres y apellidos"
                             aria-label="Nombres y apellidos"
                             value={searchName.nombres}
                             onChange={(e) => searchName.setNombres(e.target.value.toUpperCase())}
@@ -113,56 +148,61 @@ export default function SearchBar({ searchMode, setSearchMode, searchDni, search
                     <button
                         type="submit"
                         disabled={loading}
-                        className="absolute right-2 sm:right-2.5 min-h-[44px] min-w-[44px] rounded-lg bg-slate-900 dark:bg-primary hover:bg-slate-700 dark:hover:bg-primary-hover text-white transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center focus-ring"
+                        className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-[14px] font-medium text-white transition-colors duration-150 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200 focus-ring"
                         aria-label="Buscar"
                     >
                         {loading ? (
-                            <span className="block w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                            <span className="block size-4 animate-spin rounded-full border-2 border-white/30 border-t-white dark:border-slate-300/40 dark:border-t-slate-700" />
                         ) : (
-                            <span className="material-icons-round text-xl lg:text-2xl">arrow_forward</span>
+                            <>
+                                <span className="hidden sm:inline">Buscar</span>
+                                <span className="material-icons-round text-[18px]" aria-hidden="true">arrow_forward</span>
+                            </>
                         )}
                     </button>
                 </form>
-            </div>
 
-            {/* ── Search Type (DNI mode only) ──────────────────────────────── */}
-            {searchMode === 'dni' && (
-                <motion.div
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -4 }}
-                    transition={{ duration: 0.15 }}
-                    className="flex justify-center gap-5 mt-5"
-                >
-                    {[
-                        { value: 'basic', label: 'Datos básicos', dotColor: 'bg-primary', ringColor: 'border-primary', textActive: 'text-slate-800 dark:text-slate-100', textInactive: 'text-slate-500 dark:text-slate-400', feature: 'option_dni_gratis' },
-                        { value: 'premium', label: 'Datos premium', dotColor: 'bg-amber-500', ringColor: 'border-amber-500', textActive: 'text-amber-600 dark:text-amber-400', textInactive: 'text-slate-500 dark:text-slate-400', feature: 'option_dni_premium' },
-                    ].filter(opt => isFeatureEnabled(opt.feature)).map(({ value, label, dotColor, ringColor, textActive, textInactive }) => {
-                        const isActive = searchDni.searchType === value;
-                        return (
-                            <label
-                                key={value}
-                                className="flex items-center gap-2.5 cursor-pointer group select-none"
-                            >
-                                <input
-                                    type="radio"
-                                    name="searchType"
-                                    value={value}
-                                    checked={isActive}
-                                    onChange={() => searchDni.setSearchType(value)}
-                                    className="sr-only"
-                                />
-                                <span className={`w-4.5 h-4.5 rounded-full border-2 flex items-center justify-center transition-colors duration-150 ${isActive ? ringColor : 'border-slate-300 dark:border-slate-600 group-hover:border-slate-400'}`}>
-                                    {isActive && <span className={`w-2 h-2 rounded-full ${dotColor}`} />}
-                                </span>
-                                <span className={`text-sm font-medium transition-colors duration-150 ${isActive ? textActive : textInactive}`}>
+                {/* Tipo de consulta (solo modo DNI) */}
+                {searchMode === 'dni' && (
+                    <motion.div
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.15 }}
+                        className="mx-auto mt-4 flex w-fit max-w-full gap-1 rounded-full border border-slate-200/70 bg-slate-100/80 p-1 shadow-[0_8px_20px_-16px_rgba(15,23,42,0.5)] dark:border-slate-700/60 dark:bg-slate-900/70 dark:shadow-[0_10px_28px_-20px_rgba(0,0,0,0.85)]"
+                    >
+                        {[
+                            { value: 'basic', label: 'Datos básicos', feature: 'option_dni_gratis' },
+                            { value: 'premium', label: 'Datos premium', feature: 'option_dni_premium' },
+                        ].filter((opt) => isFeatureEnabled(opt.feature)).map(({ value, label }) => {
+                            const isActive = searchDni.searchType === value;
+                            return (
+                                <label
+                                    key={value}
+                                    className={`flex min-h-9 cursor-pointer select-none items-center gap-2 rounded-full px-3.5 text-[13px] transition-colors focus-within:ring-2 focus-within:ring-primary/25 ${isActive
+                                        ? 'bg-white font-medium text-slate-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-slate-700 dark:text-white'
+                                        : 'font-normal text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'}`}
+                                >
+                                    <input
+                                        type="radio"
+                                        name="searchType"
+                                        value={value}
+                                        checked={isActive}
+                                        onChange={() => searchDni.setSearchType(value)}
+                                        className="sr-only"
+                                    />
+                                    <span
+                                        aria-hidden="true"
+                                        className={`size-1.5 rounded-full transition-colors ${isActive ? 'bg-primary dark:bg-primary-dark' : 'bg-slate-300 dark:bg-slate-600'}`}
+                                    />
                                     {label}
-                                </span>
-                            </label>
-                        );
-                    })}
-                </motion.div>
-            )}
+                                </label>
+                            );
+                        })}
+                    </motion.div>
+                )}
+      </div>
+            </div>
         </div>
     );
 }

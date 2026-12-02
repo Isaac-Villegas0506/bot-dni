@@ -4,9 +4,9 @@ import { ModalButton, ModalCloseButton, ModalHeader } from '../ui/ModalElements'
 import { Z_INDEX } from '../../lib/zIndex';
 
 const TYPE_STYLES = {
-    warning: { tone: 'warning', icon: 'error_outline', confirmVariant: 'info' },
+    warning: { tone: 'warning', icon: 'error_outline', confirmVariant: 'primary' },
     danger: { tone: 'danger', icon: 'warning', confirmVariant: 'danger' },
-    info: { tone: 'info', icon: 'info', confirmVariant: 'info' },
+    info: { tone: 'info', icon: 'info', confirmVariant: 'primary' },
 };
 
 export default function ConfirmationModal({ isOpen, onClose, onConfirm, title, message, type = 'warning' }) {

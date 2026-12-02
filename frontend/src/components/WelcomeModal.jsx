@@ -14,8 +14,8 @@ export default function WelcomeModal({ isOpen, onClose, onLogin, onRegister }) {
                     />
 
                     <div className="mt-6 space-y-2">
-                        <ModalButton onClick={onLogin} variant="info" className="w-full">
-                            Iniciar sesion
+                        <ModalButton onClick={onLogin} className="w-full">
+                            Iniciar sesión
                         </ModalButton>
                         <ModalButton onClick={onRegister} variant="secondary" className="w-full">
                             Crear cuenta gratis
@@ -25,7 +25,7 @@ export default function WelcomeModal({ isOpen, onClose, onLogin, onRegister }) {
                     <button
                         type="button"
                         onClick={onClose}
-                        className="mt-4 min-h-[44px] w-full rounded-lg px-3 text-sm font-semibold text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white dark:focus:ring-offset-slate-900"
+                        className="mt-2 min-h-10 w-full rounded-lg px-3 text-[12px] font-medium text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 focus-ring dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
                     >
                         Continuar como invitado
                     </button>
@@ -33,7 +33,7 @@ export default function WelcomeModal({ isOpen, onClose, onLogin, onRegister }) {
 
                 <div className="p-5 lg:p-6">
                     <ModalSection className="space-y-4">
-                        <Benefit title="Consultas mas rapidas" text="Menos pasos repetidos al usar la plataforma." />
+                        <Benefit title="Consultas más rápidas" text="Menos pasos repetidos al usar la plataforma." />
                         <Benefit title="Historial disponible" text="Revisa y reutiliza tus consultas anteriores." />
                         <Benefit title="Acceso sin interrupciones" text="Mejor flujo para funciones protegidas." />
                     </ModalSection>
@@ -46,8 +46,8 @@ export default function WelcomeModal({ isOpen, onClose, onLogin, onRegister }) {
 function Benefit({ title, text }) {
     return (
         <div className="border-b border-slate-200 pb-4 last:border-b-0 last:pb-0 dark:border-slate-700">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">{title}</h3>
-            <p className="mt-1 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{text}</p>
+            <h3 className="text-[13px] font-medium text-slate-900 dark:text-white">{title}</h3>
+            <p className="mt-0.5 text-[12px] leading-relaxed text-slate-500 dark:text-slate-400">{text}</p>
         </div>
     );
 }

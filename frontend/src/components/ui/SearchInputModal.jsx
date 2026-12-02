@@ -88,7 +88,7 @@ export default function SearchInputModal({
         <AnimatePresence>
             {isOpen && (
                 <div
-                    className="fixed inset-0 flex items-center justify-center bg-black/50 px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] backdrop-blur-sm"
+                    className="fixed inset-0 flex items-center justify-center bg-slate-950/60 px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))]"
                     style={{ zIndex }}
                     role="dialog"
                     aria-modal="true"
@@ -103,11 +103,11 @@ export default function SearchInputModal({
                         animate={{ scale: 1, opacity: 1 }}
                         exit={{ scale: 0.94, opacity: 0 }}
                         transition={{ duration: 0.16 }}
-                        className={`relative z-10 w-full ${maxWidth} max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900`}
+                        className={`relative z-10 w-full ${maxWidth} max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-6 shadow-none dark:border-slate-800 dark:bg-slate-900`}
                     >
                         {/* Cabecera: icono de la tarjeta + título + cerrar */}
                         <div className="mb-5 flex items-start gap-3">
-                            <div className={`flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg ${option.logo ? 'border border-slate-200 bg-white p-1 dark:border-slate-700' : `text-white ${option.color || 'bg-primary'}`}`}>
+                            <div className={`flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg ${option.logo ? 'border border-slate-200 bg-white dark:bg-slate-900 p-1 dark:border-slate-700' : `text-white ${option.color || 'bg-primary'}`}`}>
                                 {option.logo ? (
                                     <img src={option.logo} alt="" className="size-full object-contain" />
                                 ) : (
@@ -115,7 +115,7 @@ export default function SearchInputModal({
                                 )}
                             </div>
                             <div className="min-w-0 flex-1">
-                                <h3 id="search-modal-title" className="text-base font-bold leading-tight text-slate-900 text-balance dark:text-white">
+                                <h3 id="search-modal-title" className="text-[15px] font-medium leading-tight text-slate-900 dark:text-white">
                                     {option.title}
                                 </h3>
                                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
@@ -142,7 +142,7 @@ export default function SearchInputModal({
                         >
                             {listaCampos.map((campo, i) => (
                                 <label key={campo.key || i} className="block">
-                                    <span className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                                    <span className="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">
                                         {campo.label}
                                     </span>
                                     <CampoControl
@@ -165,7 +165,7 @@ export default function SearchInputModal({
                                     type="button"
                                     onClick={onClose}
                                     disabled={loading}
-                                    className="min-h-[44px] flex-1 rounded-xl border border-slate-200 px-4 text-sm font-bold text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                                    className="min-h-10 flex-1 rounded-lg border border-slate-200 px-4 text-[12px] font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-50 focus-ring dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                                 >
                                     Cancelar
                                 </button>
@@ -173,7 +173,7 @@ export default function SearchInputModal({
                                     type="button"
                                     onClick={() => onSubmit?.()}
                                     disabled={loading}
-                                    className="btn-primary-minimal min-h-[44px] flex-1 px-4 text-sm disabled:opacity-60"
+                                    className="min-h-10 flex-1 rounded-lg bg-slate-900 px-4 text-[12px] font-medium text-white transition-colors hover:bg-slate-700 disabled:opacity-60 focus-ring dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
                                 >
                                     <span className="material-icons-round text-[18px]" aria-hidden="true">{submitIcon}</span>
                                     {loading ? 'Consultando…' : submitLabel}
@@ -222,7 +222,7 @@ function CampoControl({ campo, inputRef, onSubmit }) {
                 ref={inputRef}
                 value={value}
                 onChange={(e) => onChange?.(e.target.value)}
-                className="min-h-[44px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-[13px] text-slate-900 outline-none transition-colors focus:border-slate-400 focus-ring dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             >
                 {(campo.options || []).map((item) => (
                     <option key={item.value} value={item.value}>{item.label}</option>
@@ -249,7 +249,7 @@ function CampoControl({ campo, inputRef, onSubmit }) {
             maxLength={maxLength}
             placeholder={placeholder}
             autoComplete="off"
-            className={`w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-slate-900 outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white ${
+            className={`w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-[13px] text-slate-900 outline-none transition-colors focus:border-slate-400 focus-ring dark:border-slate-700 dark:bg-slate-800 dark:text-white ${
                 numeric || mask
                     ? 'text-center font-mono text-lg font-bold tabular-nums'
                     : 'text-sm font-semibold'

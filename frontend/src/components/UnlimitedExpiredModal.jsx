@@ -44,24 +44,24 @@ export default function UnlimitedExpiredModal({ isLoggedIn }) {
     })();
 
     return (
-        <Modal isOpen onClose={() => setAviso(null)} size="sm">
+        <Modal isOpen onClose={() => setAviso(null)} size="sm" ariaLabel="Tu paquete ilimitado terminó">
             <div className="p-6 text-center">
-                <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/30">
-                    <span className="material-icons-round text-[28px] text-amber-600 dark:text-amber-400">
+                <div className="mx-auto mb-4 flex size-11 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800">
+                    <span className="material-icons-round text-[22px] text-slate-500 dark:text-slate-400">
                         hourglass_disabled
                     </span>
                 </div>
 
-                <h2 className="text-lg font-bold text-slate-900 text-balance dark:text-white">
+                <h2 className="text-[16px] font-medium text-slate-900 dark:text-white">
                     Tu paquete ilimitado terminó
                 </h2>
 
-                <p className="mt-2 text-sm leading-relaxed text-slate-600 text-pretty dark:text-slate-400">
+                <p className="mt-2 text-[12px] leading-relaxed text-slate-500 dark:text-slate-400">
                     Estuvo activo hasta el <strong className="text-slate-800 dark:text-slate-200">{fecha}</strong>.
                     Tus búsquedas anteriores siguen en tu historial.
                 </p>
 
-                <div className="mt-4 rounded-lg bg-slate-50 px-4 py-3 text-sm text-slate-600 dark:bg-slate-900/50 dark:text-slate-300">
+                <div className="mt-4 rounded-xl border border-slate-200 px-4 py-3 text-[12px] leading-relaxed text-slate-500 dark:border-slate-700 dark:text-slate-400">
                     Puedes seguir consultando con tus créditos o activar un paquete nuevo cuando quieras.
                 </div>
 

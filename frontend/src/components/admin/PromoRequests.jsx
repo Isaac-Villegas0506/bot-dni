@@ -67,7 +67,7 @@ export default function PromoRequests() {
         <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
-                    <h2 className="text-xl md:text-2xl font-black text-primary dark:text-primary-dark">
+                    <h2 className="text-xl md:text-2xl font-semibold text-slate-900 dark:text-white">
                         Promociones TikTok
                     </h2>
                     <p className="text-slate-500 dark:text-slate-400 mt-1 text-sm font-medium">Gestiona los videos enviados por la comunidad.</p>
@@ -75,7 +75,7 @@ export default function PromoRequests() {
             </div>
 
             {/* Tabs */}
-            <div className="flex gap-2 bg-slate-100 dark:bg-slate-800/70 p-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-700/60 w-full max-w-md shadow-sm">
+            <div className="flex gap-2 bg-slate-100 dark:bg-slate-800/70 p-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700/60 w-full max-w-md shadow-sm">
                 {[
                     { id: 'pending', label: 'Pendientes' },
                     { id: 'approved', label: 'Aprobadas' },
@@ -86,7 +86,7 @@ export default function PromoRequests() {
                         onClick={() => setActiveTab(tab.id)}
                         className={`flex-1 py-2 px-3 rounded-xl text-sm font-semibold transition duration-200 focus-ring ${
                             activeTab === tab.id 
-                            ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' 
+                            ? 'bg-white dark:bg-slate-900 dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' 
                             : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                         }`}
                     >
@@ -100,16 +100,16 @@ export default function PromoRequests() {
 
             {loading ? (
                 <div className="flex justify-center py-10">
-                    <div className="w-8 h-8 border-2 border-slate-200 border-t-primary dark:border-t-primary-dark rounded-full animate-spin" />
+                    <div className="size-7 animate-spin rounded-full border border-slate-200 border-t-slate-900 dark:border-slate-700 dark:border-t-white" />
                 </div>
             ) : filteredRequests.length === 0 ? (
-                <div className="bg-white dark:bg-slate-800 p-10 rounded-3xl border border-slate-200 dark:border-slate-700 text-center">
+                <div className="bg-white dark:bg-slate-900 p-10 rounded-xl border border-slate-200 dark:border-slate-700 text-center">
                     <p className="text-slate-500">No hay solicitudes en esta categoría.</p>
                 </div>
             ) : (
                 <div className="grid gap-4">
                     {filteredRequests.map(req => (
-                        <div key={req.id} className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col md:flex-row justify-between gap-4 shadow-sm hover:shadow-md transition-shadow">
+                        <div key={req.id} className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-col md:flex-row justify-between gap-4 shadow-sm hover:shadow-md transition-shadow">
                             <div>
                                 <div className="flex items-center gap-2 mb-2">
                                     <span className="font-bold text-slate-900 dark:text-white text-lg">{req.tiktok_username}</span>
@@ -128,7 +128,7 @@ export default function PromoRequests() {
                                     href={req.video_url} 
                                     target="_blank" 
                                     rel="noreferrer"
-                                    className="inline-flex items-center gap-1 mt-1 text-primary dark:text-primary-dark hover:text-primary dark:hover:text-primary-dark hover:underline text-sm font-semibold bg-primary/10 dark:bg-primary-dark/15 px-3 py-1.5 rounded-lg"
+                                    className="inline-flex items-center gap-1 mt-1 text-slate-900 dark:text-white hover:text-slate-900 dark:text-white dark:hover:text-slate-900 dark:text-white-dark hover:underline text-sm font-semibold bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg"
                                 >
                                     <span className="material-icons-round text-[16px]">play_circle</span>
                                     Ver Video en TikTok
@@ -144,7 +144,7 @@ export default function PromoRequests() {
                                     <button 
                                         disabled={updating === req.id}
                                         onClick={() => setConfirmModal({ isOpen: true, reqId: req.id, status: 'approved' })}
-                                        className="bg-emerald-500 hover:bg-emerald-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold shadow-sm hover:shadow-md transition active:scale-95 disabled:opacity-50 flex items-center gap-2 focus-ring"
+                                        className="bg-emerald-600 hover:bg-emerald-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold shadow-sm hover:shadow-md transition active:scale-95 disabled:opacity-50 flex items-center gap-2 focus-ring"
                                     >
                                         <span className="material-icons-round text-[18px]">check_circle</span>
                                         Aprobar (5 días)
@@ -152,7 +152,7 @@ export default function PromoRequests() {
                                     <button 
                                         disabled={updating === req.id}
                                         onClick={() => setConfirmModal({ isOpen: true, reqId: req.id, status: 'rejected' })}
-                                        className="bg-red-500 hover:bg-red-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold shadow-sm hover:shadow-md transition active:scale-95 disabled:opacity-50 flex items-center gap-2 focus-ring"
+                                        className="bg-red-600 hover:bg-red-600 text-white px-5 py-2.5 rounded-xl text-sm font-bold shadow-sm hover:shadow-md transition active:scale-95 disabled:opacity-50 flex items-center gap-2 focus-ring"
                                     >
                                         <span className="material-icons-round text-[18px]">cancel</span>
                                         Rechazar
@@ -172,7 +172,7 @@ export default function PromoRequests() {
                             initial={{ opacity: 0, scale: 0.95 }}
                             animate={{ opacity: 1, scale: 1 }}
                             exit={{ opacity: 0, scale: 0.95 }}
-                            className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl p-6 max-w-sm w-full border border-slate-200 dark:border-slate-800"
+                            className="bg-white dark:bg-slate-900 rounded-xl shadow-md p-6 max-w-sm w-full border border-slate-200 dark:border-slate-800"
                         >
                             <div className="flex items-center gap-3 mb-4">
                                 <div className={`w-12 h-12 rounded-full flex items-center justify-center ${confirmModal.status === 'approved' ? 'bg-emerald-100 text-emerald-600' : 'bg-red-100 text-red-600'}`}>

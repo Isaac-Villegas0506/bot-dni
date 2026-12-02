@@ -54,20 +54,20 @@ const PRICE_LABELS = {
     daily_reward: { label: 'Créditos Gratuitos Diarios',cat: 'Sistema', icon: 'card_giftcard' },
 };
 
-const CAT_COLORS = { 
-    RENIEC: 'text-primary', 
-    Familiares: 'text-emerald-600', 
-    Teléfonos: 'text-indigo-600', 
-    Denuncias: 'text-rose-600',
-    Vehículos: 'text-sky-600',
-    Facial: 'text-purple-600',
-    Certificados: 'text-amber-600',
-    Sistema: 'text-pink-600',
-    'Pagos reales': 'text-emerald-600',
-    Venezolanos: 'text-amber-600',
-    Estudios: 'text-indigo-600',
-    Gastos: 'text-orange-600',
-    Descansos: 'text-teal-600'
+const CAT_COLORS = {
+RENIEC: 'text-slate-400 dark:text-slate-500',
+Familiares: 'text-slate-400 dark:text-slate-500',
+Teléfonos: 'text-slate-400 dark:text-slate-500',
+Denuncias: 'text-slate-400 dark:text-slate-500',
+Vehículos: 'text-slate-400 dark:text-slate-500',
+Facial: 'text-slate-400 dark:text-slate-500',
+Certificados: 'text-slate-400 dark:text-slate-500',
+Sistema: 'text-slate-400 dark:text-slate-500',
+'Pagos reales': 'text-slate-400 dark:text-slate-500',
+Venezolanos: 'text-slate-400 dark:text-slate-500',
+Estudios: 'text-slate-400 dark:text-slate-500',
+Gastos: 'text-slate-400 dark:text-slate-500',
+Descansos: 'text-slate-400 dark:text-slate-500'
 };
 const CAT_ICONS = { 
     RENIEC: 'badge', 
@@ -106,7 +106,7 @@ const PackageCard = ({ pkg, index, onOpenEdit }) => (
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: Math.min(index * 0.03, 0.24), duration: 0.18 }}
-        className={`flex flex-col rounded-xl border bg-white transition-shadow hover:shadow-sm dark:bg-slate-800 ${
+        className={`flex flex-col rounded-xl border bg-white dark:bg-slate-900 transition-shadow hover:shadow-sm dark:bg-slate-800 ${
             pkg.is_active
                 ? 'border-slate-200 dark:border-slate-700'
                 : 'border-dashed border-slate-300 dark:border-slate-600'
@@ -116,7 +116,7 @@ const PackageCard = ({ pkg, index, onOpenEdit }) => (
             <div className={`flex size-10 shrink-0 items-center justify-center rounded-lg ${
                 pkg.is_premium
                     ? 'bg-amber-100 text-amber-600 dark:bg-amber-900/30 dark:text-amber-400'
-                    : 'bg-primary/10 text-primary dark:bg-primary-dark/15 dark:text-primary-dark'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
             }`}>
                 <span className="material-icons-round text-[20px]">
                     {pkg.is_premium ? 'workspace_premium' : 'toll'}
@@ -186,7 +186,7 @@ function PackageEditModal({ pkg, onClose, onSave, guardando }) {
     useEffect(() => { setForm(pkg); }, [pkg]);
 
     const set = (campo, valor) => setForm((f) => ({ ...f, [campo]: valor }));
-    const campo = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white';
+    const campo = 'w-full rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-semibold text-slate-900 outline-none transition focus:border-slate-300 focus:ring-2 focus:ring-slate-400/15 dark:border-slate-700 dark:bg-slate-900 dark:text-white';
 
     return (
         <Modal showCloseButton={false} isOpen onClose={onClose} size="md">
@@ -337,7 +337,7 @@ export default function PriceManagement() {
             <section>
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 md:gap-4 mb-4 md:mb-6">
                     <div>
-                        <h2 className="text-lg md:text-2xl font-black text-primary dark:text-primary-dark">Paquetes Comerciales</h2>
+                        <h2 className="text-[20px] font-medium tracking-[-0.02em] text-slate-900 dark:text-white">Paquetes Comerciales</h2>
                         <p className="text-slate-500 dark:text-slate-400 mt-1 text-xs md:text-sm font-medium">Define los precios y beneficios de cada nivel de suscripción.</p>
                     </div>
                 </div>
@@ -346,12 +346,15 @@ export default function PriceManagement() {
                     {/* Sección: Paquetes de Créditos */}
                     <div>
                         <div className="flex items-center gap-2 mb-3 md:mb-4">
-                            <span className="material-icons-round text-violet-500 text-sm">monetization_on</span>
-                            <h3 className="text-[9px] md:text-[10px] font-black text-slate-400 ">Paquetes de Créditos</h3>
+                            <span className="material-icons-round text-[14px] text-slate-400">monetization_on</span>
+                            <h3 className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Paquetes de créditos</h3>
                         </div>
                         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                             <AnimatePresence>
-                                {packages.filter(p => !p.unlimited_days).map((pkg, i) => (
+                                {packages.filter(p => !p.unlimited_days).length === 0 && (
+                                <p className="col-span-full rounded-xl border border-dashed border-slate-200 px-4 py-6 text-[12px] text-slate-500 dark:border-slate-700 dark:text-slate-400">No hay paquetes de créditos.</p>
+                            )}
+                            {packages.filter(p => !p.unlimited_days).map((pkg, i) => (
                                     <PackageCard key={pkg.id} pkg={pkg} index={i} onOpenEdit={setEditando} />
                                 ))}
                             </AnimatePresence>
@@ -361,12 +364,15 @@ export default function PriceManagement() {
                     {/* Sección: Planes Ilimitados */}
                     <div>
                         <div className="flex items-center gap-2 mb-3 md:mb-4">
-                            <span className="material-icons-round text-amber-500 text-sm">all_inclusive</span>
-                            <h3 className="text-[9px] md:text-[10px] font-black text-slate-400 ">Planes Ilimitados</h3>
+                            <span className="material-icons-round text-[14px] text-slate-400">all_inclusive</span>
+                            <h3 className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Planes ilimitados</h3>
                         </div>
                         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
                             <AnimatePresence>
-                                {packages.filter(p => p.unlimited_days > 0).map((pkg, i) => (
+                                {packages.filter(p => p.unlimited_days > 0).length === 0 && (
+                                <p className="col-span-full rounded-xl border border-dashed border-slate-200 px-4 py-6 text-[12px] text-slate-500 dark:border-slate-700 dark:text-slate-400">No hay planes ilimitados.</p>
+                            )}
+                            {packages.filter(p => p.unlimited_days > 0).map((pkg, i) => (
                                     <PackageCard key={pkg.id} pkg={pkg} index={i} onOpenEdit={setEditando} />
                                 ))}
                             </AnimatePresence>
@@ -380,7 +386,7 @@ export default function PriceManagement() {
             {/* Query Costs Section */}
             <section>
                 <div className="mb-6 md:mb-8">
-                    <h2 className="text-lg md:text-2xl font-black text-primary dark:text-primary-dark">Tarifario de Consultas</h2>
+                    <h2 className="text-[20px] font-medium tracking-[-0.02em] text-slate-900 dark:text-white">Tarifario de Consultas</h2>
                     <p className="text-slate-500 dark:text-slate-400 mt-1 text-xs md:text-sm font-medium">Establece cuántos créditos consume cada herramienta del bot.</p>
                 </div>
 
@@ -388,12 +394,12 @@ export default function PriceManagement() {
                     flex con avatar circular, código y caja de número, que en
                     móvil truncaba los nombres. Ahora es una lista densa con el
                     contador a la derecha y alineado con tabular-nums. */}
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
                     {CATEGORIES.map(cat => {
                         const items = Object.entries(PRICE_LABELS).filter(([, v]) => v.cat === cat);
                         if (items.length === 0) return null;
                         return (
-                            <div key={cat} className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+                            <div key={cat} className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
                                 <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-2.5 dark:border-slate-700">
                                     <span className={`material-icons-round text-[18px] ${CAT_COLORS[cat]}`}>{CAT_ICONS[cat]}</span>
                                     <h3 className="text-sm font-bold text-slate-900 dark:text-white">{cat}</h3>
@@ -412,7 +418,7 @@ export default function PriceManagement() {
                                             </div>
 
                                             <div className="flex shrink-0 items-center gap-2">
-                                                <div className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 focus-within:border-primary dark:border-slate-700">
+                                                <div className="flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 focus-within:border-slate-300 dark:border-slate-700">
                                                     <input
                                                         type="number"
                                                         min="0"
@@ -426,7 +432,7 @@ export default function PriceManagement() {
                                                     <span className="text-[10px] font-bold text-slate-400">CR</span>
                                                 </div>
                                                 {savingCost[id] && (
-                                                    <span className="material-icons-round animate-spin text-[16px] text-primary">refresh</span>
+                                                    <span className="material-icons-round animate-spin text-[16px] text-slate-900 dark:text-white">refresh</span>
                                                 )}
                                             </div>
                                         </div>

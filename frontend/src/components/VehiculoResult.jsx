@@ -123,7 +123,7 @@ export default function VehiculoResult({ datos, tipo, onBack, onDownload }) {
                 <button
                     onClick={onBack}
                     aria-label="Volver"
-                    className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
                 >
                     <span className="material-icons-round text-[20px]">arrow_back</span>
                 </button>
@@ -142,7 +142,7 @@ export default function VehiculoResult({ datos, tipo, onBack, onDownload }) {
 
             {/* Archivos */}
             {archivos.length > 0 && (
-                <div className="mb-4 rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+                <div className="mb-4 rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-3 dark:border-slate-700 dark:bg-slate-800">
                     <p className="mb-2 text-[10px] font-bold uppercase tracking-wide text-slate-400">
                         Documentos ({archivos.length})
                     </p>
@@ -171,7 +171,7 @@ export default function VehiculoResult({ datos, tipo, onBack, onDownload }) {
 
             {/* Campos principales */}
             {campos.length > 0 && (
-                <div className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+                <div className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-white dark:bg-slate-900 dark:border-slate-700 dark:bg-slate-800">
                     <div className="divide-y divide-slate-100 dark:divide-slate-700">
                         {campos.map(([k, v]) => (
                             <div key={k} className="flex items-baseline justify-between gap-3 px-3.5 py-2.5">
@@ -191,7 +191,7 @@ export default function VehiculoResult({ datos, tipo, onBack, onDownload }) {
             {grupos.map((g) => (
                 <div
                     key={g.id}
-                    className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800"
+                    className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-white dark:bg-slate-900 dark:border-slate-700 dark:bg-slate-800"
                 >
                     <div className="flex items-center gap-2 border-b border-slate-100 px-3.5 py-2 dark:border-slate-700">
                         <span className="material-icons-round text-[16px] text-slate-400">{g.icono}</span>

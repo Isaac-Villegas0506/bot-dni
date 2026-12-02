@@ -11,6 +11,7 @@ import SearchOptionModal from '../components/SearchOptionModal';
 import AnnouncementModal from '../components/AnnouncementModal';
 import { ERRORES_CONSULTA } from '../utils/mensajes';
 import HomeModals from './home/HomeModals';
+import RecordPreview from '../components/ui/RecordPreview';
 import { useHomeModals } from './home/useHomeModals';
 
 export default function Home({ darkMode }) {
@@ -193,7 +194,7 @@ export default function Home({ darkMode }) {
                     <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-6">
                         <h2 className="text-2xl font-bold">Resultados ({totalResults})</h2>
                         <div className="flex flex-col md:flex-row gap-3">
-                            <button onClick={handleBack} className="order-1 md:order-2 rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 w-full md:w-auto focus-ring">
+                            <button onClick={handleBack} className="order-1 md:order-2 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 w-full md:w-auto focus-ring">
                                 Nueva búsqueda
                             </button>
                             {downloadUrl && (
@@ -223,8 +224,7 @@ export default function Home({ darkMode }) {
                         {nameResults.map((item, i) => (
                             <div
                                 key={i}
-                                onClick={() => modals.openOptions(item)}
-                                className="bg-white dark:bg-slate-900 p-5 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer hover:border-primary dark:hover:border-primary-dark transition-colors duration-150 flex justify-between items-center group"
+                                className="relative bg-white dark:bg-slate-900 p-5 rounded-lg border border-slate-200 dark:border-slate-800 cursor-pointer hover:border-primary dark:hover:border-primary-dark transition-colors duration-150 flex justify-between items-center group"
                             >
                                 <div>
                                     <p className="font-semibold text-slate-900 dark:text-white">{item.nombre_completo}</p>
@@ -233,6 +233,12 @@ export default function Home({ darkMode }) {
                                 <div className="flex h-11 w-7 shrink-0 items-center justify-end text-slate-400 transition-colors duration-150 group-hover:text-primary dark:text-slate-500 dark:group-hover:text-primary-dark">
                                     <span className="material-icons-round text-xl">chevron_right</span>
                                 </div>
+                            <button
+                              type="button"
+                              onClick={() => modals.openOptions(item)}
+                              aria-label={`Abrir opciones para ${item.nombre_completo}`}
+                              className="absolute inset-0 cursor-pointer rounded-lg focus-ring"
+                            />
                             </div>
                         ))}
                     </div>
@@ -258,39 +264,44 @@ export default function Home({ darkMode }) {
     // ─── Default: Search View ─────────────────────────────────────────────────
     return (
         <>
-            <motion.div key="search" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="w-full flex flex-col items-center">
-                {announcements.length > 0 && (
-                    <AnnouncementModal
-                        announcement={announcements[0]}
-                        onClose={() => dismissAnnouncement(announcements[0].id)}
-                    />
-                )}
+            <motion.div key="search" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="w-full">
+                <div className="grid w-full items-start gap-12 lg:grid-cols-[minmax(0,1fr)_330px] lg:gap-16">
+                    <div className="flex min-w-0 flex-col items-center lg:items-start">
+                        {announcements.length > 0 && (
+                            <AnnouncementModal
+                                announcement={announcements[0]}
+                                onClose={() => dismissAnnouncement(announcements[0].id)}
+                            />
+                        )}
 
-                <SearchBar
-                    searchMode={searchMode}
-                    setSearchMode={setSearchMode}
-                    loading={loading}
-                    searchDni={{ value: dni, onChange: (e) => setDni(e.target.value.replace(/\D/g, '')), handleSubmit: handleDniSubmit, searchType, setSearchType }}
-                    searchName={{ nombres, setNombres, handleSubmit: handleNameSubmit }}
-                    user={user}
-                />
+                        <SearchBar
+                            searchMode={searchMode}
+                            setSearchMode={setSearchMode}
+                            loading={loading}
+                            searchDni={{ value: dni, onChange: (e) => setDni(e.target.value.replace(/\D/g, '')), handleSubmit: handleDniSubmit, searchType, setSearchType }}
+                            searchName={{ nombres, setNombres, handleSubmit: handleNameSubmit }}
+                            user={user}
+                        />
 
-                <div className="mt-8 flex flex-col gap-3 w-full max-w-md sm:flex-row sm:justify-center">
-                    <button
-                        onClick={() => navigate('/creditos')}
-                        className="btn-primary-minimal w-full px-8 py-4 sm:w-auto"
-                    >
-                        <span className="material-icons-round text-xl">stars</span>
-                        <span className="font-bold text-sm sm:text-base">Ganar Créditos Gratis</span>
-                    </button>
+                        <div className="mt-7 flex w-full flex-wrap items-center justify-center gap-x-4 gap-y-1 lg:justify-start">
+                            <button
+                                onClick={() => navigate('/creditos')}
+                                className="flex min-h-11 items-center text-[13px] text-slate-600 underline-offset-4 transition-colors hover:text-slate-900 hover:underline dark:text-slate-400 dark:hover:text-white focus-ring"
+                            >
+                                Ganar créditos gratis
+                            </button>
+                            <span aria-hidden="true" className="hidden h-3 w-px bg-slate-200 sm:block dark:bg-slate-800" />
+                            <button
+                                onClick={openDonation}
+                                className="flex min-h-11 items-center text-[13px] text-slate-600 underline-offset-4 transition-colors hover:text-slate-900 hover:underline dark:text-slate-400 dark:hover:text-white focus-ring"
+                            >
+                                Apoyar con Yape
+                            </button>
+                        </div>
+                        
+                    </div>
 
-                    <button
-                        onClick={openDonation}
-                        className="btn-secondary-minimal w-full px-8 py-4 sm:w-auto"
-                    >
-                        <span className="material-icons-round text-xl">favorite</span>
-                        <span className="font-bold text-sm sm:text-base">Apoyar con Yape</span>
-                    </button>
+                    <RecordPreview />
                 </div>
             </motion.div>
             <HomeModals modals={modals} user={user} darkMode={darkMode} onLoginClick={openWelcomeModal} />

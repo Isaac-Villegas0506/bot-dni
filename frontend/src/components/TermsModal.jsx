@@ -10,81 +10,69 @@ export default function TermsModal() {
     const [checked, setChecked] = useState(false);
 
     useEffect(() => {
-        if (isLoggedIn) {
-            const hasAccepted = localStorage.getItem('terms_accepted');
-            if (!hasAccepted) {
-                const openTimer = setTimeout(() => setIsOpen(true), 0);
-                return () => clearTimeout(openTimer);
-            }
-        }
+        if (!isLoggedIn) return;
+        if (localStorage.getItem('terms_accepted')) return;
+        const openTimer = setTimeout(() => setIsOpen(true), 0);
+        return () => clearTimeout(openTimer);
     }, [isLoggedIn]);
 
     const handleAccept = () => {
-        if (checked) {
-            localStorage.setItem('terms_accepted', 'true');
-            setAccepted(true);
-            setTimeout(() => setIsOpen(false), 500);
-        }
+        if (!checked) return;
+        localStorage.setItem('terms_accepted', 'true');
+        setAccepted(true);
+        setTimeout(() => setIsOpen(false), 500);
     };
 
     return (
-        <Modal isOpen={isOpen} onClose={() => {}} closeOnOverlay={false} size="md" panelClassName="flex flex-col overflow-hidden max-w-md mx-auto rounded-3xl border border-slate-200 dark:border-slate-700/50">
-            {/* Content Container */}
-            <div className="bg-white dark:bg-slate-900 p-6 sm:p-8 flex flex-col items-center">
-                
-                {/* Top Icon & Title */}
-                <div className="w-full flex flex-col items-center mb-5 sm:mb-6">
-                    <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400 mb-3 shadow-sm border border-blue-100 dark:border-blue-500/20">
-                        <span className="material-icons-round text-2xl">gavel</span>
+        <Modal isOpen={isOpen} onClose={() => {}} closeOnOverlay={false} showCloseButton={false} size="sm" ariaLabel="Términos de uso">
+            <div className="p-6 pt-7 sm:p-7">
+                <div className="flex flex-col items-center text-center">
+                    <div className="mb-4 flex size-11 items-center justify-center rounded-2xl bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                        <span className="material-icons-round text-[22px]" aria-hidden="true">gavel</span>
                     </div>
-                    <h2 className="text-xl sm:text-[22px] font-extrabold text-slate-800 dark:text-white text-center">
-                        Términos de Uso
+                    <h2 className="text-[19px] font-semibold tracking-[-0.01em] text-slate-900 dark:text-white">
+                        Términos de uso
                     </h2>
+                    <p className="mt-1 text-[13px] text-slate-500 dark:text-slate-400">
+                        Un último paso antes de continuar.
+                    </p>
                 </div>
 
-                {/* Checkbox Section */}
-                <div className="w-full flex items-start gap-3 mb-6 sm:mb-8 bg-slate-50 dark:bg-slate-800/50 p-4 rounded-2xl border border-slate-100 dark:border-slate-700/50">
-                    <div className="relative flex items-center mt-0.5 shrink-0">
+                <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/40">
+                    <span className="relative mt-0.5 flex shrink-0 items-center">
                         <input
                             type="checkbox"
                             checked={checked}
-                            onChange={(e) => setChecked(e.target.checked)}
-                            className="peer h-5 w-5 sm:h-[22px] sm:w-[22px] cursor-pointer appearance-none rounded-md border-2 border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 transition-all checked:bg-blue-600 checked:border-blue-600 focus:outline-none"
+                            onChange={(event) => setChecked(event.target.checked)}
+                            className="peer size-5 cursor-pointer appearance-none rounded-md border border-slate-300 bg-white transition-colors checked:border-slate-900 checked:bg-slate-900 focus-ring dark:border-slate-600 dark:bg-slate-900 dark:checked:border-white dark:checked:bg-white"
                         />
-                        <span className="material-icons-round absolute text-white opacity-0 peer-checked:opacity-100 transition-opacity pointer-events-none text-base sm:text-lg left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" aria-hidden="true">
-                            check
-                        </span>
-                    </div>
-                    <span className="text-[13px] sm:text-sm text-slate-600 dark:text-slate-300 leading-snug">
+                        <span className="material-icons-round pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-[16px] text-white opacity-0 transition-opacity peer-checked:opacity-100 dark:text-slate-900" aria-hidden="true">check</span>
+                    </span>
+                    <span className="text-[13px] leading-relaxed text-slate-600 dark:text-slate-300">
                         He leído y acepto los{' '}
-                        <Link to="/terminos" onClick={() => setIsOpen(false)} className="font-semibold text-blue-500 hover:text-blue-600 dark:text-blue-400 dark:hover:text-blue-300 underline underline-offset-2 decoration-blue-500/30 hover:decoration-blue-500 transition-all">
-                            Términos y Condiciones
+                        <Link
+                            to="/terminos"
+                            onClick={() => setIsOpen(false)}
+                            className="font-medium text-slate-900 underline decoration-slate-300 underline-offset-2 transition-colors hover:decoration-slate-900 dark:text-white dark:decoration-slate-600 dark:hover:decoration-white"
+                        >
+                            términos y condiciones
                         </Link>
                         .
                     </span>
-                </div>
+                </label>
 
-                {/* Continue Button */}
                 <button
                     onClick={handleAccept}
                     disabled={!checked || accepted}
-                    className={`
-                        w-full py-3 sm:py-3.5 rounded-2xl font-black text-sm uppercase tracking-widest transition-all duration-300
-                        ${checked && !accepted
-                            ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-lg shadow-blue-600/30 active:scale-[0.98]'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 cursor-not-allowed'}
-                    `}
+                    className="mt-5 flex min-h-11 w-full items-center justify-center rounded-xl bg-slate-900 px-4 text-[13px] font-medium text-white transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200 dark:disabled:bg-slate-800 dark:disabled:text-slate-500"
                 >
                     {accepted ? 'Aceptado' : 'Continuar'}
                 </button>
-                
-                {/* Footer brand text */}
-                <div className="mt-4 sm:mt-5 flex items-center gap-2">
-                    <span className="material-icons-round text-slate-300 dark:text-slate-600 text-[14px]">shield</span>
-                    <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 tracking-wider uppercase">
-                        Bot DNI Seguro
-                    </span>
-                </div>
+
+                <p className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                    <span className="material-icons-round text-[13px]" aria-hidden="true">lock</span>
+                    Tus datos se tratan de forma privada
+                </p>
             </div>
         </Modal>
     );

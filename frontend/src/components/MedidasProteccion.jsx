@@ -176,7 +176,7 @@ export default function MedidasProteccion({ datos, onBack, onDownload }) {
                 <button
                     onClick={onBack}
                     aria-label="Volver"
-                    className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
                 >
                     <span className="material-icons-round text-[20px]">arrow_back</span>
                 </button>
@@ -198,7 +198,7 @@ export default function MedidasProteccion({ datos, onBack, onDownload }) {
 
             {/* Resumen */}
             <div className="mb-4 grid grid-cols-2 gap-2">
-                <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+                <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-3 dark:border-slate-700 dark:bg-slate-800">
                     <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
                         Protegida
                     </p>
@@ -211,7 +211,7 @@ export default function MedidasProteccion({ datos, onBack, onDownload }) {
                         </p>
                     )}
                 </div>
-                <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+                <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-3 dark:border-slate-700 dark:bg-slate-800">
                     <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
                         Agresores
                     </p>
@@ -232,7 +232,7 @@ export default function MedidasProteccion({ datos, onBack, onDownload }) {
                     return (
                         <div
                             key={`${medida.numero}-${medida.numero_expediente}`}
-                            className="overflow-hidden rounded-xl border border-slate-200 bg-white transition-shadow hover:shadow-sm dark:border-slate-700 dark:bg-slate-800"
+                            className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:bg-slate-900 transition-shadow hover:shadow-sm dark:border-slate-700 dark:bg-slate-800"
                         >
                             <button
                                 onClick={() => alternar(i)}

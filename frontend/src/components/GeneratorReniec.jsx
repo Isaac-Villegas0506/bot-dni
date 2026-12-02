@@ -21,7 +21,7 @@ const options = [
     id: 'c4_azul',
     title: 'Ficha C4 Azul',
     icon: 'assignment',
-    color: 'bg-indigo-600',
+    color: 'bg-slate-800 dark:bg-slate-700',
     desc: 'Datos completos de Reniec C4',
     helpDesc: 'Permite obtener la ficha C4 oficial emitida por RENIEC con datos actualizados del ciudadano.',
     helpDetails: ['Datos de identidad completos', 'Dirección de domicilio', 'Estado civil y fecha de nacimiento']
@@ -30,7 +30,7 @@ const options = [
     id: 'inscripcion',
     title: 'Ficha de Inscripción',
     icon: 'how_to_reg',
-    color: 'bg-emerald-600',
+    color: 'bg-slate-800 dark:bg-slate-700',
     desc: 'Certificado de Inscripción',
     helpDesc: 'Obtiene el certificado de inscripción oficial registrado en la base de datos nacional.',
     helpDetails: ['Certificado oficial de RENIEC', 'Datos de registro de inscripción', 'Útil para trámites administrativos']
@@ -39,7 +39,7 @@ const options = [
     id: 'virtual_electronico',
     title: 'DNI Electrónico',
     icon: 'contact_page',
-    color: 'bg-purple-600',
+    color: 'bg-slate-800 dark:bg-slate-700',
     desc: 'DNI Virtual Electrónico',
     helpDesc: 'Genera una vista virtual del DNI Electrónico (Anverso y Reverso) basada en los datos de RENIEC.',
     helpDetails: ['Imagen frontal del DNIe', 'Imagen posterior del DNIe', 'Versión electrónica oficial']
@@ -48,7 +48,7 @@ const options = [
     id: 'virtual_azul',
     title: 'DNI Azul',
     icon: 'badge',
-    color: 'bg-blue-600',
+    color: 'bg-slate-800 dark:bg-slate-700',
     desc: 'DNI Azul (Mayores de edad)',
     helpDesc: 'Genera una vista virtual del DNI Azul (Anverso y Reverso) basada en los datos de RENIEC.',
     helpDetails: ['Imagen frontal del DNI', 'Imagen posterior del DNI', 'Solo disponible para mayores de edad']
@@ -57,7 +57,7 @@ const options = [
     id: 'amarillo',
     title: 'DNI Amarillo',
     icon: 'child_care',
-    color: 'bg-amber-500',
+    color: 'bg-slate-800 dark:bg-slate-700',
     desc: 'DNI Amarillo (Menores de edad)',
     helpDesc: 'Genera una vista virtual del DNI Amarillo para menores de edad registrada en el sistema.',
     helpDetails: ['Imagen frontal del DNI Amarillo', 'Imagen posterior del DNI Amarillo', 'Solo disponible para menores de edad']
@@ -445,7 +445,7 @@ export default function GeneratorReniec() {
               option={opt}
               onSelect={handleOptionClick}
               onHelp={openHelp}
-              creditsLabel={`${getCost(opt.id)} Credito${getCost(opt.id) !== 1 ? 's' : ''}`}
+              creditsLabel={`${getCost(opt.id)} crédito${getCost(opt.id) !== 1 ? 's' : ''}`}
               actionLabel="Generar"
             />
           ))}
@@ -463,14 +463,14 @@ export default function GeneratorReniec() {
             {/* Back button (Arrow) */}
             <button
               onClick={handleBackClick}
-              className="absolute top-6 left-6 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
+              className="absolute top-6 left-6 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
               title="Volver"
             >
               <span className="material-icons-round">arrow_back</span>
             </button>
 
             {/* 1. Success Icon */}
-            <div className="w-16 h-16 rounded-full bg-emerald-500 flex items-center justify-center text-white mb-4 shadow-lg shadow-emerald-500/30">
+            <div className="w-16 h-16 rounded-full bg-emerald-600 flex items-center justify-center text-white mb-4 shadow-lg shadow-emerald-500/30">
               <span className="material-icons-round text-4xl">check</span>
             </div>
 
@@ -502,32 +502,40 @@ export default function GeneratorReniec() {
             {/* DNI VIRTUAL (Azul o Amarillo): Image view */}
             {(generatedData.type?.id === 'virtual_azul' || generatedData.type?.id === 'amarillo' || generatedData.type?.id === 'virtual_electronico') ? (
               <div className="w-full flex flex-col gap-4 mb-8">
-                {generatedData.frontal && (
-                  <div
-                    onClick={() => setPreviewImage({ url: getApiUrl(`/api/images/${generatedData.frontal.split('/').pop()}`), label: 'Anverso' })}
-                    className="w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-md cursor-zoom-in hover:opacity-90 transition-opacity active:scale-[0.98]"
-                  >
-                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 px-3 pt-3 pb-1">Anverso</p>
-                    <img
-                      src={getApiUrl(`/api/images/${generatedData.frontal.split('/').pop()}`)}
-                      alt="DNI Anverso"
-                      className="w-full object-contain"
-                    />
-                  </div>
-                )}
-                {generatedData.reverso && (
-                  <div
-                    onClick={() => setPreviewImage({ url: getApiUrl(`/api/images/${generatedData.reverso.split('/').pop()}`), label: 'Reverso' })}
-                    className="w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-md cursor-zoom-in hover:opacity-90 transition-opacity active:scale-[0.98]"
-                  >
-                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 px-3 pt-3 pb-1">Reverso</p>
-                    <img
-                      src={getApiUrl(`/api/images/${generatedData.reverso.split('/').pop()}`)}
-                      alt="DNI Reverso"
-                      className="w-full object-contain"
-                    />
-                  </div>
-                )}
+{generatedData.frontal && (
+<div
+role="button"
+tabIndex={0}
+aria-label="Ampliar anverso del DNI"
+onClick={() => setPreviewImage({ url: getApiUrl(`/api/images/${generatedData.frontal.split('/').pop()}`), label: 'Anverso' })}
+onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setPreviewImage({ url: getApiUrl(`/api/images/${generatedData.frontal.split('/').pop()}`), label: 'Anverso' }); } }}
+className="w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-md cursor-zoom-in focus-ring hover:opacity-90 transition-opacity active:scale-[0.98]"
+>
+<p className="text-xs font-semibold text-slate-500 dark:text-slate-400 px-3 pt-3 pb-1">Anverso</p>
+<img
+src={getApiUrl(`/api/images/${generatedData.frontal.split('/').pop()}`)}
+alt="DNI Anverso"
+className="w-full object-contain"
+/>
+</div>
+) }
+{generatedData.reverso && (
+<div
+role="button"
+tabIndex={0}
+aria-label="Ampliar reverso del DNI"
+onClick={() => setPreviewImage({ url: getApiUrl(`/api/images/${generatedData.reverso.split('/').pop()}`), label: 'Reverso' })}
+onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setPreviewImage({ url: getApiUrl(`/api/images/${generatedData.reverso.split('/').pop()}`), label: 'Reverso' }); } }}
+className="w-full rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-md cursor-zoom-in focus-ring hover:opacity-90 transition-opacity active:scale-[0.98]"
+>
+<p className="text-xs font-semibold text-slate-500 dark:text-slate-400 px-3 pt-3 pb-1">Reverso</p>
+<img
+src={getApiUrl(`/api/images/${generatedData.reverso.split('/').pop()}`)}
+alt="DNI Reverso"
+className="w-full object-contain"
+/>
+</div>
+) }
               </div>
             ) : (
               <>
@@ -541,7 +549,7 @@ export default function GeneratorReniec() {
                     <PdfViewer
                       url={getApiUrl(`/api/static/${generatedData.file_path}`)}
                       height="420px"
-                      className="w-full mt-4 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden shadow-sm bg-white dark:bg-slate-800"
+                      className="w-full mt-4 border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden shadow-sm bg-white dark:bg-slate-900 dark:bg-slate-800"
                     />
                   )
                 )}
@@ -618,7 +626,7 @@ export default function GeneratorReniec() {
                     <h4 className="font-bold text-slate-700 dark:text-slate-300 text-xs">
                       DNI - {previewImage.label}
                     </h4>
-                    <span className="text-[10px] font-black text-blue-500 bg-blue-100 dark:bg-blue-900/30 px-2 py-0.5 rounded-full uppercase">Vista HD</span>
+                    <span className="text-[10px] font-semibold text-blue-500 bg-blue-100 dark:bg-blue-900/30 px-2 py-0.5 rounded-full uppercase">Vista HD</span>
                   </div>
                   <div className="p-2 flex items-center justify-center bg-slate-200 dark:bg-black/40 ">
                     <img

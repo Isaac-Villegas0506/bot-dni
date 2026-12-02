@@ -31,7 +31,7 @@ const OPCIONES = [
         id: 'boleta_informativa',
         title: 'Boleta Informativa',
         icon: 'description',
-        color: 'bg-emerald-600 text-white',
+        color: 'bg-slate-800 dark:bg-slate-700',
         desc: 'Boleta informativa SUNARP del vehículo',
         placeholder: 'Ej: P2G636',
         endpoint: '/api/propiedades/boleta',
@@ -47,7 +47,7 @@ const OPCIONES = [
         id: 'tarjeta_propiedad',
         title: 'Tarjeta de Propiedad',
         icon: 'badge',
-        color: 'bg-sky-600 text-white',
+        color: 'bg-slate-800 dark:bg-slate-700',
         desc: 'Tarjeta de propiedad en imagen (frontal y trasera)',
         placeholder: 'ABC-123',
         endpoint: '/api/propiedades/tarjeta',
@@ -288,7 +288,7 @@ export default function Propiedades() {
                             option={opt}
                             onSelect={abrirOpcion}
                             onHelp={abrirAyuda}
-                            creditsLabel={`${opt.credits} Creditos`}
+                            creditsLabel={`${opt.credits} créditos`}
                         />
                     ))}
                 </motion.div>
@@ -304,7 +304,7 @@ export default function Propiedades() {
                         <button
                             onClick={volver}
                             aria-label="Volver"
-                            className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
+                            className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700"
                         >
                             <span className="material-icons-round text-[20px]">arrow_back</span>
                         </button>
@@ -323,7 +323,7 @@ export default function Propiedades() {
 
                     {/* Datos del vehículo */}
                     {campos.length > 0 && (
-                        <div className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+                        <div className="mb-3 overflow-hidden rounded-xl border border-slate-200 bg-white dark:bg-slate-900 dark:border-slate-700 dark:bg-slate-800">
                             <div className="divide-y divide-slate-100 dark:divide-slate-700">
                                 {campos.map(([k, v]) => (
                                     <div key={k} className="flex items-baseline justify-between gap-3 px-3.5 py-2.5">
@@ -341,7 +341,7 @@ export default function Propiedades() {
 
                     {/* Documentos: PDF o imágenes según la consulta */}
                     {generatedData.archivos.length > 0 && (
-                        <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-700 dark:bg-slate-800">
+                        <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-3 dark:border-slate-700 dark:bg-slate-800">
                             {esImagen(generatedData.archivos[0]) ? (
                                 <div className="space-y-3">
                                     {generatedData.archivos.map((ruta, i) => (

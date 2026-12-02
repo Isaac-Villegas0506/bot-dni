@@ -117,6 +117,14 @@ def a_jpeg(content: bytes) -> tuple[bytes, str]:
     return salida.getvalue(), "jpg"
 
 
+def miniatura_jpeg(content: bytes, max_size: int = 480, quality: int = 82) -> bytes:
+    """Genera una miniatura JPEG para listados administrativos."""
+    imagen = _abrir(content)
+    imagen.thumbnail((max_size, max_size), Image.LANCZOS)
+    salida = io.BytesIO()
+    imagen.save(salida, format="JPEG", quality=quality, optimize=True)
+    return salida.getvalue()
+
 def a_avif_y_jpeg(content: bytes) -> tuple[tuple[bytes, str], tuple[bytes, str] | None]:
     """
     Devuelve (principal, respaldo).

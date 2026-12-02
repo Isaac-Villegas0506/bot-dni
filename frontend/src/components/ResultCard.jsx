@@ -476,7 +476,7 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                             <button
                                 onClick={handleDownloadC4}
                                 disabled={c4Loading}
-                                className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 text-sm font-bold text-amber-800 shadow-sm transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-amber-800 dark:bg-amber-950/25 dark:text-amber-300 dark:hover:bg-amber-950/40 md:px-5"
+                                className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-amber-300 bg-white px-3 text-[13px] font-medium text-slate-700 shadow-none transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 md:px-5"
                             >
                                 {c4Loading ? (
                                     <span>Generando...</span>
@@ -519,7 +519,7 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                     <div className="flex flex-wrap items-center gap-2">
                         <button
                             onClick={handleDownloadPDF}
-                            className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 focus-ring dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 sm:flex-none md:px-5"
+                            className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white dark:bg-slate-900 px-3 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 focus-ring dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 sm:flex-none md:px-5"
                         >
                             <span className="material-icons-round text-lg">picture_as_pdf</span>
                             <span className="hidden sm:inline">Descargar PDF</span>
@@ -528,7 +528,7 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
 
                         <button
                             onClick={handleShare}
-                            className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 focus-ring dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 sm:flex-none md:px-5"
+                            className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white dark:bg-slate-900 px-3 text-sm font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-50 focus-ring dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 sm:flex-none md:px-5"
                         >
                             <span className="material-icons-round text-lg">share</span>
                             <span className="hidden sm:inline">Compartir</span>
@@ -537,7 +537,7 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                     </div>
                 </div>
 
-                <div className="bg-white dark:bg-slate-900 rounded-lg p-6 md:p-8 shadow-sm border border-slate-200 dark:border-slate-800 relative overflow-hidden transition-colors duration-300">
+                <div className="bg-white dark:bg-slate-900 rounded-xl p-6 md:p-8 shadow-sm border border-slate-200 dark:border-slate-800 relative overflow-hidden transition-colors duration-300">
                     <div className="flex flex-col md:flex-row md:items-start md:gap-8">
                         <div className="flex justify-center md:justify-start mb-6 md:mb-0">
                         <div
@@ -546,7 +546,7 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                                 role={result.imagen_url ? 'button' : undefined}
                                 tabIndex={result.imagen_url ? 0 : undefined}
                                 aria-label={result.imagen_url ? 'Ver foto ampliada' : undefined}
-                                className={`relative group rounded-lg overflow-hidden shadow-sm border border-slate-200 dark:border-slate-700 h-32 w-32 md:h-48 md:w-48 shrink-0 bg-slate-100 dark:bg-slate-800 ${result.imagen_url ? 'cursor-pointer hover:border-primary dark:hover:border-primary-dark transition-colors duration-300' : ''}`}
+                                className={`relative group rounded-xl overflow-hidden shadow-sm border border-slate-200 dark:border-slate-700 h-32 w-32 md:h-48 md:w-48 shrink-0 bg-slate-100 dark:bg-slate-800 ${result.imagen_url ? 'cursor-pointer hover:border-slate-300 dark:hover:border-slate-600 transition-colors duration-300' : ''}`}
                             >
                                 {result.imagen_url ? (
                                     <>
@@ -558,7 +558,7 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                                         <div className="absolute inset-0 bg-black/0 transition-colors group-hover:bg-black/20" />
                                     </>
                                 ) : (
-                                    <div className="w-full h-full flex items-center justify-center bg-primary text-white text-5xl font-bold">
+                                    <div className="w-full h-full flex items-center justify-center bg-slate-900 text-white dark:bg-slate-700 text-5xl font-medium">
                                         {initials}
                                     </div>
                                 )}
@@ -566,10 +566,10 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                         </div>
 
                         <div className="flex-1 text-center md:text-left pt-2">
-                            <h2 className="text-2xl md:text-4xl font-bold text-slate-900 dark:text-white leading-tight mb-2 tracking-tight uppercase">
+                            <h2 className="text-[28px] md:text-[38px] font-medium text-slate-900 dark:text-white leading-[1.1] mb-1 tracking-[-0.03em]">
                                 {result.nombres}
                             </h2>
-                            <p className="text-lg md:text-2xl font-semibold text-slate-600 dark:text-slate-300 mb-6 uppercase">
+                            <p className="text-[16px] md:text-[20px] font-medium text-slate-500 dark:text-slate-400 mb-6 tracking-[-0.01em]">
                                 {result.apellidos}
                             </p>
 
@@ -581,10 +581,10 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                                 <div className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800/60">
                                     <p className="mb-1 text-xs font-semibold text-slate-500 dark:text-slate-400">DNI</p>
                                     <div className="flex items-center gap-1.5">
-                                        <p className="font-mono font-bold text-primary dark:text-primary-dark text-base md:text-xl">{result.documento}</p>
+                                        <p className="font-mono font-bold text-slate-900 dark:text-white text-base md:text-xl">{result.documento}</p>
                                         <button
                                             onClick={() => handleCopyDNI(result.documento)}
-                                            className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition-[color,transform] hover:text-primary active:scale-90 dark:hover:text-primary-dark"
+                                            className="-mr-1.5 flex h-9 w-9 items-center justify-center rounded-xl text-slate-400 transition-[color,transform] hover:text-slate-900 dark:text-white active:scale-90 dark:hover:text-slate-900 dark:text-white-dark"
                                             aria-label="Copiar DNI"
                                             title="Copiar DNI"
                                         >
@@ -602,7 +602,7 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                 </div>
 
                 {searchType === 'premium' && hasBiometria && (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-white dark:bg-slate-900 rounded-lg p-5 md:p-6 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-white dark:bg-slate-900 rounded-xl p-5 md:p-6 border border-slate-200 dark:border-slate-800 shadow-sm relative overflow-hidden">
                         <div className="md:col-span-2 flex items-center justify-between mb-2">
                             <div className="flex items-center gap-3">
                                 <div>
@@ -636,10 +636,10 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                 )}
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="bg-white dark:bg-slate-900 rounded-lg p-5 md:p-6 shadow-sm border border-gray-200 dark:border-gray-800 transition-colors duration-300 h-full">
+                    <div className="bg-white dark:bg-slate-900 rounded-xl p-5 md:p-6 shadow-sm border border-gray-200 dark:border-gray-800 transition-colors duration-300 h-full">
                         <div className="flex items-center space-x-3 mb-6 border-b border-gray-100 dark:border-gray-800 pb-3">
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 dark:bg-primary-dark/15">
-                                <span className="material-icons-round text-primary dark:text-primary-dark text-2xl">face</span>
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800">
+                                <span className="material-icons-round text-slate-900 dark:text-white text-2xl">face</span>
                             </div>
                             <h3 className="font-bold text-slate-900 dark:text-white text-lg">Datos Personales</h3>
                         </div>
@@ -705,31 +705,33 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                                             <div className="flex items-center justify-between mb-2">
                                                 <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Padre</p>
                                                 {result.dni_padre && (
-                                                    <span 
+                                                    <button type="button" 
                                                         onClick={() => handleCopyDNI(result.dni_padre)}
-                                                        className="cursor-pointer hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors text-[10px] font-mono bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-md"
+                                                        className="inline-flex min-h-6 items-center rounded-md bg-slate-200 px-2 py-0.5 font-mono text-[10px] text-slate-600 transition-colors hover:bg-slate-300 focus-ring dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600"
                                                         title="Copiar DNI"
+                                                        aria-label="Copiar DNI del padre"
                                                     >
                                                         DNI: {result.dni_padre}
-                                                    </span>
+                                                    </button>
                                                 )}
                                             </div>
-                                            <p className="font-bold text-slate-800 dark:text-slate-200 text-sm md:text-base uppercase">{result.padre || 'No registrada'}</p>
+                                            <p className="text-[14px] font-medium text-slate-900 dark:text-white">{result.padre || 'No registrada'}</p>
                                         </div>
                                         <div className="bg-slate-50 dark:bg-slate-800/60 p-4 rounded-xl border border-slate-200 dark:border-slate-700">
                                             <div className="flex items-center justify-between mb-2">
                                                 <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Madre</p>
                                                 {result.dni_madre && (
-                                                    <span 
+                                                    <button type="button" 
                                                         onClick={() => handleCopyDNI(result.dni_madre)}
-                                                        className="cursor-pointer hover:bg-slate-300 dark:hover:bg-slate-600 transition-colors text-[10px] font-mono bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 px-2 py-0.5 rounded-md"
+                                                        className="inline-flex min-h-6 items-center rounded-md bg-slate-200 px-2 py-0.5 font-mono text-[10px] text-slate-600 transition-colors hover:bg-slate-300 focus-ring dark:bg-slate-700 dark:text-slate-300 dark:hover:bg-slate-600"
                                                         title="Copiar DNI"
+                                                        aria-label="Copiar DNI de la madre"
                                                     >
                                                         DNI: {result.dni_madre}
-                                                    </span>
+                                                    </button>
                                                 )}
                                             </div>
-                                            <p className="font-bold text-slate-800 dark:text-slate-200 text-sm md:text-base uppercase">{result.madre || 'No registrada'}</p>
+                                            <p className="text-[14px] font-medium text-slate-900 dark:text-white">{result.madre || 'No registrada'}</p>
                                         </div>
                                     </div>
                                 </div>
@@ -737,10 +739,10 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                         </div>
                     </div>
 
-                    <div className="bg-white dark:bg-slate-900 rounded-lg p-5 md:p-6 shadow-sm border border-gray-200 dark:border-gray-800 transition-colors duration-300 h-full flex flex-col">
+                    <div className="bg-white dark:bg-slate-900 rounded-xl p-5 md:p-6 shadow-sm border border-gray-200 dark:border-gray-800 transition-colors duration-300 h-full flex flex-col">
                         <div className="flex items-center space-x-3 mb-6 border-b border-gray-100 dark:border-gray-800 pb-3">
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 dark:bg-primary-dark/15">
-                                <span className="material-icons-round text-primary dark:text-primary-dark text-2xl">home</span>
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800">
+                                <span className="material-icons-round text-slate-900 dark:text-white text-2xl">home</span>
                             </div>
                             <h3 className="font-bold text-slate-900 dark:text-white text-lg">Domicilio</h3>
                         </div>
@@ -754,8 +756,8 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                             </div>
                             <div className="flex flex-col">
                                 <p className="mb-2 text-xs font-semibold text-slate-500 dark:text-slate-400">Dirección completa</p>
-                                <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 transition-colors hover:bg-primary/5 dark:border-slate-700/50 dark:bg-slate-800/40 dark:hover:bg-primary-dark/10">
-                                    <span className="material-icons-round mt-0.5 shrink-0 text-red-500">place</span>
+                                <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 transition-colors hover:bg-slate-900/5 dark:border-slate-700/50 dark:bg-slate-800/40 dark:hover:bg-slate-900-dark/10">
+                                    <span className="material-icons-round mt-0.5 shrink-0 text-red-600 dark:text-red-400">place</span>
                                     <p className="font-semibold leading-relaxed text-slate-800 dark:text-slate-200 text-sm md:text-base">
                                         {result.direccion || 'No registrada'}
                                     </p>
@@ -765,10 +767,10 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                     </div>
 
                     {searchType === 'premium' && hasRegistro && (
-                        <div className="md:col-span-2 bg-white dark:bg-slate-900 rounded-lg p-5 md:p-6 shadow-sm border border-gray-200 dark:border-gray-800 transition-colors duration-300">
+                        <div className="md:col-span-2 bg-white dark:bg-slate-900 rounded-xl p-5 md:p-6 shadow-sm border border-gray-200 dark:border-gray-800 transition-colors duration-300">
                             <div className="flex items-center space-x-3 mb-6 border-b border-gray-100 dark:border-gray-800 pb-3">
-                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 dark:bg-primary-dark/15">
-                                    <span className="material-icons-round text-primary dark:text-primary-dark text-2xl">description</span>
+                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800">
+                                    <span className="material-icons-round text-slate-900 dark:text-white text-2xl">description</span>
                                 </div>
                                 <h3 className="font-bold text-slate-900 dark:text-white text-lg">Información de Registro</h3>
                             </div>
@@ -788,7 +790,7 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                                 {hasValue(result.fecha_caducidad) && (
                                     <div>
                                         <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">Caducidad</p>
-                                        <p className="font-semibold text-slate-800 dark:text-slate-200 text-sm md:text-base text-red-500 dark:text-red-400">{result.fecha_caducidad}</p>
+                                        <p className="font-semibold text-slate-800 dark:text-slate-200 text-sm md:text-base text-slate-900 dark:text-white">{result.fecha_caducidad}</p>
                                     </div>
                                 )}
                                 {hasValue(result.restriccion) && (
@@ -803,10 +805,10 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                 </div>
 
                 {(result.ubigeo_reniec || result.ubigeo_sunat || result.ubigeo_inei) && (
-                    <div className="bg-white dark:bg-slate-900 rounded-lg p-6 shadow-sm border border-gray-200 dark:border-gray-800 transition-colors duration-300">
+                    <div className="bg-white dark:bg-slate-900 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-800 transition-colors duration-300">
                         <div className="flex items-center space-x-3 mb-6 border-b border-gray-100 dark:border-gray-800 pb-3">
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 dark:bg-emerald-900/30">
-                                <span className="material-icons-round text-emerald-600 dark:text-emerald-400 text-2xl">map</span>
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-900/30">
+                                <span className="material-icons-round text-slate-500 dark:text-slate-400 text-2xl">map</span>
                             </div>
                             <h3 className="font-bold text-slate-900 dark:text-white text-lg">Ubigeos</h3>
                         </div>
@@ -837,11 +839,11 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                     <button
                         type="button"
                         onClick={onOpenDonation}
-                        className="group flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-lg transition-colors duration-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 shadow-sm hover:shadow-md"
-                        style={{ border: '1.5px solid transparent', backgroundClip: 'padding-box', boxShadow: '0 0 0 1.5px #d946ef40, 0 2px 8px rgba(168,85,247,0.12)' }}
+                        className="group flex min-h-10 items-center gap-2 rounded-full border border-slate-200 bg-white px-4 text-[12px] font-medium text-slate-600 transition-colors hover:bg-slate-50 focus-ring dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+                        
                     >
-                        <span className="material-icons-round text-purple-500 text-lg group-hover:scale-110 transition-transform" aria-hidden="true">favorite</span>
-                        <span className="text-sm font-bold text-slate-600 dark:text-slate-300">Apoya el proyecto con Yape</span>
+                        <span className="material-icons-round text-[16px] text-slate-400 dark:text-slate-500" aria-hidden="true">favorite</span>
+                        <span>Apoya el proyecto con Yape</span>
                     </button>
                 </div>
 
@@ -863,29 +865,28 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0 }}
-                            className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-950/70 backdrop-blur-md px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] no-print"
+                            className="fixed inset-0 z-[99999] flex items-center justify-center bg-slate-950/80 px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] no-print"
                             onClick={() => setPreviewData(null)}
                         >
                             <motion.div
-                                initial={{ scale: 0.9, opacity: 0 }}
+                                initial={{ scale: 0.98, opacity: 0 }}
                                 animate={{ scale: 1, opacity: 1 }}
-                                exit={{ scale: 0.9, opacity: 0 }}
-                                transition={{ type: 'spring', damping: 25, stiffness: 300 }}
-                                className="relative max-w-5xl max-h-full w-auto h-auto flex flex-col items-center justify-center"
+                                exit={{ scale: 0.98, opacity: 0 }}
+                                transition={{ duration: 0.2, ease: [0.4, 0, 0.2, 1] }}
+                                className="relative flex max-h-full w-auto flex-col items-center justify-center"
                                 onClick={(e) => e.stopPropagation()}
                             >
-                                <div className="absolute -top-12 right-0 flex items-center gap-3">
+                                <div className="absolute -top-12 right-0 flex items-center gap-2">
                                     <button
                                         type="button"
                                         onClick={(e) => {
                                             e.stopPropagation();
                                             handleDownloadImage(previewData.url, previewData.filename);
                                         }}
-                                        className="min-w-[44px] min-h-[44px] bg-white/20 hover:bg-primary text-white rounded-full transition-[background-color,transform] backdrop-blur-md border border-white/20 active:scale-90 shadow-lg flex items-center justify-center"
+                                        className="flex size-11 items-center justify-center rounded-full border border-white/10 bg-slate-900/60 text-white transition-colors hover:bg-slate-900 focus-ring"
                                         aria-label="Descargar imagen"
-                                        title="Descargar Imagen"
                                     >
-                                        <span className="material-icons-round text-2xl">download</span>
+                                        <span className="material-icons-round text-[20px]">download</span>
                                     </button>
                                     <button
                                         type="button"
@@ -893,17 +894,16 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
                                             e.stopPropagation();
                                             setPreviewData(null);
                                         }}
-                                        className="min-w-[44px] min-h-[44px] bg-white/20 hover:bg-red-500 text-white rounded-full transition-[background-color,transform] backdrop-blur-md border border-white/20 active:scale-90 shadow-lg flex items-center justify-center"
+                                        className="flex size-11 items-center justify-center rounded-full border border-white/10 bg-slate-900/60 text-white transition-colors hover:bg-slate-900 focus-ring"
                                         aria-label="Cerrar vista previa"
-                                        title="Cerrar"
                                     >
-                                        <span className="material-icons-round text-2xl">close</span>
+                                        <span className="material-icons-round text-[20px]">close</span>
                                     </button>
                                 </div>
                                 <img
                                     src={getApiUrl(previewData.url)}
-                                    alt="Vista Previa"
-                                    className="max-w-full max-h-[85dvh] object-contain rounded-xl shadow-2xl border border-white/10"
+                                    alt="Vista previa"
+                                    className="max-h-[85dvh] max-w-full rounded-xl border border-white/10 object-contain"
                                 />
                             </motion.div>
                         </motion.div>
@@ -917,7 +917,7 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
 
 function LocationBox({ label, value }) {
     return (
-        <div className="bg-slate-50 dark:bg-slate-800/60 rounded-lg p-3 border border-slate-200 dark:border-slate-700/50 hover:border-primary dark:hover:border-primary-dark transition-colors">
+        <div className="bg-slate-50 dark:bg-slate-800/60 rounded-xl p-3 border border-slate-200 dark:border-slate-700/50 hover:border-slate-300 dark:hover:border-slate-600 transition-colors">
             <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">{label}</p>
             <p className="text-xs md:text-sm font-bold text-slate-900 dark:text-white truncate" title={value}>{value || '-'}</p>
         </div>

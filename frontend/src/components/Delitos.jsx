@@ -133,7 +133,7 @@ export default function Delitos() {
       id: 'antper',
       title: 'Antecedentes Global',
       icon: 'gavel',
-      color: 'bg-indigo-800',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Antecedentes totales de una persona',
       credits: getCost('antper', 1),
       placeholder: 'Ej: 10001088',
@@ -148,7 +148,7 @@ export default function Delitos() {
       id: 'dni',
       title: 'Denuncias por DNI',
       icon: 'badge',
-      color: 'bg-red-800',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Historial de denuncias registradas por DNI',
       credits: getCost('dni', 2),
       placeholder: 'Ej: 72345678',
@@ -163,7 +163,7 @@ export default function Delitos() {
       id: 'placa',
       title: 'Denuncias por Placa',
       icon: 'directions_car',
-      color: 'bg-orange-800',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Denuncias y reportes asociados al vehículo',
       credits: getCost('placa', 2),
       placeholder: 'Ej: ABC123',
@@ -178,7 +178,7 @@ export default function Delitos() {
       id: 'medidas',
       title: 'Medidas de Protección',
       icon: 'shield',
-      color: 'bg-violet-800',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Medidas de protección judicial registradas en SIDPOL',
       credits: getCost('medidas', 2),
       placeholder: 'Ej: 74733022',
@@ -195,7 +195,7 @@ export default function Delitos() {
       id: 'requisitorias',
       title: 'Requisitorias PNP',
       icon: 'gavel',
-      color: 'bg-red-900',
+      color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Verifica si una persona tiene requisitoria vigente',
       credits: getCost('requisitorias', 2),
       placeholder: 'Ej: 41018827',
@@ -441,7 +441,7 @@ export default function Delitos() {
               option={opt}
               onSelect={handleOptionClick}
               onHelp={openHelp}
-              creditsLabel={`${opt.credits} Creditos`}
+              creditsLabel={`${opt.credits} créditos`}
               badge={opt.isNew ? 'Nuevo' : undefined}
             />
           ))}
@@ -465,7 +465,7 @@ export default function Delitos() {
               {/* Back button (Arrow) */}
               <button
                 onClick={handleBackClick}
-                className="self-start mb-4 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
+                className="self-start mb-4 flex min-h-[44px] min-w-[44px] items-center justify-center shrink-0 rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:hover:text-white"
                 title="Volver"
               >
                 <span className="material-icons-round text-[20px]">arrow_back</span>
@@ -521,13 +521,13 @@ export default function Delitos() {
               <div className="flex items-center justify-between mb-8 pb-6 border-b border-slate-200 dark:border-slate-800">
                 <button
                   onClick={handleBackClick}
-                  className="min-h-[44px] rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 flex items-center justify-center gap-2"
+                  className="min-h-[44px] rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 flex items-center justify-center gap-2"
                 >
                   <span className="material-icons-round text-slate-400 text-[18px]">arrow_back</span>
                   <span>Regresar</span>
                 </button>
-                <h2 className="hidden sm:flex text-xl font-black text-slate-800 dark:text-white items-center gap-2">
-                  <span className="material-icons-round text-green-500">check_circle</span>
+                <h2 className="hidden sm:flex text-xl font-semibold text-slate-800 dark:text-white items-center gap-2">
+                  <span className="material-icons-round text-emerald-600 dark:text-emerald-400">check_circle</span>
                   Resultados de Búsqueda
                 </h2>
               </div>

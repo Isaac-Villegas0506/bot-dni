@@ -62,7 +62,7 @@ export default function ListaMedicamentos({ valor, onChange }) {
             {filas.map((fila, i) => (
                 <div
                     key={i}
-                    className="rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-800/60"
+                    className="rounded-lg border border-slate-200 bg-white dark:bg-slate-900 p-2.5 dark:border-slate-700 dark:bg-slate-800/60"
                 >
                     <div className="mb-1.5 flex items-center justify-between">
                         <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
