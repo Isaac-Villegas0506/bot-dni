@@ -19,9 +19,10 @@ export const ERRORES_RED = {
         'No pudimos conectar con el servidor. ' +
         'Revisa tu conexión a internet y vuelve a intentarlo.',
     cancelado: 'Cancelaste la consulta.',
-    generico:
-        'Algo salió mal y no pudimos completar la consulta. ' +
-        'Vuelve a intentarlo; si sigue pasando, espera unos minutos.',
+     generico:
+    'La consulta no llegó a completarse. ' +
+    'Revisa tu conexión y vuelve a intentarlo; si el servidor alcanzó a responder, ' +
+    'el resultado se recuperará sin cobrar dos veces.',
 };
 
 /** Errores por tipo de consulta. */

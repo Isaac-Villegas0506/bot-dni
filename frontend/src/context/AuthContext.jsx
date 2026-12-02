@@ -23,13 +23,13 @@ export function AuthProvider({ children }) {
     // y la acción solicitada se ejecuta automáticamente.
     const pendingActionRef = useRef(null);
 
-    const logout = useCallback(() => {
+    const logout = useCallback((options = {}) => {
         setUser(null);
         setIsLoggedIn(false);
         setToken(null);
         localStorage.removeItem('token');
         localStorage.removeItem('user');
-        navigate('/');
+ if (options.redirect !== false) navigate('/');
     }, [navigate]);
 
     // On mount: validate stored token
@@ -69,7 +69,9 @@ export function AuthProvider({ children }) {
             })
             .catch((e) => {
                 if (e?.revocada) {
-                    logout();
+ // Dejamos que RequireAuth muestre el aviso de la ruta y abra el
+ // modal; no expulsamos al usuario al inicio perdiendo el contexto.
+ logout({ redirect: false });
                     return;
                 }
                 // Fallo temporal: se mantiene el token guardado y se restaura

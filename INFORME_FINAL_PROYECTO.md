@@ -1,11 +1,11 @@
 # Informe final del proyecto — Fase 3
 
 **Proyecto:** Bot DNI / Consulta Reniec  
-**Fecha de auditoría:** 2 de diciembre de 2026 (Fase 3); corrección y verificación de comprobantes: 2 de diciembre de 2026  
+**Fecha de auditoría:** 2 de diciembre de 2026 (Fase 3); corrección de comprobantes y fase adicional de auditoría funcional: 2 de diciembre de 2026
 **Alcance:** frontend React/Vite, revisión de código, build de producción, navegador real Chromium, axe-core y auditoría de dependencias.  
 **Backend:** disponible en la verificación final posterior (`127.0.0.1:8000`, FastAPI + PostgreSQL). Durante la Fase 3 original estuvo caído (502), por lo que las conclusiones de esa fase se conservan como históricas y el anexo K las actualiza para el flujo de compra y comprobantes.
 
-> **Veredicto corto:** el frontend queda aprobado con reservas en calidad visual, responsive, accesibilidad automatizada, build y PWA local. El flujo concreto de compra de créditos, comprobante privado y revisión administrativa sí quedó verificado de extremo a extremo en el anexo K. El resto del sistema no se declara aprobado sin repetir sus flujos con servicios reales.
+> **Veredicto corto:** el frontend queda aprobado con reservas en calidad visual, responsive, accesibilidad automatizada, build y PWA local. La compra de créditos, el comprobante privado, la aprobación/rechazo manual, el aviso al administrador, la autenticación, la recuperación de consultas y los iconos del panel se verificaron en el anexo K y en la fase adicional L. El resto de servicios externos no se declara aprobado sin repetir cada consulta real.
 
 ---
 
@@ -23,7 +23,7 @@ La Fase 3 se ejecutó sobre el código real, no sobre las afirmaciones de los ha
 | PWA local | ✅ Instalable, sin errores de instalación | Manifest válido, service worker activo, `Page.getInstallabilityErrors` vacío |
 | Seguridad de dependencias | ⚠️ 8 vulnerabilidades residuales | 4 high y 4 moderate, con origen transitivo en Firebase/gRPC y Workbox |
 | Rendimiento | ⚠️ Aceptable en local, main bundle alto | FCP 300 ms / LCP 500 ms sin throttling; main 783.13 kB tras retirar Firebase Analytics sin uso |
-| Funcionalidad real | ⚠️ Parcial verificada | Compra/comprobante/admin probados con backend real; login, consultas, PDFs y pagos reales siguen fuera de esta prueba |
+| Funcionalidad real | ⚠️ Crítica verificada, resto parcial | Compra, comprobante, notificación, aprobación/rechazo, auth, guards y recuperación probados con backend real; proveedores de consultas, PDFs y pagos reales siguen fuera de esta prueba (anexo L) |
 
 **Entorno de prueba:** Windows, Node.js v24.11.1, npm 11.6.2, Chromium controlado por CDP en el puerto 9333, axe-core local y preview de producción en `http://localhost:4173`. Durante la Fase 3 el backend FastAPI no respondió; en la verificación posterior de comprobantes se usó FastAPI + PostgreSQL reales en `127.0.0.1:8000`. Los 502 de la Fase 3 fueron de entorno, no una regresión del frontend.
 
@@ -436,7 +436,7 @@ La compra de prueba no movió dinero ni otorgó créditos y fue eliminada. La co
 ### Trazabilidad de las verificaciones principales
 
 - `cd frontend && npm run build` → exit 0; main 783.13 kB (251.51 kB gzip); 56 entradas de precache; advertencia de chunk principal.
-- `cd backend && python -m pytest tests/unit -q` → **141 passed**, incluidas 6 pruebas de comprobantes.
+- `cd backend && python -m pytest tests/unit -q` → **141 passed** en la corrección K; al cierre de la fase adicional, **152 passed** (ver L.7).
 - `cd frontend && npm run lint` → exit 0.
 - `cd frontend && npm audit` → 8 vulnerabilidades (4 high, 4 moderate); `--omit=dev` → 4 high.
 - API real: 401 anónimo, 403 usuario normal, 200 admin, 404 comprobante ausente; URL pública antigua 404.
@@ -444,3 +444,174 @@ La compra de prueba no movió dinero ni otorgó créditos y fue eliminada. La co
 - Revisión de código de `Home`, `SearchBar`, `Header`, `Sidebar`, `MobileNav`, `Modal`, `ResultCard`, `CreditShop`, `GeneratorReniec`, `TelefonoDNI`, `Facial`, `UploadGuidelinesModal`, `PromoModal`, `AdminDashboard` y rutas.
 
 *Informe generado como cierre de la Fase 3 y actualizado con la corrección de comprobantes. Las cifras de rendimiento son mediciones locales y se presentan con sus condiciones; no sustituyen datos de campo.*
+
+---
+
+## L. Fase adicional — notificaciones, autenticación, recuperación y auditoría funcional
+
+Esta sección cierra la fase solicitada después de la corrección de comprobantes. Se ejecutó con FastAPI, PostgreSQL y el preview de producción locales, sobre datos de prueba creados y eliminados al final. Las conclusiones de las secciones A–K se conservan como registro histórico; para el estado final manda esta sección.
+
+### L.1 Resultado ejecutivo
+
+| Área | Resultado | Evidencia |
+|---|---|---|
+| Compra de créditos | ✅ Pasa | 6 compras de prueba (50–55) creadas por API y por la UI; quedaron pendientes sin acreditar créditos |
+| Aviso al administrador | ⚠️ Implementado y encolado; entrega real no confirmada | Asunto exacto y cuerpo probados; 3 destinatarios por compra; Brevo respondió 403 |
+| Aprobación manual | ✅ Pasa | Transacción con bloqueo; dos aprobaciones simultáneas dieron 200 y 409; +5 una sola vez |
+| Rechazo | ✅ Pasa | Motivo guardado, compra conservada, cero créditos, notificación al usuario |
+| Comprobantes privados | ✅ Pasa | 401 anónimo, 403 usuario normal, 200 admin; sin URL pública |
+| Autenticación y guards | ✅ Pasa | Rutas privadas sin contenido sensible; sesión vencida conserva la ruta y abre el modal |
+| Etiquetas gratis/requiere sesión | ✅ Pasa | Home, sidebar y menú móvil distinguen servicios libres y bloqueados |
+| Consultas interrumpidas | ✅ Pasa en pruebas de componente | 5 pruebas del middleware; UUID persistente, 202, 409, aislamiento por usuario y recuperación sin recobro |
+| Iconos del admin | ✅ Pasa | Contraste medido en claro y oscuro; opacidad 1; etiquetas accesibles; overlay del comprobante legible |
+| Errores específicos | ✅ Pasa en los flujos probados | DNI incompleto, comprobante inválido/ausente, compra no encontrada, sesión vencida y consulta pendiente |
+| Build y lint | ✅ Pasa | `npm run lint` y `npm run build`, exit 0 |
+| Suite backend | ✅ Pasa | 152 pruebas, 4 avisos de deprecación |
+| Dependencias | ⚠️ 8 residuales | 4 high y 4 moderate, sin cambios forzados |
+
+### L.2 Cambios implementados
+
+| Área | Cambio | Archivos principales |
+|---|---|---|
+| Notificación de compra | Outbox persistente por compra y destinatario, clave única, reintentos con backoff y registro del error. El asunto es exactamente «Nueva solicitud de pago pendiente de verificación». Incluye usuario, correo, paquete, créditos, monto, método, fecha, estado, ID de transacción y enlace al panel. | `backend/main.py`, `backend/database.py`, `backend/email_utils.py`, `backend/email_outbox.py` |
+| Destinatarios | Se usan los administradores de la base más `ADMIN_NOTIFICATION_EMAILS`, sin duplicar correos. Si no hay destinatarios, la compra sigue pendiente y no se bloquea. | `backend/main.py`, `backend/.env.example` |
+| Aprobación exacta | `approve_purchase` bloquea la fila, exige estado `pending`, acredita y actualiza en una transacción; un segundo intento devuelve 409. Se guarda revisor y fecha. | `backend/database.py`, `backend/main.py` |
+| Rechazo | Se conserva la compra, se guarda el motivo, el revisor y la fecha; no se acredita nada y se notifica al usuario. | `backend/database.py`, `backend/main.py` |
+| Autenticación | `RequireAuth` y `RequireAdmin` muestran un aviso y abren el modal sin montar el contenido privado. Una sesión revocada ya no expulsa al inicio: mantiene la ruta y deja que el guard explique el requisito. | `frontend/src/router/ProtectedRoute.jsx`, `frontend/src/context/AuthContext.jsx`, `frontend/src/App.jsx` |
+| Servicios gratis | La búsqueda básica por DNI y por nombre se rotulan «Gratis»; los servicios con candado dicen «Requiere iniciar sesión» y abren el login sin navegar. | `frontend/src/components/SearchBar.jsx`, `Sidebar.jsx`, `MobileNav.jsx` |
+| Recuperación móvil | UUID del navegador en `X-Query-Id`, tabla `query_operations`, middleware con `asyncio.shield`, `GET /api/query-status/{query_id}` y polling 202 en el cliente. El mismo formulario reutiliza el UUID y no vuelve a ejecutar la consulta. | `backend/query_recovery.py`, `backend/database.py`, `backend/main.py`, `frontend/src/utils/api.js` |
+| Fallos de consulta | Un 5xx se marca como fallido, no como resultado definitivo; el cliente descarta el UUID para permitir un intento nuevo. Un 401/403 se elimina para reintentar tras iniciar sesión. | `backend/query_recovery.py`, `frontend/src/utils/api.js` |
+| Privacidad de consultas | El resultado se guarda hasta 24 horas y solo lo recupera el mismo usuario autenticado; un UUID ajeno responde 404. Las filas antiguas se purgan al iniciar otra operación. | `backend/query_recovery.py`, `backend/database.py` |
+| Comprobantes | Validación cliente de tipo y tamaño (5 MiB), mensaje específico, limpieza del input y liberación de object URLs. El backend normaliza, limita y guarda bytes privados. | `frontend/src/components/CreditShop.jsx`, `backend/main.py`, `backend/image_convert.py` |
+| Iconos del admin | Se corrigieron color y opacidad de búsqueda, iniciales e iconos de acción; se añadieron nombres accesibles a aprobar/rechazar; el overlay del comprobante pasó a 55 % oscuro. | `UserManagement.jsx`, `UserDetailPanel.jsx`, `HistorialAdmin.jsx`, `SettingsManagement.jsx`, `CreditRequests.jsx` |
+| Errores de usuario | Se sustituyeron mensajes genéricos por textos concretos en compras, comprobantes, consultas y sesión; el detalle técnico queda en logs. | `frontend/src/utils/api.js`, `frontend/src/utils/mensajes.js`, `CreditShop.jsx`, `CreditRequests.jsx` |
+
+### L.3 Flujo de compra, correo y aprobación
+
+1. El usuario elige un paquete y un método. El comprobante se valida antes de enviarse.
+2. La compra se guarda como `pending` con el comprobante BYTEA. No se acreditan créditos.
+3. Se encola un aviso por cada administrador. El fallo del proveedor de correo queda en el outbox y no revierte la compra.
+4. El admin ve la solicitud en `/admin?tab=compras`. Aprobar ejecuta la transacción de crédito; rechazar exige un motivo.
+5. El usuario recibe una notificación interna y, si el correo funciona, un mensaje. El historial conserva la compra en ambos casos.
+
+Pruebas concretas:
+
+| Caso | Resultado |
+|---|---|
+| Compra 55 creada desde la UI con un PNG sintético | Modal «Envío exitoso»; estado PENDIENTE en el historial; créditos sin cambios |
+| Compra 52 aprobada desde el panel | Créditos de 3 a 8; una sola notificación e ítem APROBADO |
+| Compra 54 rechazada con «Comprobante ilegible» | Créditos sin cambios; ítem RECHAZADO y aviso con el motivo |
+| Compras 52 y 53 aprobadas en paralelo | Un 200 y un 409; +5 exactos, no +10 |
+| Correo de compra | 3 eventos por compra; asunto exacto verificado por prueba unitaria; Brevo devolvió 403 y el outbox conservó el error |
+| Limpieza | Se borraron las 6 compras de prueba, sus comprobantes, 20 eventos de outbox, notificaciones, créditos y usuarios QA |
+
+**Limitación importante:** no se puede afirmar que el correo llegue a la bandeja. Brevo respondió `403 SMTP account is not yet activated` en todos los intentos. El asunto y el contenido están implementados y probados; la entrega real requiere activar la cuenta y hacer un envío controlado al administrador. No se simuló un éxito ni se envió un comprobante a un tercero.
+
+### L.4 Autenticación, rutas y etiquetas
+
+| Prueba | Resultado |
+|---|---|
+| Home anónimo | «Gratis» visible; búsqueda básica accesible; no aparece el modal de login automáticamente |
+| DNI inválido `123` | «DNI incompleto / El DNI debe tener exactamente 8 números» |
+| Ruta privada como invitado | Aviso «requiere iniciar sesión», botones de acceso y cero contenido privado montado |
+| `/generador` con token inválido | La ruta se conserva, el token se borra, se muestra el guard y se abre el modal |
+| Servicio bloqueado en móvil | Abre el modal de acceso y no navega ni carga datos |
+| `/admin` sin rol | El backend devuelve 403 para usuario normal; el guard de administrador no monta el panel |
+| `/terminos` | Pública |
+
+### L.5 Consultas interrumpidas y recuperación
+
+El cliente genera un UUID por formulario y lo guarda en `localStorage`. Si la petición se corta, consulta el estado real en lugar de declarar un fallo inmediato. El middleware protege la tarea para que el backend termine aunque el navegador se haya ido. La respuesta se guarda y se devuelve al mismo usuario sin volver a cobrar.
+
+| Prueba | Resultado |
+|---|---|
+| Cuerpo no consumido dos veces | 200 y JSON completo; regresión corregida |
+| Aislamiento entre usuarios | El mismo UUID con otro token devuelve 404, sin filtrar datos |
+| 401 | La operación se elimina para reintentar tras login |
+| 500 | Se marca fallida; el reintento devuelve 409 y no repite el endpoint |
+| 202 | El cliente espera y recupera el resultado |
+| UUID sin operación | 404 específico |
+| Operación fallida | 409 con mensaje específico |
+
+No se probó la suspensión real de una pestaña en un teléfono físico. La lógica se verificó con pruebas unitarias del middleware y con el flujo del cliente compilado; esa prueba de dispositivo sigue pendiente.
+
+### L.6 Interfaz del administrador y comprobantes
+
+| Prueba | Resultado |
+|---|---|
+| Búsqueda del admin en oscuro | Icono `rgb(180,197,216)` sobre `rgb(15,26,39)` |
+| Búsqueda del admin en claro | Icono `rgb(134,134,139)` sobre blanco |
+| Iniciales del usuario | Oscuro `rgb(231,238,247)` sobre `rgb(64,86,109)`; claro `rgb(110,110,115)` sobre `rgb(242,242,244)` |
+| Acciones de usuario | Opacidad 1 en ambos temas; etiquetas «Gestionar/Banear/Premium» |
+| Aprobar/rechazar | Etiquetas visibles y `aria-label` en los cuatro botones; el modal del móvil conserva ambas acciones |
+| Overlay del comprobante | `rgba` oscuro al 55 % al pasar el cursor; icono blanco |
+| Deep link | `/admin?tab=compras&purchase=55` abrió Pagos y el detalle correcto |
+| Pestañas del admin | 11 pestañas cargaron contenido; ninguna mostró error genérico; Correos y Configuración tardaron en resolver el chunk lazy |
+| `.txt` como comprobante | Rechazado con mensaje específico; archivo e input limpios; sin vista previa |
+| Envío sin archivo | «Por favor sube el comprobante de pago» |
+| PNG válido | Vista previa, aviso de seguridad y envío correcto |
+
+No se pudo redimensionar la ventana del navegador por encima de 542 px en esta pasada. Los valores de contraste se midieron ahí, pero las clases corregidas se aplican también en escritorio; la comprobación visual a 1440 px de la fase anterior no se repitió con el bundle final. Queda como verificación manual pendiente.
+
+### L.7 Matriz funcional consolidada
+
+| Superficie | Casos ejecutados | Estado |
+|---|---|---|
+| Home y búsqueda libre | anónimo, DNI inválido, etiquetas gratis, cambio de pestaña, Turnstile visible | ✅ en lo probado |
+| Consulta libre válida | Turnstile se abrió; no se resolvió el captcha ni se lanzó una consulta real | ⚠️ no completada |
+| Rutas privadas | invitado, sesión vencida, modal, ausencia de datos privados | ✅ |
+| Tienda | paquete, método, archivo inválido/ausente/válido, aviso, envío, pendiente | ✅ |
+| Aprobación | UI, API, concurrencia, crédito exacto, notificación | ✅ |
+| Rechazo | UI, motivo, crédito intacto, notificación, historial | ✅ |
+| Comprobantes | tipos, tamaño, 401/403/200, 404 honesto, visor | ✅ (14 archivos históricos perdidos) |
+| Notificación admin | asunto, cuerpo, encolado, reintento, fallo Brevo | ⚠️ entrega real no confirmada |
+| Admin | 11 pestañas, búsqueda, iconos, deep links, acciones | ✅ en lo probado |
+| Consultas interrumpidas | 5 pruebas de middleware y flujo del cliente | ✅ en componente |
+| Servicios privados (Familiares, Teléfonos, Delitos, Recetas, Propiedades, SUNAT, Actas, Antecedentes, Pagos, Venezolanos, Estudios, Gastos, Descansos, Vehículos, Info global, Generador) | carga, guard, formulario y navegación; no se ejecutó una consulta real de cada proveedor | ⚠️ parcial |
+| Facial | solo se comprobó que la ruta y su interfaz cargan; no se ejecutó reconocimiento | ✅ según el alcance pedido |
+| Backend | 152 pruebas unitarias/de integración | ✅ |
+| Frontend | lint, build, consola, PWA local | ✅ |
+
+La matriz no convierte en «probado» lo que no se ejecutó. Las consultas reales a cada proveedor externo, los PDFs, el login con Google y la suspensión física del móvil siguen fuera de esta pasada.
+
+### L.8 Limpieza y estado de los datos
+
+| Dato | Antes de limpiar | Después |
+|---|---:|---:|
+| Usuarios QA | 3 (210, 230, 231) | 0 |
+| Compras de prueba | 6 (50–55) | 0 |
+| Comprobantes de prueba | 6 | 0 |
+| Eventos de outbox de prueba | 20 | 0 |
+| Notificaciones de prueba | 5 | 0 |
+| Movimientos de crédito de prueba | 5 | 0 |
+| Operación de consulta de prueba | 1 | 0 |
+| Compras totales de producción | — | 27 |
+| Comprobantes privados | — | 12 |
+| Compras sin comprobante | — | 15 (14 archivos históricos perdidos + 1 sin archivo) |
+| Compras pendientes | — | 0 |
+
+También se eliminaron 3 registros de `email_log` del admin QA. No se borró ninguna compra, comprobante, usuario ni historial de producción. La única operación de consulta que queda es un registro real anterior a la auditoría, que se purga con la retención de 24 horas.
+
+### L.9 Pendientes y riesgos
+
+1. **Brevo no entrega correo.** La cuenta responde 403. Hay que activarla, configurar remitente y hacer un envío controlado al administrador; hasta entonces el panel sigue mostrando la compra y la aprobación manual no depende del correo.
+2. **Consultas externas por servicio.** No se ejecutó una consulta real de cada servicio privado. Hacerlo exige créditos, datos de prueba y proveedores disponibles; la matriz solo cubre carga, guards y formularios.
+3. **Suspensión móvil real.** Falta probar en un teléfono físico el bloqueo/desbloqueo durante una consulta y confirmar que no se muestra un falso fallo. La lógica y el middleware están cubiertos por pruebas.
+4. **Comprobantes históricos.** 14 archivos locales se perdieron con el disco efímero. No son recuperables; falta un flujo de re-subida para esos usuarios.
+5. **Bundle y dependencias.** El bundle principal sigue en 790.98 kB (254.17 kB gzip) y `npm audit` mantiene 8 vulnerabilidades (4 high, 4 moderate). No se forzaron cambios incompatibles.
+6. **Cabeceras de seguridad.** No hay CSP ni cabeceras equivalentes versionadas en el hosting; sigue pendiente de endurecimiento.
+7. **Correo de prueba.** No se envió ningún correo real de prueba a un tercero: Brevo rechazó los intentos antes de la entrega.
+
+### L.10 Veredicto de la fase adicional
+
+La compra queda pendiente hasta revisión manual, el aviso al administrador se encola sin bloquear la compra, la aprobación acredita una sola vez y el rechazo conserva el registro. La autenticación ya no muestra contenido privado antes del login, las etiquetas gratuitas son explícitas y la recuperación de consultas evita el falso fallo y el doble cobro en el mismo UUID.
+
+No se declara verificado el envío real de correo ni la consulta real de cada proveedor externo. Esas son las dos brechas que impiden llamar «auditoría funcional completa» al conjunto, y quedan documentadas en lugar de ocultarse.
+
+Comandos de cierre:
+
+- `cd backend && python -m pytest -q` → **152 passed**, 4 warnings.
+- `cd frontend && npm run lint` → exit 0.
+- `cd frontend && npm run build` → exit 0; main 790.98 kB (254.17 kB gzip); 56 entradas de precache.
+- `cd frontend && npm audit` → 8 vulnerabilidades: 4 high y 4 moderate.
+- API real: 401/403/200 en comprobantes, 200/409 en aprobación concurrente, 202/409/404 en recuperación.

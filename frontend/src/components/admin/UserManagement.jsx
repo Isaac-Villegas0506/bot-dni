@@ -136,7 +136,7 @@ export default function UserManagement() {
                 
                 <div className="flex flex-row items-center gap-2 w-full lg:w-auto mt-2 lg:mt-0">
                     <div className="relative flex-1 lg:min-w-[320px] group w-full">
-                        <span className="material-icons-round absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-lg transition-colors group-focus-within:text-slate-900 dark:text-white">search</span>
+                        <span className="material-icons-round absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 text-lg transition-colors group-focus-within:text-slate-900 dark:text-slate-300 dark:group-focus-within:text-white">search</span>
                         <input
                             type="text"
                             placeholder="Nombre o correo..."
@@ -234,7 +234,7 @@ export default function UserManagement() {
                                 <tr key={u.id} className="group hover:bg-slate-50/80 dark:hover:bg-slate-700/30 transition-colors">
                                     <td className="px-5 py-4">
                                         <div className="flex items-center gap-3">
-                                            <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-slate-500 font-bold text-sm shrink-0 border border-white dark:border-slate-800">
+                                            <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-100 font-bold text-sm shrink-0 border border-white dark:border-slate-800">
                                                 {u.full_name ? u.full_name.charAt(0).toUpperCase() : '?'}
                                             </div>
                                             <div className="min-w-0">
@@ -278,14 +278,14 @@ export default function UserManagement() {
                                         <div className="opacity-70 mt-0.5">{formatLimaTime(u.last_login)} · {u.last_ip || 'Sin IP'}</div>
                                     </td>
                                     <td className="px-5 py-4 text-right">
-                                        <div className="flex justify-end items-center gap-1 opacity-40 group-hover:opacity-100 transition-opacity">
-                                            <button onClick={() => setSelectedUserId(u.id)} title="Gestionar" className="w-9 h-9 flex items-center justify-center shrink-0 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-900-dark/15 text-slate-900 dark:text-white rounded-xl transition active:scale-90">
+                                        <div className="flex justify-end items-center gap-1">
+                                            <button onClick={() => setSelectedUserId(u.id)} title="Gestionar" aria-label={`Gestionar ${u.full_name || u.email}`} className="w-9 h-9 flex items-center justify-center shrink-0 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-900-dark/15 text-slate-900 dark:text-white rounded-xl transition active:scale-90">
                                                 <span className="material-icons-round text-[20px]">tune</span>
                                             </button>
-                                            <button onClick={() => confirmAction('Membresía', `¿${u.is_premium ? 'Quitar' : 'Otorgar'} Premium a ${u.full_name}?`, () => handleTogglePremium(u), 'info')} title="Membresía" className="w-9 h-9 flex items-center justify-center shrink-0 hover:bg-amber-50 dark:hover:bg-amber-900/20 text-amber-600 dark:text-amber-400 rounded-xl transition active:scale-90">
+                                            <button onClick={() => confirmAction('Membresía', `¿${u.is_premium ? 'Quitar' : 'Otorgar'} Premium a ${u.full_name}?`, () => handleTogglePremium(u), 'info')} title="Membresía" aria-label={`${u.is_premium ? 'Quitar' : 'Otorgar'} Premium a ${u.full_name || u.email}`} className="w-9 h-9 flex items-center justify-center shrink-0 hover:bg-amber-50 dark:hover:bg-amber-900/20 text-amber-600 dark:text-amber-400 rounded-xl transition active:scale-90">
                                                 <span className="material-icons-round text-[20px]">{u.is_premium ? 'star_border' : 'star'}</span>
                                             </button>
-                                            <button onClick={() => confirmAction(u.status === 'active' ? 'Banear' : 'Activar', u.status === 'active' ? `¿Banear a ${u.full_name}?` : `¿Activar a ${u.full_name}?`, () => handleToggleStatus(u), u.status === 'active' ? 'danger' : 'warning')} title={u.status === 'active' ? 'Banear' : 'Reactivar'} className={`w-9 h-9 flex items-center justify-center shrink-0 rounded-xl transition active:scale-90 ${u.status === 'active' ? 'hover:bg-red-50 dark:hover:bg-red-900/20 text-red-400' : 'hover:bg-emerald-50 dark:hover:bg-emerald-900/20 text-emerald-400'}`}>
+                                            <button onClick={() => confirmAction(u.status === 'active' ? 'Banear' : 'Activar', u.status === 'active' ? `¿Banear a ${u.full_name}?` : `¿Activar a ${u.full_name}?`, () => handleToggleStatus(u), u.status === 'active' ? 'danger' : 'warning')} title={u.status === 'active' ? 'Banear' : 'Reactivar'} aria-label={u.status === 'active' ? `Banear a ${u.full_name || u.email}` : `Reactivar a ${u.full_name || u.email}`} className={`w-9 h-9 flex items-center justify-center shrink-0 rounded-xl transition active:scale-90 ${u.status === 'active' ? 'hover:bg-red-50 dark:hover:bg-red-900/20 text-red-400' : 'hover:bg-emerald-50 dark:hover:bg-emerald-900/20 text-emerald-400'}`}>
                                                 <span className="material-icons-round text-[20px]">{u.status === 'active' ? 'block' : 'check_circle'}</span>
                                             </button>
                                         </div>
@@ -314,7 +314,7 @@ export default function UserManagement() {
                         className="bg-white dark:bg-slate-900 rounded-xl border border-slate-100 dark:border-slate-700 p-3 flex items-center gap-3"
                     >
                         {/* Avatar */}
-                        <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-slate-500 font-bold shrink-0 border border-white dark:border-slate-600">
+                        <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 flex items-center justify-center text-slate-600 dark:text-slate-100 font-bold shrink-0 border border-white dark:border-slate-600">
                             {u.full_name?.charAt(0)?.toUpperCase() || '?'}
                         </div>
 

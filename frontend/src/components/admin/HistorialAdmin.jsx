@@ -273,7 +273,7 @@ export default function HistorialAdmin() {
                 </div>
                 <div className="flex items-center gap-2 w-full">
                     <div className="relative flex-1 group">
-                        <span className="material-icons-round absolute left-3 md:left-4 top-1/2 -translate-y-1/2 text-slate-400 text-base md:text-lg transition-colors group-focus-within:text-slate-900 dark:text-white">search</span>
+                        <span className="material-icons-round absolute left-3 md:left-4 top-1/2 -translate-y-1/2 text-slate-500 text-base md:text-lg transition-colors group-focus-within:text-slate-900 dark:text-slate-300 dark:group-focus-within:text-white">search</span>
                         <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar..."
                             className="w-full pl-10 md:pl-11 pr-3 md:pr-4 h-[42px] md:h-[46px] rounded-xl md:rounded-xl border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 outline-none focus:border-slate-300 text-xs md:text-[13px] font-bold dark:text-white transition shadow-sm" />
                     </div>

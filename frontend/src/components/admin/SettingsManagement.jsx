@@ -130,7 +130,7 @@ export default function SettingsManagement() {
                 {modalTab === 'tools' && (
                     <div className="p-4 md:px-6 md:pt-6 pb-0 bg-white dark:bg-slate-900">
                         <div className="relative">
-                            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500 dark:text-slate-300">
                                 <span className="material-icons-round text-lg">search</span>
                             </div>
                             <input

@@ -99,7 +99,9 @@ function NavButton({ active, onClick, icon, label }) {
 // ─── Main Admin Dashboard ────────────────────────────────────────────────────
 export default function AdminDashboard({ onBackToHome }) {
     const { logout } = useAuth();
-    const [activeTab, setActiveTab] = useSearchParamState('tab', 'dashboard');
+    const [tabParam, setActiveTab] = useSearchParamState('tab', 'dashboard');
+// Alias de enlaces compartidos: /admin?tab=compras abre Pagos.
+const activeTab = tabParam === 'compras' ? 'purchases' : tabParam;
     const [stats, setStats]         = useState(null);
     const [errorCarga, setErrorCarga] = useState(null);
     const [loading, setLoading]     = useState(true);

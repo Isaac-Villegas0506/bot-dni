@@ -49,7 +49,7 @@ const CountdownTimer = ({ lastSearch }) => {
 };
 
 // ─── MenuItem ─────────────────────────────────────────────────────────────────
-function MenuItem({ icon, label, active, onClick, isNew, disabled }) {
+function MenuItem({ icon, label, active, onClick, isNew, disabled, free = false, requiresAuth = false, isLoggedIn = true }) {
     // Si la función está desactivada desde el panel admin, no se muestra: antes
     // aparecía igual con opacidad baja y un candado, así que el usuario veía
     // opciones que no podía usar (y en móvil no se distinguían hasta tocarlas).
@@ -71,6 +71,12 @@ function MenuItem({ icon, label, active, onClick, isNew, disabled }) {
                 {icon}
             </span>
             <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+            {free && (
+ <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-medium uppercase leading-none tracking-[0.08em] text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">Gratis</span>
+)}
+            {requiresAuth && !isLoggedIn && (
+ <span className="material-icons-round shrink-0 text-[14px] text-slate-400 dark:text-slate-500" aria-label="Requiere iniciar sesión" title="Requiere iniciar sesión">lock</span>
+)}
             {isNew && (
                 <span className="shrink-0 rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[9px] font-medium uppercase leading-none tracking-[0.08em] text-blue-700 dark:border-primary-dark/25 dark:bg-primary-dark/15 dark:text-primary-dark">Nuevo</span>
             )}
@@ -149,7 +155,7 @@ export default function Sidebar({ isOpen, onClose, onNav }) {
 
     const services = [
         { icon: 'face', label: 'Búsqueda Facial', target: 'facial', match: '/facial', feature: 'feature_facial', isNew: true },
-        { icon: 'home', label: 'Reniec', target: 'home', match: '/' },
+        { icon: 'home', label: 'Reniec', target: 'home', match: '/', free: true },
         { icon: 'manage_search', label: 'Info Global', target: 'infoglobal', match: '/infoglobal', feature: 'feature_infoglobal', isNew: true },
         { icon: 'badge', label: 'Generador Reniec', target: 'generator', match: '/generador', feature: 'feature_generador' },
         { icon: 'family_restroom', label: 'Familiares', target: 'familiares', match: '/familiares', feature: 'feature_familiares' },
@@ -264,16 +270,27 @@ export default function Sidebar({ isOpen, onClose, onNav }) {
 
                                         <nav aria-label="Servicios">
                                             <SectionLabel>Servicios</SectionLabel>
+ {!user && (
+ <p className="mb-2 px-2 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+ Reniec básico y búsqueda por nombre son gratis. Los servicios con candado requieren iniciar sesión.
+ </p>
+ )}
                                             <div className="space-y-0.5">
                                                 {services.map((item) => (
-                                                    <MenuItem
-                                                        key={item.target}
-                                                        icon={item.icon}
-                                                        label={item.label}
-                                                        active={path === item.match}
-                                                        isNew={item.isNew}
-                                                        onClick={() => handleNavClick(item.target)}
-                                                    />
+                        <MenuItem
+                          key={item.target}
+                          icon={item.icon}
+                          label={item.label}
+                          active={path === item.match}
+                          isNew={item.isNew}
+                          free={item.free}
+                          requiresAuth={!item.free}
+                          isLoggedIn={Boolean(user)}
+                          onClick={() => {
+                            if (!item.free && !user) { openLoginModal(); onClose(); return; }
+                            handleNavClick(item.target);
+                          }}
+                        />
                                                 ))}
                                             </div>
                                         </nav>

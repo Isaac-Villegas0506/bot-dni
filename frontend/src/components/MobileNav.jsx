@@ -189,6 +189,7 @@ export default function MobileNav() {
 
     const handleService = (item) => {
         if (!isFeatureEnabled(item.featureKey)) return;
+ if (!user) { setOpen(false); openLoginModal(); return; }
         go(item.id);
     };
 
@@ -331,27 +332,38 @@ export default function MobileNav() {
                     )}
 
                     <section data-sheet-item>
-                        <p className="mb-2 px-1 text-xs font-medium text-slate-500 dark:text-slate-400">Servicios</p>
+                        <p className="mb-1 px-1 text-xs font-medium text-slate-500 dark:text-slate-400">Servicios</p>
+{!user && (
+<p className="mb-2 px-1 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+Reniec básico y búsqueda por nombre son gratis. Los servicios con candado requieren iniciar sesión.
+</p>
+)}
                         <div className="grid grid-cols-2 gap-2">
-                            {services.map((item) => {
-                                const active = path === item.id;
-                                return (
-                                    <button
-                                        key={item.id}
-                                        onClick={() => handleService(item)}
-                                        aria-current={active ? 'page' : undefined}
-                                        className={`flex flex-col items-start gap-2 rounded-xl border p-3 text-left transition-colors ${active
-                                            ? 'border-primary/30 bg-primary/5 dark:border-primary-dark/40 dark:bg-primary-dark/10'
-                                            : 'border-slate-200/70 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/60'} focus-ring`}
-                                    >
-                                        <span className="flex w-full items-start justify-between gap-2">
-                                            <span className={`material-icons-round text-[20px] ${active ? 'text-primary dark:text-primary-dark' : 'text-slate-500 dark:text-slate-400'}`} aria-hidden="true">{item.icon}</span>
-                                            {item.isNew && (
-                                                <span className="rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[9px] font-medium leading-none tracking-[0.04em] text-blue-700 dark:border-primary-dark/25 dark:bg-primary-dark/15 dark:text-primary-dark">Nuevo</span>
-                                            )}
-                                        </span>
-                                        <span className={`text-[13px] font-medium leading-tight ${active ? 'text-slate-900 dark:text-white' : 'text-slate-700 dark:text-slate-200'}`}>{item.label}</span>
-                                    </button>
+{services.map((item) => {
+ const active = path === item.id;
+ return (
+ <button
+ key={item.id}
+ onClick={() => handleService(item)}
+ aria-current={active ? 'page' : undefined}
+ className={`flex flex-col items-start gap-2 rounded-xl border p-3 text-left transition-colors ${active
+ ? 'border-primary/30 bg-primary/5 dark:border-primary-dark/40 dark:bg-primary-dark/10'
+ : 'border-slate-200/70 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/60'} focus-ring`}
+ >
+ <span className="flex w-full items-start justify-between gap-2">
+ <span className={`material-icons-round text-[20px] ${active ? 'text-primary dark:text-primary-dark' : 'text-slate-500 dark:text-slate-400'}`} aria-hidden="true">{item.icon}</span>
+ <span className="flex items-center gap-1">
+ {item.isNew && (
+ <span className="rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[9px] font-medium leading-none tracking-[0.04em] text-blue-700 dark:border-primary-dark/25 dark:bg-primary-dark/15 dark:text-primary-dark">Nuevo</span>
+ )}
+ {!user && (
+ <span className="material-icons-round text-[14px] text-slate-400 dark:text-slate-500" aria-label="Requiere iniciar sesión" title="Requiere iniciar sesión">lock</span>
+ )}
+ </span>
+ </span>
+ <span className={`text-[13px] font-medium leading-tight ${active ? 'text-slate-900 dark:text-white' : 'text-slate-700 dark:text-slate-200'}`}>{item.label}</span>
+ {!user && <span className="text-[10px] leading-tight text-slate-500 dark:text-slate-400">Requiere iniciar sesión</span>}
+ </button>
                                 );
                             })}
                         </div>

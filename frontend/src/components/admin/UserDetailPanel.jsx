@@ -126,8 +126,8 @@ function ManageCreditsModal({ user, onClose, onUpdate }) {
                 body: body ? JSON.stringify(body) : undefined
             });
             if (res.ok) { onUpdate(); onClose(); }
-            else { const data = await res.json(); alert(data.detail || 'Error'); }
-        } catch { alert('Error de red'); } finally { setSaving(false); }
+            else { const data = await res.json(); alert(data.detail || 'No pudimos guardar los cambios. Intenta nuevamente.'); }
+        } catch { alert('No pudimos conectar con el servidor. Revisa tu conexión e intenta nuevamente.'); } finally { setSaving(false); }
     };
 
     return (
@@ -283,7 +283,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                                 {/* User Info */}
                                 <div className="md:order-2 bg-slate-50 dark:bg-slate-800 rounded-xl p-4 border border-slate-200 dark:border-slate-700 space-y-4">
                                     <div className="flex items-center gap-3">
-                                        <div className="flex size-12 items-center justify-center rounded-full bg-slate-900 dark:bg-white text-white font-bold text-xl shadow-md shrink-0">
+                                        <div className="flex size-12 items-center justify-center rounded-full bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-bold text-xl shadow-md shrink-0">
                                             {detail.full_name?.charAt(0)?.toUpperCase() || '?'}
                                         </div>
                                         <div className="min-w-0">
@@ -383,7 +383,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                                     <span className="text-xs text-slate-400">{filteredHistory.length} resultado{filteredHistory.length !== 1 ? 's' : ''}</span>
                                 </div>
                                 <div className="relative mb-3 group">
-                                    <span className="material-icons-round absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 text-lg transition-colors group-focus-within:text-slate-900 dark:text-white">search</span>
+                                    <span className="material-icons-round absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 text-lg transition-colors group-focus-within:text-slate-900 dark:text-slate-300 dark:group-focus-within:text-white">search</span>
                                     <input type="text" value={histSearch} onChange={e => setHistSearch(e.target.value)} placeholder="Buscar en historial..."
                                         className="w-full pl-11 pr-4 h-[44px] rounded-xl border border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-[13px] font-bold focus:border-slate-300 outline-none dark:text-white transition" />
                                 </div>

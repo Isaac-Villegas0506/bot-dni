@@ -186,23 +186,23 @@ export default function App() {
                         <Route path="/historial" element={<RequireAuth openModalOnFail={true}><HistorialPage /></RequireAuth>} />
                         <Route path="/tienda" element={<RequireAuth openModalOnFail={true}><TiendaPage /></RequireAuth>} />
                         <Route path="/infoglobal" element={<RequireAuth openModalOnFail={true}><InfoGlobalPage /></RequireAuth>} />
-                        <Route path="/generador" element={<GeneradorPage />} />
-                        <Route path="/familiares" element={<FamiliaresPage />} />
-                        <Route path="/telefono" element={<TelefonoPage />} />
-                        <Route path="/policiales" element={<PolicialesPage />} />
-                        <Route path="/delitos" element={<DelitosPage />} />
-                        <Route path="/fiscalia" element={<FiscaliaPage />} />
-              <Route path="/actas" element={<ActasPage />} />
-              <Route path="/sunat" element={<SunatPage />} />
-              <Route path="/propiedades" element={<PropiedadesPage />} />
-              <Route path="/recetas" element={<RecetasPage />} />
+                        <Route path="/generador" element={<RequireAuth openModalOnFail={true}><GeneradorPage /></RequireAuth>} />
+                        <Route path="/familiares" element={<RequireAuth openModalOnFail={true}><FamiliaresPage /></RequireAuth>} />
+                        <Route path="/telefono" element={<RequireAuth openModalOnFail={true}><TelefonoPage /></RequireAuth>} />
+                        <Route path="/policiales" element={<RequireAuth openModalOnFail={true}><PolicialesPage /></RequireAuth>} />
+                        <Route path="/delitos" element={<RequireAuth openModalOnFail={true}><DelitosPage /></RequireAuth>} />
+                        <Route path="/fiscalia" element={<RequireAuth openModalOnFail={true}><FiscaliaPage /></RequireAuth>} />
+              <Route path="/actas" element={<RequireAuth openModalOnFail={true}><ActasPage /></RequireAuth>} />
+              <Route path="/sunat" element={<RequireAuth openModalOnFail={true}><SunatPage /></RequireAuth>} />
+              <Route path="/propiedades" element={<RequireAuth openModalOnFail={true}><PropiedadesPage /></RequireAuth>} />
+              <Route path="/recetas" element={<RequireAuth openModalOnFail={true}><RecetasPage /></RequireAuth>} />
               <Route path="/pagos-reales" element={<RequireAuth openModalOnFail={true}><PagosRealesPage /></RequireAuth>} />
               <Route path="/venezolanos" element={<RequireAuth openModalOnFail={true}><VenezolanosPage /></RequireAuth>} />
               <Route path="/estudios" element={<RequireAuth openModalOnFail={true}><EstudiosPage /></RequireAuth>} />
               <Route path="/gastos" element={<RequireAuth openModalOnFail={true}><GastosPage /></RequireAuth>} />
               <Route path="/descansos" element={<RequireAuth openModalOnFail={true}><DescansosPage /></RequireAuth>} />
-                        <Route path="/vehiculos" element={<VehiculosPage />} />
-                        <Route path="/facial" element={<FacialPage />} />
+                        <Route path="/vehiculos" element={<RequireAuth openModalOnFail={true}><VehiculosPage /></RequireAuth>} />
+                        <Route path="/facial" element={<RequireAuth openModalOnFail={true}><FacialPage /></RequireAuth>} />
                 <Route path="/creditos" element={<RequireAuth openModalOnFail={true}><ReferidosPage /></RequireAuth>} />
                 <Route path="/terminos" element={<TermsPage />} />
                 <Route path="/admin" element={<RequireAdmin><AdminPage /></RequireAdmin>} />

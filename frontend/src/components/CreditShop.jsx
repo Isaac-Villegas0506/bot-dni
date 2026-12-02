@@ -19,8 +19,8 @@ function PaymentMethodModal({ plan, onSelect, onClose }) {
             <ModalCloseButton onClick={onClose} />
             <div className="space-y-5 p-5 pt-6">
                 <ModalHeader
-                    title="Metodo de pago"
-                    description="Confirma el plan y elige como realizaras el pago."
+                    title="Método de pago"
+                    description="Confirma el plan y elige cómo realizarás el pago."
                     align="center"
                 />
                 <ModalSection className="text-center">
@@ -101,12 +101,41 @@ function QRPaymentModal({ plan, method, onClose, onSuccess }) {
     const [qrZoom, setQrZoom] = useState(false);
     const [showWarning, setShowWarning] = useState(false);
 
-    const handleFile = e => {
-        const f = e.target.files[0];
-        if (!f) return;
-        setFile(f);
-        setPreview(URL.createObjectURL(f));
-    };
+ useEffect(() => () => {
+ if (preview) URL.revokeObjectURL(preview);
+ }, [preview]);
+
+ const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
+ const ALLOWED_RECEIPT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'];
+
+ const handleFile = e => {
+ const f = e.target.files[0];
+ if (!f) return;
+ if (!ALLOWED_RECEIPT_TYPES.includes(f.type)) {
+ setError('El comprobante debe ser una imagen JPG, PNG, WEBP, GIF, AVIF o BMP.');
+ setFile(null);
+ setPreview(null);
+ e.target.value = '';
+ return;
+ }
+ if (f.size === 0) {
+ setError('El archivo está vacío. Elige otra captura del comprobante.');
+ setFile(null);
+ setPreview(null);
+ e.target.value = '';
+ return;
+ }
+ if (f.size > MAX_RECEIPT_BYTES) {
+ setError('El comprobante no puede superar los 5 MB. Comprime la imagen o toma una captura más liviana.');
+ setFile(null);
+ setPreview(null);
+ e.target.value = '';
+ return;
+ }
+ setError('');
+ setFile(f);
+ setPreview(URL.createObjectURL(f));
+ };
 
     const handleSubmit = async () => {
         setSubmitting(true);
@@ -129,7 +158,9 @@ function QRPaymentModal({ plan, method, onClose, onSuccess }) {
             }
             onSuccess();
         } catch (e) {
-            setError(e.message);
+ setError(e instanceof TypeError
+ ? 'No pudimos conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.'
+ : (e.message || 'No se pudo enviar la solicitud. Inténtalo de nuevo.'));
         } finally {
             setSubmitting(false);
         }
@@ -234,18 +265,18 @@ function QRPaymentModal({ plan, method, onClose, onSuccess }) {
                                 <label className="block text-xs font-bold uppercase tracking-widest text-slate-500 mb-4">Comprobante de Pago</label>
                                 <label className="relative group flex flex-col items-center justify-center p-4 md:p-8 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-all cursor-pointer">
                                     {preview ? (
-                                        <img src={preview} alt="preview" className="max-h-48 rounded-lg shadow-sm" />
+                                        <img src={preview} alt="Vista previa del comprobante" className="max-h-48 rounded-lg shadow-sm" />
                                     ) : (
                                         <div className="text-center">
                                             <span className="material-icons-round text-3xl text-slate-300 group-hover:text-slate-400 mb-2">upload_file</span>
                                             <p className="text-sm font-bold text-slate-400 group-hover:text-slate-500">Seleccionar imagen</p>
                                         </div>
                                     )}
-                                    <input type="file" accept="image/*" className="hidden" onChange={handleFile} />
+                                    <input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp" className="hidden" onChange={handleFile} />
                                 </label>
                             </div>
 
-                            {error && <p className="text-sm font-medium text-red-600 dark:text-red-400">{error}</p>}
+                            {error && <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">{error}</p>}
 
                             <button
                                 onClick={preSubmitCheck}
@@ -275,7 +306,7 @@ function WarningModal({ onConfirm, onClose }) {
                     align="center"
                 />
                 <ModalSection className="border-red-200 bg-red-50 text-sm leading-relaxed text-red-700 dark:border-red-900/60 dark:bg-red-950/25 dark:text-red-300">
-                    Los comprobantes falsos o bromas pueden causar expulsion permanente del sistema.
+                    Los comprobantes falsos o bromas pueden causar expulsión permanente del sistema.
                 </ModalSection>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <ModalButton onClick={onClose} variant="secondary" className="w-full">Cancelar</ModalButton>
@@ -336,8 +367,8 @@ function SuccessModal({ onClose }) {
         <Modal isOpen onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove}>
             <div className="space-y-5 p-5 pt-6">
                 <ModalHeader
-                    title="Envio exitoso"
-                    description="Tu pago esta siendo revisado. Recibiras una notificacion cuando sea aprobado."
+                    title="Envío exitoso"
+                    description="Tu pago está siendo revisado. Recibirás una notificación cuando sea aprobado."
                     tone="success"
                     align="center"
                     reserveCloseSpace={false}

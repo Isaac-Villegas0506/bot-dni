@@ -131,24 +131,21 @@ function RequestDetailModal({ purchase, onClose, onAction, onRejectModalOpen }) 
                     <div className="pt-4 md:pt-6 mt-3 md:mt-4 border-t border-slate-100 dark:border-slate-800 flex gap-2 md:gap-3">
                         {purchase.status === 'pending' && (
                             <>
-                                <button onClick={() => { onAction(purchase.id, 'process'); onClose(); }} className="flex-1 py-3 md:py-3.5 text-[10px] md:text-xs font-semibold rounded-xl md:rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 transition flex justify-center items-center gap-1.5 md:gap-2">
-                                    <span className="material-icons-round text-base md:text-lg">autorenew</span> 
-                                    <span className="hidden xs:inline">PROCESAR</span>
-                                    <span className="xs:hidden">PROC.</span>
-                                </button>
-                                <button onClick={() => { onRejectModalOpen(purchase.id); onClose(); }} className="flex-1 py-3 md:py-3.5 text-[10px] md:text-xs font-semibold rounded-xl md:rounded-xl bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-500/20 transition active:scale-95">RECHAZAR</button>
+ <button onClick={() => { onAction(purchase.id, 'approve'); onClose(); }} aria-label="Aprobar solicitud de pago" title="Aprobar solicitud de pago" className="flex-1 py-3 md:py-3.5 text-[10px] md:text-xs font-semibold rounded-xl md:rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white shadow-lg shadow-emerald-500/20 transition active:scale-95 flex items-center justify-center gap-1.5 md:gap-2">
+ <span className="material-icons-round text-base md:text-lg">verified</span>
+ <span>APROBAR</span>
+ </button>
+                                <button onClick={() => { onRejectModalOpen(purchase.id); onClose(); }} aria-label="Rechazar solicitud de pago" title="Rechazar solicitud de pago" className="flex-1 py-3 md:py-3.5 text-[10px] md:text-xs font-semibold rounded-xl md:rounded-xl bg-red-600 hover:bg-red-700 text-white shadow-lg shadow-red-500/20 transition active:scale-95">RECHAZAR</button>
                             </>
                         )}
                         {purchase.status === 'processing' && (
                             <>
-                                <button onClick={() => { onRejectModalOpen(purchase.id); onClose(); }} className="flex-[0.6] py-3 md:py-3.5 text-[10px] md:text-xs font-semibold rounded-xl md:rounded-xl bg-red-50 dark:bg-red-900/20 hover:bg-red-100 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800/50 transition">
-                                    <span className="hidden xs:inline">RECHAZAR</span>
-                                    <span className="xs:hidden">✕</span>
+                                <button onClick={() => { onRejectModalOpen(purchase.id); onClose(); }} aria-label="Rechazar solicitud de pago" title="Rechazar solicitud de pago" className="flex-[0.6] py-3 md:py-3.5 text-[10px] md:text-xs font-semibold rounded-xl md:rounded-xl bg-red-50 dark:bg-red-900/20 hover:bg-red-100 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800/50 transition">
+ <span>RECHAZAR</span>
                                 </button>
-                                <button onClick={() => { onAction(purchase.id, 'approve'); onClose(); }} className="flex-1 py-3 md:py-3.5 text-[10px] md:text-xs font-semibold rounded-xl md:rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white shadow-lg shadow-emerald-500/20 transition active:scale-95 flex items-center justify-center gap-1.5 md:gap-2">
+                                <button onClick={() => { onAction(purchase.id, 'approve'); onClose(); }} aria-label="Aprobar solicitud de pago" title="Aprobar solicitud de pago" className="flex-1 py-3 md:py-3.5 text-[10px] md:text-xs font-semibold rounded-xl md:rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white shadow-lg shadow-emerald-500/20 transition active:scale-95 flex items-center justify-center gap-1.5 md:gap-2">
                                     <span className="material-icons-round text-lg md:text-xl">verified</span> 
-                                    <span className="hidden xs:inline">APROBAR</span>
-                                    <span className="xs:hidden">✓</span>
+ <span>APROBAR</span>
                                 </button>
                             </>
                         )}
@@ -164,42 +161,86 @@ function RequestDetailModal({ purchase, onClose, onAction, onRejectModalOpen }) 
 
 // ─── Credit Requests ───────────────────────────────────────────────────────────
 export default function CreditRequests() {
-    const [purchases, setPurchases] = useState([]);
-    const [loading, setLoading] = useState(true);
-    const [errorCarga, setErrorCarga] = useState(null);
-    const [filter, setFilter] = useSearchParamState('s', 'pending');
-    const [selectedPurchase, setSelectedPurchase] = useState(null);
-    const [rejectModal, setRejectModal] = useState({ isOpen: false, purchaseId: null, reason: '' });
+ const [purchases, setPurchases] = useState([]);
+ const [loading, setLoading] = useState(true);
+ const [errorCarga, setErrorCarga] = useState(null);
+ const [filter, setFilter] = useSearchParamState('s', 'pending');
+ const [selectedPurchase, setSelectedPurchase] = useState(null);
+ const [purchaseParam, setPurchaseParam] = useSearchParamState('purchase', '');
+ const [rejectModal, setRejectModal] = useState({ isOpen: false, purchaseId: null, reason: '' });
 
-       const fetchPurchases = useCallback(async () => {
-        setLoading(true);
-        try {
-            const token = localStorage.getItem('token');
-            const url = filter === 'all' ? '/api/admin/purchases' : `/api/admin/purchases?status_filter=${filter}`;
-            const res = await fetch(url, { headers: { 'Authorization': `Bearer ${token}` } });
-            if (res.ok) setPurchases(await res.json());
-        } catch {
-            setErrorCarga(ERRORES_RED.sinConexion);
-        } finally { setLoading(false); }
-    }, [filter]);
+ const fetchPurchases = useCallback(async () => {
+ setLoading(true);
+ setErrorCarga(null);
+ try {
+ const token = localStorage.getItem('token');
+ const url = filter === 'all' ? '/api/admin/purchases' : `/api/admin/purchases?status_filter=${filter}`;
+ const res = await fetch(getApiUrl(url), { headers: { 'Authorization': `Bearer ${token}` } });
+ if (res.ok) {
+ setPurchases(await res.json());
+ } else {
+ const data = await res.json().catch(() => ({}));
+ setErrorCarga(data.detail || 'No se pudieron cargar las solicitudes. Intenta de nuevo.');
+ }
+ } catch {
+ setErrorCarga(ERRORES_RED.sinConexion);
+ } finally { setLoading(false); }
+ }, [filter]);
 
-    useEffect(() => { fetchPurchases(); }, [fetchPurchases]);
+ useEffect(() => { fetchPurchases(); }, [fetchPurchases]);
 
-    const handleAction = async (id, actionStr, reason = '') => {
-        const token = localStorage.getItem('token');
-        try {
-            const opts = { method: 'PUT', headers: { 'Authorization': `Bearer ${token}` } };
-            if (actionStr === 'reject') { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify({ reason }); }
-            const res = await fetch(getApiUrl(`/api/admin/purchases/${id}/${actionStr}`), opts);
-            if (res.ok) {
-                fetchPurchases();
-                if (actionStr === 'reject') setRejectModal({ isOpen: false, purchaseId: null, reason: '' });
-                if (selectedPurchase?.id === id) setSelectedPurchase(null);
-            } else { const data = await res.json(); alert(data.detail || 'Error procesando'); }
-        } catch {
-            setErrorCarga(ERRORES_RED.sinConexion);
-        }
-    };
+ // Enlace directo desde el correo de aviso: /admin?tab=compras&purchase=123
+ useEffect(() => {
+ if (!purchaseParam || !/^\d+$/.test(purchaseParam)) return;
+ let cancelado = false;
+ (async () => {
+ try {
+ const token = localStorage.getItem('token');
+ const res = await fetch(getApiUrl(`/api/admin/purchases/${purchaseParam}`), {
+ headers: { 'Authorization': `Bearer ${token}` },
+ });
+ if (!res.ok) {
+ if (!cancelado && res.status === 404) setErrorCarga('No encontramos esa solicitud de pago.');
+ return;
+ }
+ const data = await res.json();
+ if (!cancelado) setSelectedPurchase(data);
+ } catch {
+ if (!cancelado) setErrorCarga(ERRORES_RED.sinConexion);
+ }
+ })();
+ return () => { cancelado = true; };
+ }, [purchaseParam]);
+
+ const abrirDetalle = (purchase) => {
+ setSelectedPurchase(purchase);
+ setPurchaseParam(String(purchase.id));
+ };
+
+ const cerrarDetalle = () => {
+ setSelectedPurchase(null);
+ setPurchaseParam('');
+ };
+
+ const handleAction = async (id, actionStr, reason = '') => {
+ const token = localStorage.getItem('token');
+ try {
+ const opts = { method: 'PUT', headers: { 'Authorization': `Bearer ${token}` } };
+ if (actionStr === 'reject') { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify({ reason }); }
+ const res = await fetch(getApiUrl(`/api/admin/purchases/${id}/${actionStr}`), opts);
+ if (res.ok) {
+ fetchPurchases();
+ if (actionStr === 'reject') setRejectModal({ isOpen: false, purchaseId: null, reason: '' });
+ if (selectedPurchase?.id === id) cerrarDetalle();
+ } else {
+ const data = await res.json().catch(() => ({}));
+ setErrorCarga(data.detail || 'No se pudo procesar la solicitud. Actualiza e intenta de nuevo.');
+ }
+ } catch {
+ setErrorCarga(ERRORES_RED.sinConexion);
+ }
+ };
+
 
     const FILTER_TABS = [
         { id: 'pending', label: 'Pendientes' },
@@ -256,21 +297,23 @@ export default function CreditRequests() {
                         {purchases.map((p, i) => {
                             const s = STATUS_UI[p.status];
                             return (
-                                <motion.div 
-                                    key={p.id}
+ <motion.button
+ type="button"
+ key={p.id}
                                     layout
                                     initial={{ opacity: 0, scale: 0.9, y: 10 }}
                                     animate={{ opacity: 1, scale: 1, y: 0 }}
                                     exit={{ opacity: 0, scale: 0.9 }}
                                     transition={{ duration: 0.3, delay: i * 0.03 }}
-                                    onClick={() => setSelectedPurchase(p)}
-                                    className="group bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden cursor-pointer hover:shadow-sm hover:border-slate-300 dark:hover:border-slate-300 transition flex items-center p-4 gap-4 relative"
+                                    onClick={() => abrirDetalle(p)}
+                                    aria-label={`Ver solicitud de pago ${p.id} de ${p.full_name || p.email || 'usuario'}`}
+ className="group w-full text-left bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden cursor-pointer hover:shadow-sm hover:border-slate-300 dark:hover:border-slate-300 transition flex items-center p-4 gap-4 relative focus-ring"
                                 >
                                     <div className="relative shrink-0 overflow-hidden rounded-xl border border-slate-100 dark:border-slate-700 shadow-sm">
                                         <div className="w-14 h-16 bg-slate-100 dark:bg-slate-900 flex items-center justify-center">
                                             <ReceiptThumbnail purchaseId={p.id} />
                                         </div>
-                                        <div className="absolute inset-0 bg-slate-100 dark:bg-slate-800 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                        <div className="absolute inset-0 bg-slate-900/55 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
                                             <span className="material-icons-round text-white text-sm">visibility</span>
                                         </div>
                                     </div>
@@ -291,7 +334,7 @@ export default function CreditRequests() {
                                             <span className="text-[9px] font-bold text-slate-400 dark:text-slate-600">{new Date(p.created_at).toLocaleDateString('es-PE', { timeZone: 'America/Lima' })}</span>
                                         </div>
                                     </div>
-                                </motion.div>
+ </motion.button>
                             );
                         })}
                     </AnimatePresence>
@@ -316,7 +359,7 @@ export default function CreditRequests() {
 
             <AnimatePresence>
                 {selectedPurchase && (
-                    <RequestDetailModal purchase={selectedPurchase} onClose={() => setSelectedPurchase(null)} onAction={handleAction} onRejectModalOpen={id => setRejectModal({ isOpen: true, purchaseId: id, reason: '' })} />
+                    <RequestDetailModal purchase={selectedPurchase} onClose={cerrarDetalle} onAction={handleAction} onRejectModalOpen={id => setRejectModal({ isOpen: true, purchaseId: id, reason: '' })} />
                 )}
             </AnimatePresence>
 

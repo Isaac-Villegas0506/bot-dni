@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
 import { useCreditCosts } from '../hooks/useCredits';
 import { useLoading } from '../context/LoadingContext';
-import { getApiUrl } from '../utils/api';
+import { getApiUrl, queryFetch } from '../utils/api';
 import { ERRORES_CONSULTA } from '../utils/mensajes';
 import { mensajeDeError } from '../utils/mensajes';
 import { OptionCard } from './ui/ConsultSurface';
@@ -207,7 +207,7 @@ export default function Actas() {
             if (selectedOption.campos.includes('dni_el')) body.dni_el = dEl;
             if (selectedOption.campos.includes('fecha')) body.fecha = fch;
 
-            const res = await fetch(getApiUrl(selectedOption.endpoint), {
+            const res = await queryFetch(getApiUrl(selectedOption.endpoint), {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',

@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
 import { useCreditCosts } from '../hooks/useCredits';
 import { useLoading } from '../context/LoadingContext';
-import { getApiUrl } from '../utils/api';
+import { getApiUrl, queryFetch } from '../utils/api';
 import { ERRORES_CONSULTA, mensajeDeError } from '../utils/mensajes';
 import { OptionCard } from './ui/ConsultSurface';
 import SearchInputModal from './ui/SearchInputModal';
@@ -177,7 +177,7 @@ export default function Sunat() {
 
         try {
             const token = localStorage.getItem('token');
-            const res = await fetch(getApiUrl(selectedOption.endpoint), {
+            const res = await queryFetch(getApiUrl(selectedOption.endpoint), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ [selectedOption.campo]: texto }),
