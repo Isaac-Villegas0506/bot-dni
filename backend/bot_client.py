@@ -299,6 +299,106 @@ class BotClient:
         arg = f"{nombre}|{dni}|{edad}|{medicamentos}"
         return await self._bitx("receta_minsa", arg)
 
+    # ── Pagos reales (vouchers) ──────────────────────────────────────────
+    # El formato exacto de cada comando está documentado en el bot. Los campos
+    # van separados por «|» y el orden cambia según la entidad: en Yape/Plin el
+    # nombre va primero y el monto al final; en los bancos, el monto va primero.
+
+    async def query_voucher_yape(self, nombre: str, numero: str, tipo: str, monto: str) -> dict:
+        """Voucher Yape — /yape Nombre | Número | Yape|Plin | Monto"""
+        arg = f"{nombre} | {numero} | {tipo} | {monto}"
+        return await self._bitx("voucher_yape", arg)
+
+    async def query_voucher_plin(self, nombre: str, numero: str, tipo: str, monto: str) -> dict:
+        """Voucher Plin — /plin Nombre | Número | Yape|Plin | Monto"""
+        arg = f"{nombre} | {numero} | {tipo} | {monto}"
+        return await self._bitx("voucher_plin", arg)
+
+    async def query_voucher_bcp(self, monto: str, nombres: str, apellidos: str,
+                                numero: str, tipo: str) -> dict:
+        """Voucher BCP — /bcp Monto | Nombres | Apellidos | Número | Tipo"""
+        arg = f"{monto} | {nombres} | {apellidos} | {numero} | {tipo}"
+        return await self._bitx("voucher_bcp", arg)
+
+    async def query_voucher_ibk(self, monto: str, nombre: str, numero: str,
+                                tipo: str) -> dict:
+        """Voucher Interbank — /ibk Monto | Nombre completo | Número | Tipo"""
+        arg = f"{monto} | {nombre} | {numero} | {tipo}"
+        return await self._bitx("voucher_ibk", arg)
+
+    async def query_voucher_sco(self, monto: str, nombre: str, numero: str,
+                                tipo: str) -> dict:
+        """Voucher Scotiabank — /sco Monto | Nombre completo | Número | Tipo"""
+        arg = f"{monto} | {nombre} | {numero} | {tipo}"
+        return await self._bitx("voucher_sco", arg)
+
+    async def query_voucher_agora(self, monto: str, nombre: str, numero: str,
+                                  opcion: str) -> dict:
+        """Voucher Ágora — /agora Monto | Nombre | Número | Opción (1-5)"""
+        arg = f"{monto} | {nombre} | {numero} | {opcion}"
+        return await self._bitx("voucher_agora", arg)
+
+    async def query_voucher_sipe(self, monto: str, nombre: str, numero: str,
+                                 opcion: str) -> dict:
+        """Voucher Sipe — /sipe Monto | Nombre | Número | Opción (1-5)"""
+        arg = f"{monto} | {nombre} | {numero} | {opcion}"
+        return await self._bitx("voucher_sipe", arg)
+
+    # ── Venezuela (SAIME) ────────────────────────────────────────────────
+    # El /nmve pide nombres y apellidos separados por «|», sin espacios:
+    #   /nmve NOM1|AP1|AP2
+    # La cédula va sola y con sus ceros a la izquierda:
+    #   /ce 007178890
+
+    async def query_venezolanos_nombres(self, nombres: str, apellido1: str,
+                                        apellido2: str) -> dict:
+        """Búsqueda por nombres en Venezuela — /nmve NOM1|AP1|AP2"""
+        arg = f"{nombres}|{apellido1}|{apellido2}"
+        return await self._bitx("nombres_venezuela", arg)
+
+    async def query_cedula_venezolana(self, cedula: str) -> dict:
+        """Cédula venezolana — /ce Número (foto, huella y firma)"""
+        return await self._bitx("cedula_venezolana", str(cedula))
+
+    # ── Estudios (MINEDU / SUNEDU) ───────────────────────────────────────
+
+    async def query_notas_minedu(self, dni: str) -> dict:
+        """Certificados de estudio MINEDU — /minedu <dni> (texto + PDF)"""
+        return await self._bitx("notas_minedu", str(dni))
+
+    async def query_titulos_sunedu(self, dni: str) -> dict:
+        """Grados y títulos SUNEDU — /sunedu <dni> (solo texto)"""
+        return await self._bitx("titulos_sunedu", str(dni))
+
+    # ── Descansos médicos ────────────────────────────────────────────────
+    # Los tres comandos usan pipes y fechas; el orden de los campos cambia
+    # entre EsSalud/MINSA y La Luz, así que se documenta en cada método.
+
+    async def query_descanso_essalud(self, hospital: str, nombre: str, dni: str,
+                                     motivo: str, inicio: str, fin: str) -> dict:
+        """Descanso EsSalud — /dessalud Hospital|Nombre|DNI|Motivo|Inicio|Fin"""
+        arg = f"{hospital}|{nombre}|{dni}|{motivo}|{inicio}|{fin}"
+        return await self._bitx("descanso_essalud", arg)
+
+    async def query_descanso_laluz(self, nombre: str, dni: str, provincia: str,
+                                   diagnostico: str, especialidad: str, dias: str,
+                                   fecha: str, hora: str) -> dict:
+        """Descanso La Luz — /dlaluz Nombre|DNI|Provincia|Diagnostico|Especialidad|Dias|Fecha|Hora"""
+        arg = f"{nombre}|{dni}|{provincia}|{diagnostico}|{especialidad}|{dias}|{fecha}|{hora}"
+        return await self._bitx("descanso_laluz", arg)
+
+    async def query_descanso_minsa(self, hospital: str, nombre: str, dni: str,
+                                   motivo: str, inicio: str, fin: str) -> dict:
+        """Descanso MINSA — /dminsa Hospital|Nombre|DNI|Motivo|Inicio|Fin"""
+        arg = f"{hospital}|{nombre}|{dni}|{motivo}|{inicio}|{fin}"
+        return await self._bitx("descanso_minsa", arg)
+
+    async def query_compras_persona(self, dni: str) -> dict:
+        return await self._bitx("compras_sunat", str(dni))
+
+    async def query_historial_trabajos(self, dni: str) -> dict:
+        return await self._bitx("historial_trabajos", str(dni))
+
     async def query_sunat_pdf(self, ruc: str) -> dict:
         """Ficha RUC en PDF — /sunatpdf"""
         return await self._bitx("sunat_pdf", str(ruc))

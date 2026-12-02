@@ -36,6 +36,11 @@ const ActasPage = lazy(() => import('./components/Actas'));
 const SunatPage = lazy(() => import('./components/Sunat'));
 const PropiedadesPage = lazy(() => import('./components/Propiedades'));
 const RecetasPage = lazy(() => import('./components/Recetas'));
+const PagosRealesPage = lazy(() => import('./pages/PagosReales'));
+const VenezolanosPage = lazy(() => import('./pages/Venezolanos'));
+const EstudiosPage = lazy(() => import('./pages/Estudios'));
+const GastosPage = lazy(() => import('./pages/Gastos'));
+const DescansosPage = lazy(() => import('./pages/Descansos'));
 const VehiculosPage = lazy(() => import('./pages/Vehiculos'));
 const AdminPage = lazy(() => import('./pages/Admin'));
 const TermsPage = lazy(() => import('./pages/Terms'));
@@ -65,6 +70,11 @@ const VIEW_ROUTES = {
     sunat: '/sunat',
     propiedades: '/propiedades',
     recetas: '/recetas',
+    'pagos-reales': '/pagos-reales',
+    venezolanos: '/venezolanos',
+    estudios: '/estudios',
+    gastos: '/gastos',
+    descansos: '/descansos',
 };
 
 export default function App() {
@@ -80,7 +90,7 @@ export default function App() {
         openLoginModal, openRegisterModal,
     } = useAuth();
 
-    const { loading, message, loadingType, startedAt, showDonation, closeDonation, cancelLoading } = useLoading();
+    const { loading, startedAt, showDonation, closeDonation, cancelLoading } = useLoading();
     const { notifications, markAsRead } = useNotifications();
 
     const [darkMode, setDarkMode] = useState(() => localStorage.getItem('theme') !== 'light');
@@ -176,6 +186,11 @@ export default function App() {
               <Route path="/sunat" element={<SunatPage />} />
               <Route path="/propiedades" element={<PropiedadesPage />} />
               <Route path="/recetas" element={<RecetasPage />} />
+              <Route path="/pagos-reales" element={<RequireAuth openModalOnFail={true}><PagosRealesPage /></RequireAuth>} />
+              <Route path="/venezolanos" element={<RequireAuth openModalOnFail={true}><VenezolanosPage /></RequireAuth>} />
+              <Route path="/estudios" element={<RequireAuth openModalOnFail={true}><EstudiosPage /></RequireAuth>} />
+              <Route path="/gastos" element={<RequireAuth openModalOnFail={true}><GastosPage /></RequireAuth>} />
+              <Route path="/descansos" element={<RequireAuth openModalOnFail={true}><DescansosPage /></RequireAuth>} />
                         <Route path="/vehiculos" element={<VehiculosPage />} />
                         <Route path="/admin" element={<RequireAdmin><AdminPage /></RequireAdmin>} />
                         <Route path="/terminos" element={<TermsPage />} />
@@ -224,8 +239,6 @@ export default function App() {
             {createPortal(
                 <ModalLoading
                     loading={loading}
-                    customMessage={message}
-                    loadingType={loadingType}
                     startedAt={startedAt}
                     showDonation={showDonation}
                     onClose={closeDonation}

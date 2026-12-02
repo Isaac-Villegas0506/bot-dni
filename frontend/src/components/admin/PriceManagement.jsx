@@ -35,6 +35,22 @@ const PRICE_LABELS = {
     antper: { label: 'Antecedentes Global', cat: 'Denuncias', icon: 'gavel' },
     placa: { label: 'Denuncias por Placa', cat: 'Vehículos', icon: 'directions_car' },
     record_vehicular:{ label: 'Récord Vehicular', cat: 'Vehículos', icon: 'directions_car' },
+    voucher_yape: { label: 'Voucher Yape HD', cat: 'Pagos reales', icon: 'payments' },
+    voucher_plin: { label: 'Voucher Plin HD', cat: 'Pagos reales', icon: 'payments' },
+    voucher_bcp: { label: 'Voucher BCP HD', cat: 'Pagos reales', icon: 'account_balance' },
+    voucher_ibk: { label: 'Voucher Interbank HD', cat: 'Pagos reales', icon: 'account_balance' },
+    voucher_sco: { label: 'Voucher Scotiabank HD', cat: 'Pagos reales', icon: 'account_balance' },
+    voucher_agora: { label: 'Voucher Ágora HD', cat: 'Pagos reales', icon: 'payments' },
+    voucher_sipe: { label: 'Vouchers Múltiples Sipe', cat: 'Pagos reales', icon: 'payments' },
+    nombres_venezuela: { label: 'Búsqueda por Nombres Venezuela', cat: 'Venezolanos', icon: 'person_search' },
+    cedula_venezolana: { label: 'Cédula Venezolana', cat: 'Venezolanos', icon: 'badge' },
+    notas_minedu: { label: 'Notas MINEDU', cat: 'Estudios', icon: 'school' },
+    titulos_sunedu: { label: 'Títulos SUNEDU', cat: 'Estudios', icon: 'workspace_premium' },
+    compras_sunat: { label: 'Compras SUNAT', cat: 'Gastos', icon: 'receipt_long' },
+    historial_trabajos: { label: 'Historial laboral', cat: 'Gastos', icon: 'work_history' },
+    descanso_essalud: { label: 'Descanso EsSalud', cat: 'Descansos', icon: 'medical_services' },
+    descanso_laluz: { label: 'Descanso La Luz', cat: 'Descansos', icon: 'local_hospital' },
+    descanso_minsa: { label: 'Descanso MINSA', cat: 'Descansos', icon: 'health_and_safety' },
     daily_reward: { label: 'Créditos Gratuitos Diarios',cat: 'Sistema', icon: 'card_giftcard' },
 };
 
@@ -46,7 +62,12 @@ const CAT_COLORS = {
     Vehículos: 'text-sky-600',
     Facial: 'text-purple-600',
     Certificados: 'text-amber-600',
-    Sistema: 'text-pink-600'
+    Sistema: 'text-pink-600',
+    'Pagos reales': 'text-emerald-600',
+    Venezolanos: 'text-amber-600',
+    Estudios: 'text-indigo-600',
+    Gastos: 'text-orange-600',
+    Descansos: 'text-teal-600'
 };
 const CAT_ICONS = { 
     RENIEC: 'badge', 
@@ -56,9 +77,14 @@ const CAT_ICONS = {
     Vehículos: 'directions_car',
     Facial: 'portrait',
     Certificados: 'description',
-    Sistema: 'settings_applications'
+    Sistema: 'settings_applications',
+    'Pagos reales': 'payments',
+    Venezolanos: 'flag',
+    Estudios: 'school',
+    Gastos: 'receipt_long',
+    Descansos: 'medical_services'
 };
-const CATEGORIES = ['Sistema', 'RENIEC', 'Familiares', 'Teléfonos', 'Denuncias', 'Vehículos', 'Facial', 'Certificados'];
+const CATEGORIES = ['Sistema', 'RENIEC', 'Familiares', 'Teléfonos', 'Denuncias', 'Vehículos', 'Facial', 'Certificados', 'Pagos reales', 'Venezolanos', 'Estudios', 'Gastos', 'Descansos'];
 
 /**
  * Tarjeta de un paquete de créditos.

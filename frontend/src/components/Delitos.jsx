@@ -14,6 +14,8 @@ import { OptionCard } from './ui/ConsultSurface';
 import SearchInputModal from './ui/SearchInputModal';
 import MedidasProteccion from './MedidasProteccion';
 
+import ExitWithoutDownloadModal from './ui/ExitWithoutDownloadModal';
+
 /**
  * Parser de denuncias para el formato de BitxData:
  *
@@ -610,52 +612,12 @@ export default function Delitos() {
       />
 
 
-        {showExitModal && (
-          <div className="fixed inset-0 z-[110] flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))]">
-            <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setShowExitModal(false)}></div>
-            <motion.div
-              initial={{ scale: 0.9, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-white dark:bg-slate-900 p-6 rounded-2xl shadow-2xl max-w-sm w-full border border-slate-200 dark:border-slate-700 z-10"
-            >
-              <div className="flex items-center gap-3 mb-4">
-                <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center">
-                  <span className="material-icons-round text-amber-600 dark:text-amber-400">warning</span>
-                </div>
-                <h3 className="font-bold text-slate-900 dark:text-white text-base">¿Salir sin descargar?</h3>
-              </div>
-              <p className="text-sm text-slate-600 dark:text-slate-400 mb-6">
-                Hay PDFs de resultados sin descargar. Si sales, perderás los datos y <strong>no se reembolsarán los créditos</strong>.
-              </p>
-              <div className="flex gap-3">
-                <button
-                  onClick={() => setShowExitModal(false)}
-                  className="flex-1 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors text-sm"
-                >
-                  Quedarse
-                </button>
-                <button
-                  onClick={confirmExit}
-                  disabled={exitCountDown > 0}
-                  className={`flex-1 py-3 rounded-xl font-bold text-white text-sm transition-colors flex items-center justify-center gap-2 ${exitCountDown > 0 ? 'bg-slate-400 cursor-not-allowed' : 'bg-red-500 hover:bg-red-600'}`}
-                >
-                  {exitCountDown > 0 ? (
-                    <>
-                      <span className="material-icons-round text-base animate-spin">sync</span>
-                      Salir ({exitCountDown}s)
-                    </>
-                  ) : (
-                    <>
-                      <span className="material-icons-round text-base">exit_to_app</span>
-                      Sí, salir
-                    </>
-                  )}
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
+        <ExitWithoutDownloadModal
+            isOpen={showExitModal}
+            countdown={exitCountDown}
+            onStay={() => setShowExitModal(false)}
+            onExit={confirmExit}
+        />
 
       <HelpModal
         isOpen={helpModal.isOpen}

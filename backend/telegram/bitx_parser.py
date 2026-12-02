@@ -142,8 +142,12 @@ def is_sin_resultados(text: str) -> bool:
     up = text.upper()
     return any(t in up for t in (
         "SIN RESULTADOS",
-        "NO SE ENCONTRARON DATOS",
+        "NO SE ENCONTRARON",
         "NO SE ENCONTRO",
+        "NO SE HALL",
+        "NO HAY RESULTADOS",
+        "NO HAY DATOS",
+        "SIN COINCIDENCIAS",
         "NO EXISTE",
         "CRÉDITOS NO DESCONTADOS",
         "FORMATO VALIDO",

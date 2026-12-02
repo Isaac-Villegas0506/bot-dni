@@ -34,12 +34,15 @@ export default function SearchInputModal({
     option,
     fields,
     submitLabel = 'Buscar',
+    submitIcon = 'search',
     hint,
     extra,
     maxWidth = 'max-w-sm',
     zIndex = 100,
 }) {
     const primerCampo = useRef(null);
+    const autoEnviadoRef = useRef('');
+    const submitRef = useRef(onSubmit);
 
     // Un solo campo por defecto: el caso más común (DNI o placa).
     const listaCampos = fields?.length
@@ -52,6 +55,32 @@ export default function SearchInputModal({
         const t = setTimeout(() => primerCampo.current?.focus(), 60);
         return () => clearTimeout(t);
     }, [isOpen]);
+
+    // El onSubmit del padre cambia de identidad en cada render; se guarda en
+    // un ref para que la auto-búsqueda no se dispare dos veces por eso.
+    useEffect(() => {
+        submitRef.current = onSubmit;
+    }, [onSubmit]);
+
+    // Auto-búsqueda: se dispara una sola vez cuando el campo declara
+    // autoSearch(valor) y el valor ya está completo (p. ej. DNI de 8 dígitos).
+    const campoAuto = listaCampos.find((campo) => typeof campo.autoSearch === 'function');
+    const valorAuto = campoAuto ? String(campoAuto.value ?? '') : '';
+    const autoCompleto = Boolean(isOpen && !loading && campoAuto && valorAuto && campoAuto.autoSearch(valorAuto));
+
+    useEffect(() => {
+        if (!isOpen) {
+            autoEnviadoRef.current = '';
+            return undefined;
+        }
+        if (!autoCompleto || autoEnviadoRef.current === valorAuto) return undefined;
+        const t = setTimeout(() => {
+            if (autoEnviadoRef.current === valorAuto) return;
+            autoEnviadoRef.current = valorAuto;
+            submitRef.current?.();
+        }, 250);
+        return () => clearTimeout(t);
+    }, [autoCompleto, isOpen, valorAuto]);
 
     if (!isOpen || !option) return null;
 
@@ -78,8 +107,12 @@ export default function SearchInputModal({
                     >
                         {/* Cabecera: icono de la tarjeta + título + cerrar */}
                         <div className="mb-5 flex items-start gap-3">
-                            <div className={`flex size-10 shrink-0 items-center justify-center rounded-lg text-white ${option.color || 'bg-primary'}`}>
-                                <span className="material-icons-round text-[20px]" aria-hidden="true">{option.icon}</span>
+                            <div className={`flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg ${option.logo ? 'border border-slate-200 bg-white p-1 dark:border-slate-700' : `text-white ${option.color || 'bg-primary'}`}`}>
+                                {option.logo ? (
+                                    <img src={option.logo} alt="" className="size-full object-contain" />
+                                ) : (
+                                    <span className="material-icons-round text-[20px]" aria-hidden="true">{option.icon}</span>
+                                )}
                             </div>
                             <div className="min-w-0 flex-1">
                                 <h3 id="search-modal-title" className="text-base font-bold leading-tight text-slate-900 text-balance dark:text-white">
@@ -137,11 +170,12 @@ export default function SearchInputModal({
                                     Cancelar
                                 </button>
                                 <button
-                                    type="submit"
+                                    type="button"
+                                    onClick={() => onSubmit?.()}
                                     disabled={loading}
                                     className="btn-primary-minimal min-h-[44px] flex-1 px-4 text-sm disabled:opacity-60"
                                 >
-                                    <span className="material-icons-round text-[18px]" aria-hidden="true">search</span>
+                                    <span className="material-icons-round text-[18px]" aria-hidden="true">{submitIcon}</span>
                                     {loading ? 'Consultando…' : submitLabel}
                                 </button>
                             </div>
@@ -182,6 +216,21 @@ function CampoControl({ campo, inputRef, onSubmit }) {
         onChange?.(v);
     };
 
+    if (campo.type === 'select') {
+        return (
+            <select
+                ref={inputRef}
+                value={value}
+                onChange={(e) => onChange?.(e.target.value)}
+                className="min-h-[44px] w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/15 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            >
+                {(campo.options || []).map((item) => (
+                    <option key={item.value} value={item.value}>{item.label}</option>
+                ))}
+            </select>
+        );
+    }
+
     return (
         <input
             ref={inputRef}
@@ -196,7 +245,7 @@ function CampoControl({ campo, inputRef, onSubmit }) {
                 }
                 onKeyDown?.(e);
             }}
-            inputMode={numeric ? 'numeric' : 'text'}
+            inputMode={campo.inputMode || (numeric ? 'numeric' : 'text')}
             maxLength={maxLength}
             placeholder={placeholder}
             autoComplete="off"
