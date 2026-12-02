@@ -12,6 +12,8 @@ import HelpModal from './HelpModal';
 import AlertModal from './AlertModal';
 import PdfViewer from './PdfViewer';
 
+import ExitWithoutDownloadModal from './ui/ExitWithoutDownloadModal';
+
 /**
  * Pestaña SUNAT.
  *
@@ -411,44 +413,12 @@ export default function Sunat() {
 
 
             {/* Aviso de salida */}
-            {showExitModal && (
-                <div className="fixed inset-0 z-[110] flex items-center justify-center px-[max(1rem,var(--safe-left))] py-[max(1rem,var(--safe-top))]">
-                    <div className="absolute inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setShowExitModal(false)} />
-                    <motion.div
-                        initial={{ scale: 0.9, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        className="relative z-10 w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
-                    >
-                        <div className="mb-4 flex items-center gap-3">
-                            <div className="flex size-10 items-center justify-center rounded-xl bg-amber-100 dark:bg-amber-900/30">
-                                <span className="material-icons-round text-amber-600 dark:text-amber-400">warning</span>
-                            </div>
-                            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                                ¿Salir sin descargar?
-                            </h3>
-                        </div>
-                        <p className="mb-6 text-sm text-slate-600 dark:text-slate-400">
-                            El documento no se ha descargado. Si sales, perderás el resultado y
-                            <strong> no se reembolsarán los créditos</strong>.
-                        </p>
-                        <div className="flex gap-3">
-                            <button
-                                onClick={() => setShowExitModal(false)}
-                                className="flex-1 rounded-xl border border-slate-200 py-3 text-sm font-bold text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                            >
-                                Quedarse
-                            </button>
-                            <button
-                                onClick={confirmarSalida}
-                                disabled={exitCountDown > 0}
-                                className={`flex flex-1 items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold text-white transition-colors ${exitCountDown > 0 ? 'cursor-not-allowed bg-slate-400' : 'bg-red-500 hover:bg-red-600'}`}
-                            >
-                                {exitCountDown > 0 ? `Salir (${exitCountDown}s)` : 'Sí, salir'}
-                            </button>
-                        </div>
-                    </motion.div>
-                </div>
-            )}
+            <ExitWithoutDownloadModal
+                isOpen={showExitModal}
+                countdown={exitCountDown}
+                onStay={() => setShowExitModal(false)}
+                onExit={confirmarSalida}
+            />
 
             <HelpModal
                 isOpen={helpModal.isOpen}

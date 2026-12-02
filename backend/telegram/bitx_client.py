@@ -100,6 +100,35 @@ BOT_COMMANDS: dict[str, dict] = {
     "soat":             {"cmd": "/soatpdf",    "timeout": 180, "label": "CERTIFICADO SOAT"},
     "revitec":          {"cmd": "/revitecpdf", "timeout": 210, "label": "REVISION TECNICA"},
     "tiveg":            {"cmd": "/tiveg",      "timeout": 180, "label": "TIVE VEHICULAR"},
+    # Pagos reales (vouchers de pago). El bot responde con una imagen HD del
+    # voucher, así que se deja margen: el anti-spam de 3 s y la generación del
+    # comprobante suelen tardar más que una consulta de datos.
+    "voucher_yape":     {"cmd": "/yape",  "timeout": 150, "label": "VOUCHER YAPE"},
+    "voucher_plin":     {"cmd": "/plin",  "timeout": 150, "label": "VOUCHER PLIN"},
+    "voucher_bcp":      {"cmd": "/bcp",   "timeout": 150, "label": "VOUCHER BCP"},
+    "voucher_ibk":      {"cmd": "/ibk",   "timeout": 150, "label": "VOUCHER INTERBANK"},
+    "voucher_sco":      {"cmd": "/sco",   "timeout": 150, "label": "VOUCHER SCOTIABANK"},
+    "voucher_agora":    {"cmd": "/agora", "timeout": 150, "label": "VOUCHER AGORA"},
+    "voucher_sipe":     {"cmd": "/sipe",  "timeout": 150, "label": "VOUCHER SIPE"},
+    # Venezuela (SAIME). /ce devuelve texto + foto, huella y firma; /nmve,
+    # solo el listado de personas que coinciden con los nombres.
+    "nombres_venezuela":  {"cmd": "/nmve", "timeout": 180, "label": "NOMBRES VENEZUELA"},
+    "cedula_venezolana":  {"cmd": "/ce",   "timeout": 180, "label": "CEDULA VENEZOLANA"},
+    # Estudios: /minedu devuelve el historial de matrículas en texto y uno o
+    # varios PDF de certificado; /sunedu, solo el listado de grados y títulos.
+    "notas_minedu":       {"cmd": "/minedu", "timeout": 180, "label": "NOTAS MINEDU"},
+    "titulos_sunedu":     {"cmd": "/sunedu", "timeout": 150, "label": "TITULOS SUNEDU"},
+    # Gastos: /consu devuelve el reporte de consumos SUNAT en PDF; /trabajos,
+    # el resumen laboral en texto y el historial completo en un .txt adjunto.
+    "compras_sunat":      {"cmd": "/consu",    "timeout": 210, "label": "COMPRAS SUNAT"},
+    "historial_trabajos": {"cmd": "/trabajos", "timeout": 210, "label": "HISTORIAL LABORAL"},
+    # Descansos médicos. Formatos con pipes (verificados con el bot real):
+    #   /dessalud Hospital|Nombre|DNI|Motivo|Inicio|Fin
+    #   /dlaluz   Nombre|DNI|Provincia|Diagnostico|Especialidad|Dias|Fecha|Hora
+    #   /dminsa   Hospital|Nombre|DNI|Motivo|Inicio|Fin
+    "descanso_essalud":   {"cmd": "/dessalud", "timeout": 210, "label": "DESCANSO ESSALUD"},
+    "descanso_laluz":     {"cmd": "/dlaluz",   "timeout": 210, "label": "DESCANSO LA LUZ"},
+    "descanso_minsa":     {"cmd": "/dminsa",   "timeout": 210, "label": "DESCANSO MINSA"},
     # Facial (envía foto, no texto)
     "facial":           {"cmd": "/reco",  "timeout": 150, "label": "REPORTE FACIAL"},
 }
@@ -110,6 +139,10 @@ BOT_COMMANDS: dict[str, dict] = {
 # (el bot a veces parte el resultado en varios mensajes).
 POLL_INTERVAL = 1.5
 STABLE_CYCLES = 2
+# Comandos donde el bot puede mandar un "sin resultados" y después el PDF
+# bueno (resto de una consulta anterior). Ahí se mantiene la espera completa:
+# cortar antes perdería el documento.
+SIN_RESULTADOS_ESPERA_COMPLETA = {"requisitorias", "acta_defuncion"}
 # Si ya hay archivos pero aún no texto, se espera más: el bot manda los PDF
 # primero y el listado (denuncias, líneas) unos segundos después.
 STABLE_CYCLES_SIN_TEXTO = 6
@@ -146,6 +179,13 @@ _FILE_KINDS = {
     "Acta_Nacimiento_":    ("files", "pdf"),
     "Acta_Defuncion_":     ("files", "pdf"),
     "Acta_Matrimonio_":    ("files", "pdf"),
+    # Gastos (consumos SUNAT e historial laboral)
+    "Consumos_SUNAT_":     ("files", "pdf"),
+    "Historial_Trabajos_": ("files", "txt"),
+    # Descansos médicos
+    "CITT_EsSalud_":       ("files", "pdf"),
+    "Descanso_MINSA_":     ("files", "pdf"),
+    "ClinicaLaLuz_":       ("files", "pdf"),
     # SUNAT
     "RUC_":                ("files", "pdf"),
     "SUNAT_":              ("files", "pdf"),
@@ -350,6 +390,7 @@ async def run_command(
         progreso_visto = False
         ultimo_msg_id = sent.id
         quietos = 0          # ciclos seguidos sin mensajes nuevos
+        quietos_sin_resultados = 0    # ciclos quietos tras un "sin resultados"
         sin_resultados_visto = None   # aviso de "sin resultados" a la espera
         inicio = asyncio.get_event_loop().time()
         primer_msg_en = None   # para medir la latencia real del bot
@@ -477,6 +518,19 @@ async def run_command(
                         break
                 else:
                     quietos = 0
+
+            # El bot ya avisó de que no encontró información: no tiene sentido
+            # esperar el timeout completo (60-210 s) con la web en "buscando".
+            # Se corta en el siguiente ciclo quieto. /rq y /actdef quedan fuera
+            # porque a veces mandan el aviso antes del PDF bueno.
+            if (sin_resultados_visto and not result.files and not result.photos
+                    and command_key not in SIN_RESULTADOS_ESPERA_COMPLETA):
+                if nuevos == 0:
+                    quietos_sin_resultados += 1
+                    if quietos_sin_resultados >= 1:
+                        break
+                else:
+                    quietos_sin_resultados = 0
 
             await asyncio.sleep(POLL_INTERVAL)
 

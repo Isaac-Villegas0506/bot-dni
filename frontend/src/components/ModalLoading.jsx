@@ -4,163 +4,51 @@ import Modal from './ui/Modal';
 import { ModalButton, ModalCloseButton, ModalHeader, ModalSection } from './ui/ModalElements';
 import { Z_INDEX } from '../lib/zIndex';
 
-const getExpectedSeconds = (type, message) => {
-    if (type === 'reniec') return 20;
-    if (type === 'fiscalia') return 120; // Fiscalia can take a long time returning multiple cases
-    if (type === 'delitos') return 60;
-    if (type === 'policiales' || type === 'judiciales' || type === 'penales') return 25;
-    if (type === 'vehiculos') return 20;
-    if (type === 'telefonos') return 20;
-    if (type === 'familiares') return 60; // Often produces PDFs
-    if (type === 'metadata') return 60; // Info Global: reporte integrado en PDF
-    if (type === 'facial') return 60;
-    if (type === 'actas') return 90;
-    if (type === 'sunat') return 60;
-    if (type === 'propiedades') return 90;
-    if (type === 'recetas') return 60; // RENIEC puede tardar en generar el acta
-
-    if (!message) return 0;
-    if (message.toUpperCase().includes('PDF')) return 60;
-    if (message.includes('120s')) return 120;
-    if (message.includes('50s')) return 50;
-    return 15;
+// Todas las consultas comparten el mismo modal de carga: mismo diseño, misma
+// barra de progreso y mensajes genéricos de búsqueda. No hay textos por tipo
+// de consulta para que la experiencia sea idéntica en toda la web.
+const LOADING_PHRASES = {
+    stage1: [
+        'Estableciendo conexión segura...',
+        'Iniciando la búsqueda...',
+        'Preparando la consulta...',
+        'Conectando con el servidor central...',
+        'Validando los datos enviados...',
+    ],
+    stage2: [
+        'Consultando los registros...',
+        'Buscando coincidencias...',
+        'Cruzando información...',
+        'Verificando los datos...',
+        'Procesando la consulta...',
+    ],
+    stage3: [
+        'Aún buscando... esto puede tomar un momento...',
+        'Filtrando los resultados...',
+        'Revisando la información encontrada...',
+        'Consolidando los datos...',
+        'La búsqueda sigue en curso...',
+    ],
+    stage4: [
+        '¡Casi listo! Preparando el resultado...',
+        'La búsqueda está tardando un poco, por favor espera...',
+        'Dando formato al resultado...',
+        'Ultimando detalles de tu consulta...',
+        'En breve verás el resultado...',
+    ],
 };
 
-// 4 etapas de carga con ~5 variantes aleatorias cada una
-const ALL_LOADING_PHRASES = {
-    default: {
-        stage1: [ // 0-3 segundos
-            "Estableciendo conexión segura...",
-            "Iniciando búsqueda en los registros...",
-            "Preparando motores de búsqueda...",
-            "Conectando con el servidor central...",
-            "Analizando parámetros de entrada..."
-        ],
-        stage2: [ // 3-8 segundos
-            "Consultando bases de datos gubernamentales...",
-            "Cruzando información en tiempo real...",
-            "Buscando coincidencias exactas...",
-            "Verificando identidad en el sistema...",
-            "Procesando grandes volúmenes de datos..."
-        ],
-        stage3: [ // 8-15 segundos
-            "Aún buscando... esto puede tomar un momento...",
-            "Recopilando antecedentes e historiales...",
-            "Filtrando resultados encontrados...",
-            "Validando la autenticidad de los datos...",
-            "Consolidando el reporte de información..."
-        ],
-        stage4: [ // > 15 segundos
-            "¡Casi listo! Dando formato al documento...",
-            "Optimizando imágenes y certificados...",
-            "Generando la vista final para ti...",
-            "La búsqueda está tardando un poco, por favor espera...",
-            "Ultimando detalles de tu consulta..."
-        ]
-    },
-    reniec: {
-        stage1: ["Conectando con RENIEC...", "Estableciendo conexión segura..."],
-        stage2: ["Consultando padrón nacional...", "Verificando identidad..."],
-        stage3: ["Cruzando datos biométricos...", "Recopilando información..."],
-        stage4: ["Generando ficha RENIEC...", "Aún buscando... esto puede tomar un momento..."]
-    },
-    fiscalia: {
-        stage1: ["Conectando con el Ministerio Público...", "Iniciando búsqueda de casos..."],
-        stage2: ["Buscando antecedentes y denuncias...", "Consultando registros fiscales..."],
-        stage3: ["Filtrando casos fiscales...", "Recopilando historiales..."],
-        stage4: ["Consolidando reporte fiscal...", "Procesando documento..."]
-    },
-    policiales: {
-        stage1: ["Conectando con la PNP...", "Estableciendo conexión..."],
-        stage2: ["Consultando antecedentes policiales...", "Verificando base de datos PNP..."],
-        stage3: ["Verificando requisitorias...", "Cruzando información..."],
-        stage4: ["Generando certificado policial...", "Dando formato al documento..."]
-    },
-    judiciales: {
-        stage1: ["Conectando con el Poder Judicial...", "Estableciendo conexión..."],
-        stage2: ["Consultando antecedentes judiciales...", "Verificando registros..."],
-        stage3: ["Verificando condenas...", "Cruzando información..."],
-        stage4: ["Generando certificado judicial...", "Dando formato al documento..."]
-    },
-    penales: {
-        stage1: ["Conectando con el INPE...", "Conectando con el Poder Judicial..."],
-        stage2: ["Consultando antecedentes penales...", "Verificando registros..."],
-        stage3: ["Verificando registros penitenciarios...", "Cruzando información..."],
-        stage4: ["Generando certificado penal...", "Dando formato al documento..."]
-    },
-    vehiculos: {
-        stage1: ["Conectando con SUNARP y MTC...", "Preparando consulta..."],
-        stage2: ["Consultando registro vehicular...", "Buscando placa..."],
-        stage3: ["Verificando papeletas y SOAT...", "Recopilando historial..."],
-        stage4: ["Consolidando información del vehículo...", "Generando reporte..."]
-    },
-    telefonos: {
-        stage1: ["Conectando con operadoras de telecomunicaciones...", "Iniciando consulta..."],
-        stage2: ["Verificando titularidad de la línea...", "Consultando registros..."],
-        stage3: ["Buscando líneas asociadas...", "Cruzando información..."],
-        stage4: ["Generando reporte telefónico...", "Consolidando reporte..."]
-    },
-    // Actas RENIEC: el texto cambia según el acta que se esté generando.
-    actas: {
-        stage1: ["Conectando con RENIEC...", "Abriendo el registro civil..."],
-        stage2: ["Buscando el acta en el archivo digital...", "Verificando el DNI en el padrón..."],
-        stage3: ["Validando la partida...", "Sellando el documento..."],
-        stage4: ["Generando el PDF del acta...", "Esto puede tardar un momento..."]
-    },
-    acta_nacimiento: {
-        stage1: ["Conectando con RENIEC...", "Abriendo el registro civil..."],
-        stage2: ["Buscando la partida de nacimiento...", "Verificando el titular..."],
-        stage3: ["Validando el acta digital...", "Aplicando sello oficial..."],
-        stage4: ["Generando el PDF del acta...", "Casi listo..."]
-    },
-    acta_defuncion: {
-        stage1: ["Conectando con RENIEC...", "Consultando el registro civil..."],
-        stage2: ["Buscando el acta de defunción...", "Verificando la fecha indicada..."],
-        stage3: ["Validando el registro...", "Aplicando sello oficial..."],
-        stage4: ["Generando el PDF del acta...", "Casi listo..."]
-    },
-    acta_matrimonio: {
-        stage1: ["Conectando con RENIEC...", "Consultando el registro civil..."],
-        stage2: ["Buscando el acta matrimonial...", "Verificando ambos cónyuges..."],
-        stage3: ["Cruzando los DNI...", "Validando la fecha de celebración..."],
-        stage4: ["Generando el PDF del acta...", "Casi listo..."]
-    },
-    recetas: {
-        stage1: ["Conectando con el sistema de salud...", "Validando los datos del paciente..."],
-        stage2: ["Generando la receta digital...", "Asignando código de receta..."],
-        stage3: ["Aplicando formato oficial...", "Verificando los medicamentos..."],
-        stage4: ["Creando el PDF de la receta...", "Casi listo..."]
-    },
-    propiedades: {
-        stage1: ["Conectando con SUNARP...", "Validando la placa..."],
-        stage2: ["Consultando el registro de propiedad vehicular...", "Buscando la partida..."],
-        stage3: ["Recuperando datos del vehículo...", "Verificando propietarios..."],
-        stage4: ["Generando el documento...", "Casi listo..."]
-    },
-    sunat: {
-        stage1: ["Conectando con SUNAT...", "Validando el documento..."],
-        stage2: ["Consultando el padrón de contribuyentes...", "Buscando el RUC..."],
-        stage3: ["Verificando estado y condición...", "Cruzando información..."],
-        stage4: ["Generando la ficha RUC...", "Casi listo..."]
-    },
-    requisitorias: {
-        stage1: ["Conectando con la PNP...", "Estableciendo conexión..."],
-        stage2: ["Consultando el registro de requisitorias...", "Verificando el DNI..."],
-        stage3: ["Cruzando información policial...", "Buscando órdenes vigentes..."],
-        stage4: ["Generando el certificado...", "Dando formato al documento..."]
-    }
-};
+// Referencia para la barra: no pretende ser exacta, solo avanzar de forma
+// creíble. Con 40 s llega a ~95 % y se queda ahí si la consulta tarda más.
+const EXPECTED_SECONDS = 40;
 
 const getRandomPhrase = (stageArray) => stageArray[Math.floor(Math.random() * stageArray.length)];
 
-export default function ModalLoading({ loading, showDonation, onClose, onCancel, customMessage = null, loadingType = 'default', startedAt = 0 }) {
+export default function ModalLoading({ loading, showDonation, onClose, onCancel, startedAt = 0 }) {
     const [showQRViewer, setShowQRViewer] = useState(false);
     const [now, setNow] = useState(() => Date.now());
-    const phrases = useMemo(
-        () => ALL_LOADING_PHRASES[loadingType] || ALL_LOADING_PHRASES['default'],
-        [loadingType],
-    );
-    const totalSeconds = getExpectedSeconds(loadingType, customMessage);
+    const phrases = LOADING_PHRASES;
+    const totalSeconds = EXPECTED_SECONDS;
 
     useEffect(() => {
         let syncTimer;
@@ -260,7 +148,7 @@ export default function ModalLoading({ loading, showDonation, onClose, onCancel,
                                             className="w-full"
                                         >
                                             <ModalHeader
-                                                title={customMessage || 'Buscando datos...'}
+                                                title="Buscando datos..."
                                                 description={currentPhrase}
                                                 tone="info"
                                                 align="center"

@@ -52,8 +52,12 @@ export function OptionCard({
 
             <div className="flex min-h-full flex-col gap-3">
                 <div className="relative w-fit">
-                    <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-lg ${iconClass}`}>
-                        <span className="material-icons-round text-2xl" aria-hidden="true">{option.icon}</span>
+                    <div className={`flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg ${option.logo ? 'border border-slate-200 bg-white p-1.5 dark:border-slate-700 dark:bg-white' : iconClass}`}>
+                        {option.logo ? (
+                            <img src={option.logo} alt={`Logo de ${option.title}`} className="size-full object-contain" />
+                        ) : (
+                            <span className="material-icons-round text-2xl" aria-hidden="true">{option.icon}</span>
+                        )}
                     </div>
                     {(badge || option.isNew) && (
                         <span className="absolute -right-3 -top-2 rounded-full border border-amber-200 bg-amber-100 px-1.5 py-0.5 text-[9px] font-black text-amber-700 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300">

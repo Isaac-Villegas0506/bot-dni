@@ -240,6 +240,11 @@ export default function Sidebar({ isOpen, onClose, onNav }) {
                                                 <MenuItem icon="medication" label="Recetas" active={path === '/recetas'} disabled={!isFeatureEnabled('feature_recetas')} onClick={() => handleNavClick('recetas')} isNew={true} />
                                                 <MenuItem icon="home_work" label="Propiedades" active={path === '/propiedades'} disabled={!isFeatureEnabled('feature_propiedades')} onClick={() => handleNavClick('propiedades')} isNew={true} />
                                                 <MenuItem icon="receipt_long" label="SUNAT" active={path === '/sunat'} disabled={!isFeatureEnabled('feature_sunat')} onClick={() => handleNavClick('sunat')} isNew={true} />
+                                                <MenuItem icon="payments" label="Pagos reales" active={path === '/pagos-reales'} disabled={!isFeatureEnabled('feature_pagos_reales')} onClick={() => handleNavClick('pagos-reales')} isNew={true} />
+                    <MenuItem icon="flag" label="Venezolanos" active={path === '/venezolanos'} disabled={!isFeatureEnabled('feature_venezolanos')} onClick={() => handleNavClick('venezolanos')} isNew={true} />
+                    <MenuItem icon="school" label="Estudios" active={path === '/estudios'} disabled={!isFeatureEnabled('feature_estudios')} onClick={() => handleNavClick('estudios')} isNew={true} />
+                    <MenuItem icon="receipt_long" label="Gastos" active={path === '/gastos'} disabled={!isFeatureEnabled('feature_gastos')} onClick={() => handleNavClick('gastos')} isNew={true} />
+                    <MenuItem icon="medical_services" label="Descansos" active={path === '/descansos'} disabled={!isFeatureEnabled('feature_descansos')} onClick={() => handleNavClick('descansos')} isNew={true} />
                                                 <MenuItem icon="directions_car" label="Vehículos" active={path === '/vehiculos'} disabled={!isFeatureEnabled('feature_vehiculos')} onClick={() => handleNavClick('vehiculos')} isNew={true} />
                                             </div>
                                         </div>

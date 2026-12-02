@@ -7,7 +7,7 @@ import AlertModal from './AlertModal';
 import { BackButton } from './ui/ConsultSurface';
 import { getApiUrl } from '../utils/api';
 import { ERRORES_RED } from '../utils/mensajes';
-import { piePromocional, WEB_URL } from '../utils/pdfMarca';
+import { piePromocional, WEB_URL, ALTO_PIE } from '../utils/pdfMarca';
 
 export default function ResultCard({ result: incomingResult, searchType, onOpenDonation, onBack }) {
     const [previewData, setPreviewData] = useState(null);
@@ -165,7 +165,7 @@ export default function ResultCard({ result: incomingResult, searchType, onOpenD
             ].filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '' && String(v).trim() !== 'N/A');
 
             for (const [label, valor] of campos) {
-                if (y > H - M) {
+                if (y > H - ALTO_PIE - 12) {
                     pdf.addPage();
                     y = M;
                 }

@@ -22,6 +22,14 @@ import httpx
 import image_hosting
 import image_convert
 import unlimited_expiry
+from telegram.gastos_parser import parse_consumos_pdf, parse_historial_txt
+
+# pypdf solo se usa para leer el PDF de /consu. Si falta la dependencia, la
+# consulta sigue funcionando y la web muestra el aviso de detalle no disponible.
+try:
+    from pypdf import PdfReader
+except ImportError:  # pragma: no cover
+    PdfReader = None
 
 # --- Setup Logging ---
 logging.basicConfig(level=logging.INFO)
@@ -2619,8 +2627,9 @@ async def _consulta_sunat(
     opcion: str,
     etiqueta_log: str,
     enviar,
+    mensaje: str = "Consulta SUNAT realizada correctamente",
 ):
-    """Lógica común de las consultas SUNAT: cobra solo si hay resultado."""
+    """Lógica común de SUNAT y Estudios: cobra solo si hay resultado."""
     try:
         user_id = user["id"]
         cost = await db.get_cost_for_option(opcion)
@@ -2656,7 +2665,7 @@ async def _consulta_sunat(
 
         return {
             "status": "success",
-            "message": "Consulta SUNAT realizada correctamente",
+            "message": mensaje,
             "file_path": datos.get("file_path"),
             "file_paths": paths,
             "data": {k: v for k, v in datos.items() if not k.startswith("_")},
@@ -2892,6 +2901,8 @@ async def _consulta_receta(
     etiqueta_log: str,
     objetivo: str,
     enviar,
+    mensaje: str = "Receta generada correctamente",
+    sin_dato: str = "El bot no devolvió la receta. Revisa los datos.",
 ):
     """Cobro y registro comunes de las recetas."""
     try:
@@ -2912,7 +2923,7 @@ async def _consulta_receta(
 
         paths = datos.get("file_paths") or ([datos["file_path"]] if datos.get("file_path") else [])
         if not paths:
-            raise SinResultadosError("El bot no devolvió la receta. Revisa los datos.")
+            raise SinResultadosError(sin_dato)
 
         if not es_admin and not es_ilimitado:
             await db.deduct_credits(user_id, cost)
@@ -2921,7 +2932,7 @@ async def _consulta_receta(
 
         return {
             "status": "success",
-            "message": "Receta generada correctamente",
+            "message": mensaje,
             "file_path": datos.get("file_path"),
             "file_paths": paths,
             "data": {k: v for k, v in datos.items() if not k.startswith("_")},
@@ -2992,6 +3003,737 @@ async def receta_laluz(request: Request, body_data: dict = Body(...), user: dict
             nombre, dni, edad, provincia, diagnostico, medicamentos,
         ),
     )
+
+
+# --- Descansos medicos -------------------------------------------------------
+# Formatos que acepta el bot (los tres separan los campos con «|»):
+#   /dessalud Hospital|Nombre|DNI|Motivo|Inicio|Fin      (fechas DD-MM-AAAA)
+#   /dminsa   Hospital|Nombre|DNI|Motivo|Inicio|Fin      (fechas DD-MM-AAAA)
+#   /dlaluz   Nombre|DNI|Provincia|Diagnostico|Especialidad|Dias|Fecha|Hora
+# Las fechas se validan aquí: si van mal, el bot responde con su plantilla de
+# ejemplo en vez del documento.
+
+_FECHA_DMA = _re.compile(r"^\d{2}-\d{2}-\d{4}$")
+_FECHA_ISO = _re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _campo_fecha(valor, nombre: str, *, iso: bool = False):
+    """Valida una fecha y devuelve (texto para el bot, date)."""
+    limpio = str(valor or "").strip()
+    try:
+        if _FECHA_DMA.match(limpio):
+            fecha = _dt.datetime.strptime(limpio, "%d-%m-%Y").date()
+        elif _FECHA_ISO.match(limpio):
+            fecha = _dt.datetime.strptime(limpio, "%Y-%m-%d").date()
+        else:
+            raise ValueError
+    except ValueError:
+        raise HTTPException(
+            400,
+            detail=f"La fecha {nombre} debe tener el formato DD-MM-AAAA.",
+        )
+    # El bot espera DD-MM-AAAA salvo en La Luz, que también acepta ISO.
+    return (fecha.strftime("%Y-%m-%d") if iso else fecha.strftime("%d-%m-%Y")), fecha
+
+
+def _campo_hora(valor) -> str:
+    limpio = str(valor or "").strip()
+    if not _re.match(r"^([01]\d|2[0-3]):[0-5]\d$", limpio):
+        raise HTTPException(400, detail="La hora debe tener el formato HH:MM (24 horas).")
+    return limpio
+
+
+def _campo_dias(valor, *, maximo: int = 365) -> str:
+    limpio = str(valor or "").strip()
+    if not limpio.isdigit():
+        raise HTTPException(400, detail="Los días de descanso deben ser un número.")
+    dias = int(limpio)
+    if dias < 1 or dias > maximo:
+        raise HTTPException(400, detail=f"Los días de descanso deben estar entre 1 y {maximo}.")
+    return str(dias)
+
+
+@app.post("/api/descansos/essalud")
+async def descanso_essalud(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Descanso EsSalud — /dessalud Hospital|Nombre|DNI|Motivo|Inicio|Fin"""
+    hospital = _campo_receta(body_data.get("hospital"), "hospital")
+    nombre = _campo_receta(body_data.get("nombre"), "nombre del paciente")
+    dni = _validar_dni8(body_data.get("dni"))
+    check_banned_dni(dni)
+    motivo = _campo_receta(body_data.get("motivo"), "motivo", maximo=120)
+    inicio, fecha_inicio = _campo_fecha(body_data.get("inicio"), "de inicio")
+    fin, fecha_fin = _campo_fecha(body_data.get("fin"), "de fin")
+    if fecha_fin < fecha_inicio:
+        raise HTTPException(400, detail="La fecha de fin no puede ser anterior a la de inicio.")
+
+    return await _consulta_receta(
+        request, user,
+        opcion="descanso_essalud",
+        etiqueta_log="descanso_essalud",
+        objetivo=dni,
+        enviar=lambda: bot_client.query_descanso_essalud(hospital, nombre, dni, motivo, inicio, fin),
+        mensaje="Descanso médico EsSalud generado correctamente",
+        sin_dato="El bot no devolvió el descanso médico. Revisa los datos.",
+    )
+
+
+@app.post("/api/descansos/minsa")
+async def descanso_minsa(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Descanso MINSA — /dminsa Hospital|Nombre|DNI|Motivo|Inicio|Fin"""
+    hospital = _campo_receta(body_data.get("hospital"), "hospital")
+    nombre = _campo_receta(body_data.get("nombre"), "nombre del paciente")
+    dni = _validar_dni8(body_data.get("dni"))
+    check_banned_dni(dni)
+    motivo = _campo_receta(body_data.get("motivo"), "motivo", maximo=120)
+    inicio, fecha_inicio = _campo_fecha(body_data.get("inicio"), "de inicio")
+    fin, fecha_fin = _campo_fecha(body_data.get("fin"), "de fin")
+    if fecha_fin < fecha_inicio:
+        raise HTTPException(400, detail="La fecha de fin no puede ser anterior a la de inicio.")
+
+    return await _consulta_receta(
+        request, user,
+        opcion="descanso_minsa",
+        etiqueta_log="descanso_minsa",
+        objetivo=dni,
+        enviar=lambda: bot_client.query_descanso_minsa(hospital, nombre, dni, motivo, inicio, fin),
+        mensaje="Descanso médico MINSA generado correctamente",
+        sin_dato="El bot no devolvió el descanso médico. Revisa los datos.",
+    )
+
+
+@app.post("/api/descansos/laluz")
+async def descanso_laluz(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Descanso La Luz — /dlaluz Nombre|DNI|Provincia|Diagnostico|Especialidad|Dias|Fecha|Hora"""
+    nombre = _campo_receta(body_data.get("nombre"), "nombre del paciente")
+    dni = _validar_dni8(body_data.get("dni"))
+    check_banned_dni(dni)
+    provincia = _campo_receta(body_data.get("provincia"), "provincia")
+    diagnostico = _campo_receta(body_data.get("diagnostico"), "diagnóstico", maximo=200)
+    especialidad = _campo_receta(body_data.get("especialidad"), "especialidad")
+    dias = _campo_dias(body_data.get("dias"))
+    fecha, _ = _campo_fecha(body_data.get("fecha"), "de atención", iso=True)
+    hora = _campo_hora(body_data.get("hora"))
+
+    return await _consulta_receta(
+        request, user,
+        opcion="descanso_laluz",
+        etiqueta_log="descanso_laluz",
+        objetivo=dni,
+        enviar=lambda: bot_client.query_descanso_laluz(
+            nombre, dni, provincia, diagnostico, especialidad, dias, fecha, hora,
+        ),
+        mensaje="Descanso médico La Luz generado correctamente",
+        sin_dato="El bot no devolvió el descanso médico. Revisa los datos.",
+    )
+
+
+# --- PAGOS REALES (vouchers) ------------------------------------------------
+
+# El bot devuelve los vouchers como imagen HD (no PDF). Algunos comandos
+# responden con un PNG y otros con JPG, así que se aceptan ambos.
+_VOUCHER_MONTO_RE = _re.compile(r"^\d{1,4}([.,]\d{1,2})?$")
+# Tipos de operación que acepta el bot. Yape y Plin se usan tanto en los
+# comandos de billetera como en el campo "tipo" de los bancos.
+_VOUCHER_TIPOS = {"YAPE", "PLIN", "SIP", "BIM", "DALE"}
+
+
+def _voucher_monto(valor) -> str:
+    """
+    Normaliza el monto a «1234.56».
+
+    El bot espera punto decimal y sin separador de miles. Se acepta coma
+    porque en Perú se escribe «20,50», y un monto con coma llegaba tal cual al
+    comando y el bot lo rechazaba.
+    """
+    limpio = str(valor or "").strip().replace(",", ".")
+    limpio = limpio.replace("S/", "").replace("s/", "").strip()
+    if not _VOUCHER_MONTO_RE.match(limpio):
+        raise HTTPException(
+            400,
+            detail="El monto no es válido. Escribe solo números, por ejemplo: 20.00",
+        )
+    numero = float(limpio)
+    if numero <= 0:
+        raise HTTPException(400, detail="El monto debe ser mayor que cero.")
+    if numero > 9999:
+        raise HTTPException(400, detail="El monto no puede superar los 9999.")
+    return f"{numero:.2f}"
+
+
+def _voucher_numero(valor) -> str:
+    """
+    Número de celular o código de operación.
+
+    Yape y Plin usan 9 dígitos, pero en BCP/Interbank/Scotiabank el mismo
+    campo es el código de la operación (3-15 dígitos), así que no se exige
+    longitud de celular.
+    """
+    limpio = _re.sub(r"[\s-]", "", str(valor or ""))
+    if not limpio.isdigit() or not (3 <= len(limpio) <= 15):
+        raise HTTPException(
+            400,
+            detail="El número debe tener entre 3 y 15 dígitos, sin espacios ni guiones.",
+        )
+    return limpio
+
+
+def _voucher_tipo(valor) -> str:
+    """Tipo de operación (Yape, Plin, Sip, Bim, Dale)."""
+    limpio = str(valor or "").strip().upper()
+    if limpio not in _VOUCHER_TIPOS:
+        raise HTTPException(
+            400,
+            detail="El tipo de operación no es válido. Elige Yape, Plin, Sip, Bim o Dale.",
+        )
+    return limpio
+
+
+def _voucher_opcion(valor) -> str:
+    """Opción 1-5 que piden /agora y /sipe."""
+    limpio = str(valor or "").strip()
+    if not limpio.isdigit() or not (1 <= int(limpio) <= 5):
+        raise HTTPException(400, detail="La opción debe ser un número del 1 al 5.")
+    return str(int(limpio))
+
+
+async def _consulta_voucher(
+    request: Request,
+    user: dict,
+    *,
+    opcion: str,
+    etiqueta_log: str,
+    objetivo: str,
+    enviar,
+):
+    """
+    Cobro y registro comunes de los vouchers.
+
+    A diferencia de las recetas, aquí el resultado es una IMAGEN: si el bot no
+    devuelve ninguna foto no se cobra, porque no hay comprobante que entregar.
+    """
+    try:
+        user_id = user["id"]
+        cost = await db.get_cost_for_option(opcion)
+        cost = cost if cost is not None else 5
+
+        es_admin = user.get("role") == "admin"
+        es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
+        if not es_admin and not es_ilimitado:
+            if user.get("credits", 0) < cost:
+                raise HTTPException(
+                    402,
+                    detail=f"Créditos insuficientes: necesitas {cost} y tienes {user.get('credits', 0)}.",
+                )
+
+        datos = await enviar()
+
+        paths = datos.get("image_paths") or []
+        if not paths:
+            # Algunos comandos devuelven el voucher como documento PDF.
+            paths = datos.get("file_paths") or (
+                [datos["file_path"]] if datos.get("file_path") else []
+            )
+        if not paths:
+            raise SinResultadosError(
+                "El bot no devolvió el voucher. Revisa los datos e inténtalo de nuevo."
+            )
+
+        if not es_admin and not es_ilimitado:
+            await db.deduct_credits(user_id, cost)
+
+        await api_log_search(request, user_id, objetivo, etiqueta_log)
+
+        return {
+            "status": "success",
+            "message": "Voucher generado correctamente",
+            "file_path": paths[0],
+            "file_paths": paths,
+            "image_paths": datos.get("image_paths") or [],
+            "data": {k: v for k, v in datos.items() if not k.startswith("_")},
+        }
+
+    except HTTPException:
+        raise
+    except SinResultadosError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error {etiqueta_log}: {e}")
+        raise internal_server_error()
+
+
+def _voucher_nombre(valor, campo: str = "nombre") -> str:
+    """Nombre del titular. Sin pipes: es el separador del comando."""
+    return _campo_receta(valor, campo, maximo=80)
+
+
+@app.post("/api/pagos/yape")
+async def voucher_yape(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Voucher Yape — /yape Nombre | Número | Yape|Plin | Monto"""
+    nombre = _voucher_nombre(body_data.get("nombre"))
+    numero = _voucher_numero(body_data.get("numero"))
+    tipo = _voucher_tipo(body_data.get("tipo") or "YAPE")
+    monto = _voucher_monto(body_data.get("monto"))
+
+    return await _consulta_voucher(
+        request, user,
+        opcion="voucher_yape",
+        etiqueta_log="voucher_yape",
+        objetivo=monto,
+        enviar=lambda: bot_client.query_voucher_yape(nombre, numero, tipo, monto),
+    )
+
+
+@app.post("/api/pagos/plin")
+async def voucher_plin(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Voucher Plin — /plin Nombre | Número | Yape|Plin | Monto"""
+    nombre = _voucher_nombre(body_data.get("nombre"))
+    numero = _voucher_numero(body_data.get("numero"))
+    tipo = _voucher_tipo(body_data.get("tipo") or "PLIN")
+    monto = _voucher_monto(body_data.get("monto"))
+
+    return await _consulta_voucher(
+        request, user,
+        opcion="voucher_plin",
+        etiqueta_log="voucher_plin",
+        objetivo=monto,
+        enviar=lambda: bot_client.query_voucher_plin(nombre, numero, tipo, monto),
+    )
+
+
+@app.post("/api/pagos/bcp")
+async def voucher_bcp(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Voucher BCP — /bcp Monto | Nombres | Apellidos | Número | Tipo"""
+    monto = _voucher_monto(body_data.get("monto"))
+    nombres = _voucher_nombre(body_data.get("nombres"), "nombres")
+    apellidos = _voucher_nombre(body_data.get("apellidos"), "apellidos")
+    numero = _voucher_numero(body_data.get("numero"))
+    tipo = _voucher_tipo(body_data.get("tipo") or "YAPE")
+
+    return await _consulta_voucher(
+        request, user,
+        opcion="voucher_bcp",
+        etiqueta_log="voucher_bcp",
+        objetivo=monto,
+        enviar=lambda: bot_client.query_voucher_bcp(monto, nombres, apellidos, numero, tipo),
+    )
+
+
+@app.post("/api/pagos/interbank")
+async def voucher_interbank(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Voucher Interbank — /ibk Monto | Nombre completo | Número | Tipo"""
+    monto = _voucher_monto(body_data.get("monto"))
+    nombre = _voucher_nombre(body_data.get("nombre"))
+    numero = _voucher_numero(body_data.get("numero"))
+    tipo = _voucher_tipo(body_data.get("tipo") or "YAPE")
+
+    return await _consulta_voucher(
+        request, user,
+        opcion="voucher_ibk",
+        etiqueta_log="voucher_ibk",
+        objetivo=monto,
+        enviar=lambda: bot_client.query_voucher_ibk(monto, nombre, numero, tipo),
+    )
+
+
+@app.post("/api/pagos/scotiabank")
+async def voucher_scotiabank(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Voucher Scotiabank — /sco Monto | Nombre completo | Número | Tipo"""
+    monto = _voucher_monto(body_data.get("monto"))
+    nombre = _voucher_nombre(body_data.get("nombre"))
+    numero = _voucher_numero(body_data.get("numero"))
+    tipo = _voucher_tipo(body_data.get("tipo") or "YAPE")
+
+    return await _consulta_voucher(
+        request, user,
+        opcion="voucher_sco",
+        etiqueta_log="voucher_sco",
+        objetivo=monto,
+        enviar=lambda: bot_client.query_voucher_sco(monto, nombre, numero, tipo),
+    )
+
+
+@app.post("/api/pagos/agora")
+async def voucher_agora(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Voucher Ágora — /agora Monto | Nombre | Número | Opción (1-5)"""
+    monto = _voucher_monto(body_data.get("monto"))
+    nombre = _voucher_nombre(body_data.get("nombre"))
+    numero = _voucher_numero(body_data.get("numero"))
+    opcion_val = _voucher_opcion(body_data.get("opcion") or 1)
+
+    return await _consulta_voucher(
+        request, user,
+        opcion="voucher_agora",
+        etiqueta_log="voucher_agora",
+        objetivo=monto,
+        enviar=lambda: bot_client.query_voucher_agora(monto, nombre, numero, opcion_val),
+    )
+
+
+@app.post("/api/pagos/sipe")
+async def voucher_sipe(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Voucher Sipe — /sipe Monto | Nombre | Número | Opción (1-5)"""
+    monto = _voucher_monto(body_data.get("monto"))
+    nombre = _voucher_nombre(body_data.get("nombre"))
+    numero = _voucher_numero(body_data.get("numero"))
+    opcion_val = _voucher_opcion(body_data.get("opcion") or 1)
+
+    return await _consulta_voucher(
+        request, user,
+        opcion="voucher_sipe",
+        etiqueta_log="voucher_sipe",
+        objetivo=monto,
+        enviar=lambda: bot_client.query_voucher_sipe(monto, nombre, numero, opcion_val),
+    )
+
+
+# ── Venezuela (SAIME) ────────────────────────────────────────────────────────
+#   /nmve NOM1|AP1|AP2  → listado de personas que coinciden con los nombres
+#   /ce   007178890     → datos de la cédula + foto, huella y firma
+# El bot rechaza el comando si falta un campo, así que se validan aquí para
+# dar un error claro en vez de gastar créditos en una consulta inválida.
+
+_VENEZUELA_CEDULA_RE = _re.compile(r"^\d{6,9}$")
+
+# Claves del resultado que no son datos de la persona (rutas de archivos).
+_CAMPOS_ARCHIVO_VE = {
+    "file_path", "file_paths", "image_paths", "frontal", "reverso",
+    "foto_rostro", "firma_imagen", "huella_izquierda", "huella_derecha",
+}
+
+
+def _campo_nombre_ve(valor, nombre_campo: str) -> str:
+    """Nombres y apellidos: texto, sin pipes (separador del comando)."""
+    limpio = " ".join(str(valor or "").split())
+    if not limpio:
+        raise HTTPException(400, detail=f"Falta el campo: {nombre_campo}.")
+    if len(limpio) > 60:
+        raise HTTPException(400, detail=f"El campo {nombre_campo} es demasiado largo (máx. 60).")
+    if "|" in limpio:
+        raise HTTPException(400, detail=f"El campo {nombre_campo} no puede contener «|».")
+    if not _re.search(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]", limpio):
+        raise HTTPException(400, detail=f"El campo {nombre_campo} debe contener letras.")
+    return limpio.upper()
+
+
+def _cedula_venezolana(valor) -> str:
+    """Normaliza la cédula: admite «V-00717890», «V 00717890» o «00717890»."""
+    limpio = _re.sub(r"[\s.\-]", "", str(valor or "")).upper()
+    if limpio[:1] in ("V", "E"):
+        limpio = limpio[1:]
+    if not _VENEZUELA_CEDULA_RE.match(limpio):
+        raise HTTPException(
+            400,
+            detail="La cédula venezolana debe tener entre 6 y 9 dígitos (ej: 007178890).",
+        )
+    return limpio
+
+
+async def _consulta_venezuela(
+    request: Request,
+    user: dict,
+    *,
+    opcion: str,
+    etiqueta_log: str,
+    objetivo: str,
+    enviar,
+):
+    """
+    Cobro y registro comunes de Venezuela.
+
+    /nmve devuelve solo texto, así que un resultado válido es "datos o
+    archivos": exigir imágenes haría fallar la búsqueda por nombres.
+    """
+    try:
+        user_id = user["id"]
+        cost = await db.get_cost_for_option(opcion)
+        cost = cost if cost is not None else 10
+
+        es_admin = user.get("role") == "admin"
+        es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
+        if not es_admin and not es_ilimitado:
+            if user.get("credits", 0) < cost:
+                raise HTTPException(
+                    402,
+                    detail=f"Créditos insuficientes: necesitas {cost} y tienes {user.get('credits', 0)}.",
+                )
+
+        datos = await enviar()
+
+        paths = datos.get("image_paths") or datos.get("file_paths") or (
+            [datos["file_path"]] if datos.get("file_path") else []
+        )
+        campos = {
+            k: v for k, v in datos.items()
+            if k not in _CAMPOS_ARCHIVO_VE and not k.startswith("_")
+        }
+        if not paths and not campos:
+            raise SinResultadosError("El bot no devolvió resultados. Revisa los datos.")
+
+        if not es_admin and not es_ilimitado:
+            await db.deduct_credits(user_id, cost)
+
+        await api_log_search(request, user_id, objetivo, etiqueta_log)
+
+        return {
+            "status": "success",
+            "message": "Consulta generada correctamente",
+            "file_path": paths[0] if paths else None,
+            "file_paths": paths,
+            "image_paths": datos.get("image_paths") or [],
+            "data": {k: v for k, v in datos.items() if not k.startswith("_")},
+        }
+
+    except HTTPException:
+        raise
+    except SinResultadosError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error {etiqueta_log}: {e}")
+        raise internal_server_error()
+
+
+@app.post("/api/venezolanos/nombres")
+async def venezolanos_nombres(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Búsqueda por nombres en Venezuela — /nmve NOM1|AP1|AP2"""
+    nombres = _campo_nombre_ve(body_data.get("nombres"), "nombres")
+    apellido1 = _campo_nombre_ve(body_data.get("apellido1"), "primer apellido")
+    apellido2 = _campo_nombre_ve(body_data.get("apellido2"), "segundo apellido")
+
+    return await _consulta_venezuela(
+        request, user,
+        opcion="nombres_venezuela",
+        etiqueta_log="nombres_venezuela",
+        objetivo=f"{nombres} {apellido1} {apellido2}",
+        enviar=lambda: bot_client.query_venezolanos_nombres(nombres, apellido1, apellido2),
+    )
+
+
+@app.post("/api/venezolanos/cedula")
+async def venezolanos_cedula(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Cédula venezolana — /ce Número (foto, huella y firma)"""
+    cedula = _cedula_venezolana(body_data.get("cedula"))
+
+    return await _consulta_venezuela(
+        request, user,
+        opcion="cedula_venezolana",
+        etiqueta_log="cedula_venezolana",
+        objetivo=cedula,
+        enviar=lambda: bot_client.query_cedula_venezolana(cedula),
+    )
+
+
+# --- Estudios (MINEDU / SUNEDU) ---------------------------------------------
+# El bot responde con secciones numeradas:
+#   [ 🏫 MATRÍCULA #1 ] ... [ 📜 TÍTULO / GRADO #1 ]
+# El parser genérico aplana las secciones; aquí se leen del texto crudo para
+# conservar cada matrícula / título como una ficha independiente.
+
+_ESTUDIOS_ACCENTS = str.maketrans("ÁÉÍÓÚÜÑáéíóúüñ", "AEIOUUNaeiouun")
+_ESTUDIOS_SECCION_RE = _re.compile(r"^\s*\[(?P<nombre>.+?)\]\s*$")
+_ESTUDIOS_CAMPO_RE = _re.compile(
+    r"^\s*[•·▪◦\-]*\s*(?P<clave>[^➮➾]+?)\s*[➮➾]\s*(?P<valor>.+?)\s*$"
+)
+
+_ESTUDIOS_COMUNES = {
+    "DNI": "dni",
+    "REGISTROS": "registros",
+    "TITULAR": "titular",
+    "TOTAL REGISTROS": "total_registros",
+}
+_ESTUDIOS_CAMPOS = {
+    "minedu": {
+        "COLEGIO": "colegio",
+        "NIVEL": "nivel",
+        "GRADO": "grado",
+        "UBICACION": "ubicacion",
+        "UGEL": "ugel",
+        "CERTIFICADO": "certificado",
+    },
+    "sunedu": {
+        "UNIVERSIDAD": "universidad",
+        "FACULTAD": "facultad",
+        "CARRERA": "carrera",
+        "GRADO / TITULO": "grado_titulo",
+        "ESPECIALIDAD": "especialidad",
+        "TIPO OBTENCION": "tipo_obtencion",
+        "FECHA DIPLOMA": "fecha_diploma",
+        "N DIPLOMA": "n_diploma",
+        "RESOLUCION": "resolucion",
+    },
+}
+
+
+def _norm_estudios(valor) -> str:
+    """Mayúsculas, sin tildes y sin signos: 'N° DIPLOMA' -> 'N DIPLOMA'."""
+    txt = str(valor or "").translate(_ESTUDIOS_ACCENTS).upper()
+    txt = _re.sub(r"[^A-Z0-9/#]+", " ", txt)
+    return _re.sub(r"\s+", " ", txt).strip()
+
+
+def _limpiar_estudios(valor: str) -> str:
+    """Quita emojis (✅/❌) y espacios sobrantes del valor."""
+    txt = _re.sub(r"[^\x20-\x7EáéíóúÁÉÍÓÚñÑüÜ°#/]+", "", str(valor or ""))
+    return _re.sub(r"\s+", " ", txt).strip(" -|")
+
+
+def _parse_estudios(raw_text: str, tipo: str) -> dict:
+    """Convierte la respuesta de /minedu o /sunedu en fichas estructuradas."""
+    datos: dict = {}
+    items: list[dict] = []
+    campos = {**_ESTUDIOS_COMUNES, **_ESTUDIOS_CAMPOS.get(tipo, {})}
+    actual: dict | None = None
+
+    for linea in (raw_text or "").splitlines():
+        limpia = linea.replace("**", "").replace("`", "").strip()
+        if not limpia:
+            continue
+        if "#BITX" in limpia.upper() or limpia.upper().startswith(("CUENTA:", "USUARIO:")):
+            continue
+
+        seccion = _ESTUDIOS_SECCION_RE.match(limpia)
+        if seccion:
+            nombre = _norm_estudios(seccion.group("nombre"))
+            if nombre.startswith(("MATRICULA", "TITULO", "GRADO")):
+                actual = {"numero": len(items) + 1}
+                items.append(actual)
+            else:
+                actual = datos
+            continue
+
+        campo = _ESTUDIOS_CAMPO_RE.match(limpia)
+        if not campo or actual is None:
+            continue
+        destino = campos.get(_norm_estudios(campo.group("clave")))
+        if not destino:
+            continue
+        valor_original = campo.group("valor")
+        valor = _limpiar_estudios(valor_original)
+        if not valor:
+            continue
+        actual[destino] = valor
+        if destino == "certificado":
+            normal = _norm_estudios(valor_original)
+            actual["disponible"] = "DISPONIBLE" in normal and "NO DISPONIBLE" not in normal
+
+    return {
+        "tipo": tipo,
+        "titulo": "CERTIFICADOS DE ESTUDIO (MINEDU)" if tipo == "minedu" else "SUNEDU (GRADOS Y TÍTULOS)",
+        "consulta": datos,
+        "items": items,
+        "total": len(items),
+    }
+
+
+@app.post("/api/estudios/minedu")
+async def estudios_minedu(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Certificados de estudio MINEDU — /minedu <dni> (texto + PDF)"""
+    dni = _validar_dni8(body_data.get("dni") or body_data.get("target"))
+    check_banned_dni(dni)
+
+    res = await _consulta_sunat(
+        request, {**body_data, "dni": dni}, user,
+        opcion="notas_minedu",
+        etiqueta_log="estudios_minedu",
+        mensaje="Consulta de estudios realizada correctamente",
+        enviar=lambda: bot_client.query_notas_minedu(dni),
+    )
+    res["data"]["estudios"] = _parse_estudios(res["data"].get("raw_text", ""), "minedu")
+    return res
+
+
+@app.post("/api/estudios/sunedu")
+async def estudios_sunedu(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Grados y títulos SUNEDU — /sunedu <dni> (solo texto)"""
+    dni = _validar_dni8(body_data.get("dni") or body_data.get("target"))
+    check_banned_dni(dni)
+
+    res = await _consulta_sunat(
+        request, {**body_data, "dni": dni}, user,
+        opcion="titulos_sunedu",
+        etiqueta_log="estudios_sunedu",
+        mensaje="Consulta de estudios realizada correctamente",
+        enviar=lambda: bot_client.query_titulos_sunedu(dni),
+    )
+    res["data"]["estudios"] = _parse_estudios(res["data"].get("raw_text", ""), "sunedu")
+    return res
+
+
+# --- Gastos (consumos SUNAT e historial laboral) -----------------------------
+
+def _adjunto(res: dict, prefijo: str) -> Path | None:
+    """Busca entre los archivos de la respuesta el que empieza con `prefijo`."""
+    for rel in res.get("file_paths") or []:
+        if os.path.basename(str(rel)).startswith(prefijo):
+            ruta = static_dir / str(rel)
+            if ruta.exists():
+                return ruta
+    return None
+
+
+def _texto_pdf(ruta: Path) -> str:
+    """Texto del PDF adjunto del bot (el reporte de consumos de SUNAT)."""
+    if PdfReader is None:
+        logger.warning("pypdf no está instalado: no se puede leer el reporte de consumos")
+        return ""
+    try:
+        return "\n".join((pagina.extract_text() or "") for pagina in PdfReader(str(ruta)).pages)
+    except Exception as e:
+        logger.error(f"No se pudo leer el PDF {ruta.name}: {e}")
+        return ""
+
+
+@app.post("/api/gastos/compras")
+async def gastos_compras(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Consumos SUNAT de una persona — /consu <dni> (reporte en PDF)"""
+    dni = _validar_dni8(body_data.get("dni") or body_data.get("target"))
+    check_banned_dni(dni)
+
+    res = await _consulta_sunat(
+        request, {**body_data, "dni": dni}, user,
+        opcion="compras_sunat",
+        etiqueta_log="gastos_compras",
+        mensaje="Reporte de consumos generado correctamente",
+        enviar=lambda: bot_client.query_compras_persona(dni),
+    )
+
+    # El bot solo manda el PDF: se extrae el texto y se estructura aquí para
+    # que la web pinte el detalle y se pueda generar un PDF propio con marca.
+    ruta = _adjunto(res, "Consumos_SUNAT_")
+    consumos = parse_consumos_pdf(_texto_pdf(ruta)) if ruta else {
+        "titular": {}, "resumen": {}, "emisores": [], "comprobantes": [],
+    }
+    consumos["disponible"] = bool(ruta)
+    res["data"]["compras"] = consumos
+    res["data"].pop("raw_text", None)
+    return res
+
+
+@app.post("/api/gastos/historial")
+async def gastos_historial(request: Request, body_data: dict = Body(...), user: dict = Depends(get_current_user)):
+    """Historial laboral — /trabajos <dni> (resumen en texto + .txt completo)"""
+    dni = _validar_dni8(body_data.get("dni") or body_data.get("target"))
+    check_banned_dni(dni)
+
+    res = await _consulta_sunat(
+        request, {**body_data, "dni": dni}, user,
+        opcion="historial_trabajos",
+        etiqueta_log="gastos_historial",
+        mensaje="Historial laboral generado correctamente",
+        enviar=lambda: bot_client.query_historial_trabajos(dni),
+    )
+
+    # /trabajos manda el resumen en el mensaje y los 131 registros en un .txt.
+    ruta = _adjunto(res, "Historial_Trabajos_")
+    historial = {"titular": {}, "resumen": {}, "trabajos": []}
+    if ruta:
+        try:
+            historial = parse_historial_txt(ruta.read_text(encoding="utf-8", errors="replace"))
+        except Exception as e:
+            logger.error(f"No se pudo leer el historial {ruta.name}: {e}")
+    historial["disponible"] = bool(ruta)
+    res["data"]["historial"] = historial
+    res["data"].pop("raw_text", None)
+    return res
 
 
 @app.get("/api/banners")

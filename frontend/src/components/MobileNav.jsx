@@ -73,6 +73,11 @@ export default function MobileNav() {
     { id: '/sunat', icon: 'receipt_long', label: 'SUNAT', featureKey: 'feature_sunat' },
     { id: '/actas', icon: 'description', label: 'Actas', featureKey: 'feature_actas' },
     { id: '/policiales', icon: 'policy', label: 'Antecedentes', featureKey: 'feature_policiales' },
+        { id: '/pagos-reales', icon: 'payments', label: 'Pagos reales', featureKey: 'feature_pagos_reales', isNew: true },
+        { id: '/venezolanos', icon: 'flag', label: 'Venezolanos', featureKey: 'feature_venezolanos', isNew: true },
+        { id: '/estudios', icon: 'school', label: 'Estudios', featureKey: 'feature_estudios', isNew: true },
+    { id: '/gastos', icon: 'receipt_long', label: 'Gastos', featureKey: 'feature_gastos', isNew: true },
+    { id: '/descansos', icon: 'medical_services', label: 'Descansos', featureKey: 'feature_descansos', isNew: true },
         { id: '/vehiculos', icon: 'directions_car', label: 'Vehículos', featureKey: 'feature_vehiculos', isNew: true }
     ];
 
