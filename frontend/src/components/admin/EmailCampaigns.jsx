@@ -7,8 +7,8 @@ import AlertModal from '../AlertModal';
 /**
  * Envío de campañas de correo desde el panel admin.
  *
- * El backend manda por Brevo (HTTPS, 300/día gratis) y reanuda solo si el
- * proceso se reinicia: la tabla email_log marca lo ya entregado, así que
+ * El backend manda por Gmail SMTP (o Brevo si EMAIL_PROVIDER=brevo) y reanuda
+ * solo si el proceso se reinicia: la tabla email_log marca lo ya entregado,
  * volver a pulsar "Iniciar" continúa donde quedó sin repetir a nadie.
  */
 export default function EmailCampaigns() {
@@ -153,7 +153,7 @@ export default function EmailCampaigns() {
                 </div>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
                     <span className="size-1.5 rounded-full bg-emerald-600" />
-                    {estado?.transporte || 'Brevo (API)'}
+                    {estado?.transporte || 'Gmail (SMTP)'}
                 </span>
             </div>
 

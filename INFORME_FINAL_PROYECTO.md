@@ -456,7 +456,7 @@ Esta sección cierra la fase solicitada después de la corrección de comprobant
 | Área | Resultado | Evidencia |
 |---|---|---|
 | Compra de créditos | ✅ Pasa | 6 compras de prueba (50–55) creadas por API y por la UI; quedaron pendientes sin acreditar créditos |
-| Aviso al administrador | ⚠️ Implementado y encolado; entrega real no confirmada | Asunto exacto y cuerpo probados; 3 destinatarios por compra; Brevo respondió 403 |
+| Aviso al administrador | ✅ Gmail verificado localmente | Asunto exacto y cuerpo probados; Gmail SMTP aceptó un envío de prueba y el correo real de compra a la cuenta configurada |
 | Aprobación manual | ✅ Pasa | Transacción con bloqueo; dos aprobaciones simultáneas dieron 200 y 409; +5 una sola vez |
 | Rechazo | ✅ Pasa | Motivo guardado, compra conservada, cero créditos, notificación al usuario |
 | Comprobantes privados | ✅ Pasa | 401 anónimo, 403 usuario normal, 200 admin; sin URL pública |
@@ -466,7 +466,7 @@ Esta sección cierra la fase solicitada después de la corrección de comprobant
 | Iconos del admin | ✅ Pasa | Contraste medido en claro y oscuro; opacidad 1; etiquetas accesibles; overlay del comprobante legible |
 | Errores específicos | ✅ Pasa en los flujos probados | DNI incompleto, comprobante inválido/ausente, compra no encontrada, sesión vencida y consulta pendiente |
 | Build y lint | ✅ Pasa | `npm run lint` y `npm run build`, exit 0 |
-| Suite backend | ✅ Pasa | 152 pruebas, 4 avisos de deprecación |
+| Suite backend | ✅ Pasa | 155 pruebas, 4 avisos de deprecación |
 | Dependencias | ⚠️ 8 residuales | 4 high y 4 moderate, sin cambios forzados |
 
 ### L.2 Cambios implementados
@@ -502,10 +502,10 @@ Pruebas concretas:
 | Compra 52 aprobada desde el panel | Créditos de 3 a 8; una sola notificación e ítem APROBADO |
 | Compra 54 rechazada con «Comprobante ilegible» | Créditos sin cambios; ítem RECHAZADO y aviso con el motivo |
 | Compras 52 y 53 aprobadas en paralelo | Un 200 y un 409; +5 exactos, no +10 |
-| Correo de compra | 3 eventos por compra; asunto exacto verificado por prueba unitaria; Brevo devolvió 403 y el outbox conservó el error |
+| Correo de compra | Asunto exacto y cuerpo verificados; Gmail SMTP aceptó el aviso real de compra a la cuenta configurada |
 | Limpieza | Se borraron las 6 compras de prueba, sus comprobantes, 20 eventos de outbox, notificaciones, créditos y usuarios QA |
 
-**Limitación importante:** no se puede afirmar que el correo llegue a la bandeja. Brevo respondió `403 SMTP account is not yet activated` en todos los intentos. El asunto y el contenido están implementados y probados; la entrega real requiere activar la cuenta y hacer un envío controlado al administrador. No se simuló un éxito ni se envió un comprobante a un tercero.
+**Verificación de correo:** Gmail SMTP autenticó con contraseña de aplicación y aceptó un correo técnico y el aviso real de compra, ambos enviados a la misma cuenta configurada. No se envió nada a terceros. Esto confirma la entrega al servidor de Gmail, no la apertura ni la bandeja de un destinatario externo.
 
 ### L.4 Autenticación, rutas y etiquetas
 
@@ -564,12 +564,12 @@ No se pudo redimensionar la ventana del navegador por encima de 542 px en esta p
 | Aprobación | UI, API, concurrencia, crédito exacto, notificación | ✅ |
 | Rechazo | UI, motivo, crédito intacto, notificación, historial | ✅ |
 | Comprobantes | tipos, tamaño, 401/403/200, 404 honesto, visor | ✅ (14 archivos históricos perdidos) |
-| Notificación admin | asunto, cuerpo, encolado, reintento, fallo Brevo | ⚠️ entrega real no confirmada |
+| Notificación admin | asunto, cuerpo, encolado, Gmail SMTP, prueba real a la cuenta configurada | ✅ |
 | Admin | 11 pestañas, búsqueda, iconos, deep links, acciones | ✅ en lo probado |
 | Consultas interrumpidas | 5 pruebas de middleware y flujo del cliente | ✅ en componente |
 | Servicios privados (Familiares, Teléfonos, Delitos, Recetas, Propiedades, SUNAT, Actas, Antecedentes, Pagos, Venezolanos, Estudios, Gastos, Descansos, Vehículos, Info global, Generador) | carga, guard, formulario y navegación; no se ejecutó una consulta real de cada proveedor | ⚠️ parcial |
 | Facial | solo se comprobó que la ruta y su interfaz cargan; no se ejecutó reconocimiento | ✅ según el alcance pedido |
-| Backend | 152 pruebas unitarias/de integración | ✅ |
+| Backend | 155 pruebas unitarias/de integración | ✅ |
 | Frontend | lint, build, consola, PWA local | ✅ |
 
 La matriz no convierte en «probado» lo que no se ejecutó. Las consultas reales a cada proveedor externo, los PDFs, el login con Google y la suspensión física del móvil siguen fuera de esta pasada.
@@ -594,24 +594,46 @@ También se eliminaron 3 registros de `email_log` del admin QA. No se borró nin
 
 ### L.9 Pendientes y riesgos
 
-1. **Brevo no entrega correo.** La cuenta responde 403. Hay que activarla, configurar remitente y hacer un envío controlado al administrador; hasta entonces el panel sigue mostrando la compra y la aprobación manual no depende del correo.
+1. **Configuración de Gmail en el despliegue.** El envío local funciona con Gmail, pero el servidor desplegado necesita `EMAIL_PROVIDER=gmail`, `SMTP_USER` y `SMTP_PASSWORD` (contraseña de aplicación). Esas credenciales no se versionan.
 2. **Consultas externas por servicio.** No se ejecutó una consulta real de cada servicio privado. Hacerlo exige créditos, datos de prueba y proveedores disponibles; la matriz solo cubre carga, guards y formularios.
 3. **Suspensión móvil real.** Falta probar en un teléfono físico el bloqueo/desbloqueo durante una consulta y confirmar que no se muestra un falso fallo. La lógica y el middleware están cubiertos por pruebas.
 4. **Comprobantes históricos.** 14 archivos locales se perdieron con el disco efímero. No son recuperables; falta un flujo de re-subida para esos usuarios.
 5. **Bundle y dependencias.** El bundle principal sigue en 790.98 kB (254.17 kB gzip) y `npm audit` mantiene 8 vulnerabilidades (4 high, 4 moderate). No se forzaron cambios incompatibles.
 6. **Cabeceras de seguridad.** No hay CSP ni cabeceras equivalentes versionadas en el hosting; sigue pendiente de endurecimiento.
-7. **Correo de prueba.** No se envió ningún correo real de prueba a un tercero: Brevo rechazó los intentos antes de la entrega.
+7. **Cuota de Gmail.** La cuenta gratuita tiene límites diarios; las campañas conservan un tope de 300 y no se probó un envío masivo.
 
 ### L.10 Veredicto de la fase adicional
 
 La compra queda pendiente hasta revisión manual, el aviso al administrador se encola sin bloquear la compra, la aprobación acredita una sola vez y el rechazo conserva el registro. La autenticación ya no muestra contenido privado antes del login, las etiquetas gratuitas son explícitas y la recuperación de consultas evita el falso fallo y el doble cobro en el mismo UUID.
 
-No se declara verificado el envío real de correo ni la consulta real de cada proveedor externo. Esas son las dos brechas que impiden llamar «auditoría funcional completa» al conjunto, y quedan documentadas en lugar de ocultarse.
+El correo transaccional y las campañas usan Gmail SMTP, y el envío de prueba fue aceptado. La brecha que impide llamar «auditoría funcional completa» al conjunto es la consulta real de cada proveedor externo; queda documentada en lugar de ocultarse.
 
 Comandos de cierre:
 
-- `cd backend && python -m pytest -q` → **152 passed**, 4 warnings.
+- `cd backend && python -m pytest -q` → **155 passed**, 4 warnings.
 - `cd frontend && npm run lint` → exit 0.
 - `cd frontend && npm run build` → exit 0; main 790.98 kB (254.17 kB gzip); 56 entradas de precache.
 - `cd frontend && npm audit` → 8 vulnerabilidades: 4 high y 4 moderate.
 - API real: 401/403/200 en comprobantes, 200/409 en aprobación concurrente, 202/409/404 en recuperación.
+
+### L.11 Actualización: envío por Gmail
+
+La verificación anterior dejó Brevo bloqueado con `403 SMTP account is not yet activated`. Después se cambió el transporte para que los correos salgan por Gmail usando la cuenta ya configurada.
+
+| Cambio | Detalle |
+|---|---|
+| Proveedor por defecto | `EMAIL_PROVIDER=gmail`. Gmail usa `smtp.gmail.com`, STARTTLS en 587 o SSL en 465. |
+| Credenciales | `SMTP_USER` y `SMTP_PASSWORD`; esta última debe ser una contraseña de aplicación de 16 caracteres, nunca la contraseña normal de Google. |
+| Brevo | Solo se usa si `EMAIL_PROVIDER=brevo` y existe `BREVO_API_KEY`. Ya no se intenta antes que Gmail ni se cae silenciosamente a él. |
+| Campañas | El panel de Correos usa el mismo transporte y ahora muestra «Gmail (SMTP)». Conserva el tope de 300 diarios. |
+| Errores | Un fallo de autenticación o red queda en el outbox con un mensaje específico y se reintenta; no se simula éxito. |
+
+Comprobaciones ejecutadas:
+
+1. Inicio de sesión SMTP en Gmail: **OK**.
+2. Correo técnico a la misma cuenta: **aceptado por el servidor**.
+3. Correo real de compra con el asunto «Nueva solicitud de pago pendiente de verificación»: **aceptado por el servidor**.
+4. Pruebas unitarias del selector: Gmail por defecto, Brevo solo explícito y proveedor inválido: **3 passed**.
+5. Suite completa: **155 passed**, 4 warnings.
+
+No se envió ningún correo a un tercero. Queda pendiente probar la recepción en la bandeja de otro destinatario y un envío masivo. En el despliegue hay que cargar las mismas variables de Gmail; el archivo `.env` está ignorado y no se versionó ninguna credencial.
