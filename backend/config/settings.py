@@ -144,6 +144,10 @@ class Settings:
 
     # ── Email / SMTP ──────────────────────────────────────────────────────
     @property
+    def email_provider(self) -> str:
+        return (os.getenv("EMAIL_PROVIDER") or "gmail").strip().lower()
+
+    @property
     def smtp_host(self) -> str:
         return os.getenv("SMTP_HOST") or os.getenv("SMTP_SERVER", "smtp.gmail.com")
 

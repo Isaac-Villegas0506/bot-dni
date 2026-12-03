@@ -10,8 +10,8 @@ a nadie.
 
 Transporte
 ----------
-`_send_email_sync` usa Brevo (HTTPS) si hay BREVO_API_KEY, y Gmail SMTP como
-respaldo. Brevo permite 300/día en el plan free; el envío se detiene solo al
+`_send_email_sync` usa Gmail por defecto (SMTP con contraseña de aplicación).
+El tope diario de 300 se conserva para no agotar la cuota de Gmail.
 acercarse al límite para no provocar un rechazo en cascada.
 
 Plantillas
@@ -212,7 +212,7 @@ def _asunto_html(nombre: str, creditos: int, premium: bool, clave: str) -> tuple
 def construir_msg(email: str, subject: str, html: str) -> MIMEMultipart:
     """MIMEMultipart listo para _send_email_sync (que extrae el HTML)."""
     msg = MIMEMultipart("alternative")
-    remitente = os.getenv("BREVO_REMITENTE") or SMTP_USER
+    remitente = SMTP_USER
     msg["From"] = f"Bot DNI <{remitente}>"
     msg["To"] = email
     msg["Subject"] = Header(subject, "utf-8")
@@ -320,8 +320,13 @@ async def iniciar(
             return {"ok": False, "mensaje": "No quedan destinatarios pendientes", **progreso}
 
         # Aviso claro si no hay transporte.
-        if not brevo_client.brevo_configurado() and not (SMTP_USER and os.getenv("SMTP_PASS")):
-            return {"ok": False, "mensaje": "No hay transporte de correo configurado"}
+    proveedor = (os.getenv("EMAIL_PROVIDER") or "gmail").strip().lower()
+    if proveedor in ("gmail", "smtp") and not (SMTP_USER and (os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS"))):
+        return {"ok": False, "mensaje": "Faltan SMTP_USER y SMTP_PASSWORD para enviar con Gmail"}
+    if proveedor == "brevo" and not brevo_client.brevo_configurado():
+        return {"ok": False, "mensaje": "Falta BREVO_API_KEY para enviar con Brevo"}
+    if proveedor not in ("gmail", "smtp", "brevo"):
+        return {"ok": False, "mensaje": f"EMAIL_PROVIDER inválido: {proveedor}"}
 
         _estado.update({
             "corriendo": True,
@@ -401,7 +406,7 @@ def estado_actual() -> dict:
         "hoy": hoy,
         "limite_dia": LIMITE_BREVO_DIA,
         "restantes_hoy": max(0, LIMITE_BREVO_DIA - hoy),
-        "transporte": "Brevo (API)" if brevo_client.brevo_configurado() else "Gmail (SMTP)",
+        "transporte": "Brevo (API)" if (os.getenv("EMAIL_PROVIDER") or "gmail").strip().lower() == "brevo" else "Gmail (SMTP)",
         "plantillas": {k: v["etiqueta"] for k, v in PLANTILLAS.items()},
         "segmentos": SEGMENTOS,
     }

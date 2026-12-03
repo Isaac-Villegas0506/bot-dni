@@ -106,57 +106,79 @@ async def send_promo_purchase_email(to_email: str, amount_soles: int):
         logger.error(f"Error sending promo email to {to_email}: {e}")
         return False
 
-def _send_email_sync(msg):
-    """
-    Envía un MIMEMultipart por Brevo si está configurado; si no, por SMTP.
+def _proveedor_correo() -> str:
+    return (settings.email_provider or "gmail").strip().lower()
 
-    Brevo va por HTTPS (puerto 443), así que funciona en Render, donde los
-    puertos SMTP están bloqueados. Además evita el límite de ~500/día de Gmail.
-    """
-    if brevo_client.brevo_configurado():
-        try:
-            asunto = str(msg.get("Subject", ""))
-            destinatario = str(msg.get("To", ""))
-            # Extraer el cuerpo HTML del mensaje.
-            html = ""
-            if msg.is_multipart():
-                for parte in msg.walk():
-                    if parte.get_content_type() == "text/html":
-                        html = parte.get_payload(decode=True).decode(
-                            parte.get_content_charset() or "utf-8", errors="replace"
-                        )
-                        break
-            else:
-                html = msg.get_payload(decode=True).decode("utf-8", errors="replace")
 
-            ok, detalle = brevo_client.enviar(
-                destinatario=destinatario,
-                asunto=asunto,
-                html=html,
-                remitente=msg.get("From"),
-            )
-            if ok:
-                return
-            # Si el fallo es de configuración (dominio sin verificar, clave
-            # inválida), SMTP tampoco va a servir; se propaga el error.
-            logger.error(f"Brevo rechazó el envío a {destinatario}: {detalle}")
-            raise RuntimeError(f"Brevo: {detalle}")
-        except RuntimeError:
-            raise
-        except Exception as e:
-            logger.error("Error usando Brevo, se intenta SMTP", exc_info=True)
-            logger.debug(f"Detalle: {e}")
+def _enviar_brevo_sync(msg):
+    """Envía por la API HTTPS de Brevo. Solo se usa si EMAIL_PROVIDER=brevo."""
+    asunto = str(msg.get("Subject", ""))
+    destinatario = str(msg.get("To", ""))
+    html = ""
+    if msg.is_multipart():
+        for parte in msg.walk():
+            if parte.get_content_type() == "text/html":
+                html = parte.get_payload(decode=True).decode(
+                    parte.get_content_charset() or "utf-8", errors="replace"
+                )
+                break
+    else:
+        html = msg.get_payload(decode=True).decode("utf-8", errors="replace")
 
+    ok, detalle = brevo_client.enviar(
+        destinatario=destinatario,
+        asunto=asunto,
+        html=html,
+        remitente=msg.get("From"),
+    )
+    if ok:
+        return
+    logger.error(f"Brevo rechazó el envío a {destinatario}: {detalle}")
+    raise RuntimeError(f"Brevo: {detalle}")
+
+
+def _enviar_smtp_sync(msg):
+    """Envía por Gmail/SMTP con contraseña de aplicación."""
     if not SMTP_USER or not SMTP_PASS:
-        raise RuntimeError("Credenciales de correo no configuradas")
+        raise RuntimeError(
+            "Gmail SMTP: faltan SMTP_USER y SMTP_PASSWORD (contraseña de aplicación)."
+        )
     try:
-        with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
-            server.starttls()
-            server.login(SMTP_USER, SMTP_PASS)
-            server.send_message(msg)
-    except Exception as e:
-        logger.error("SMTP Sync Error", exc_info=True)
-        raise e
+        if SMTP_PORT == 465:
+            servidor = smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT, timeout=30)
+        else:
+            servidor = smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=30)
+        with servidor:
+            servidor.ehlo()
+            if SMTP_PORT != 465:
+                servidor.starttls()
+                servidor.ehlo()
+            servidor.login(SMTP_USER, SMTP_PASS)
+            servidor.send_message(msg)
+    except smtplib.SMTPAuthenticationError as exc:
+        logger.error("Gmail rechazó las credenciales SMTP", exc_info=True)
+        raise RuntimeError(
+            "Gmail SMTP rechazó las credenciales. Usa una contraseña de aplicación de Gmail."
+        ) from exc
+    except Exception as exc:
+        logger.error("Error enviando por Gmail SMTP", exc_info=True)
+        raise RuntimeError(f"Gmail SMTP: {exc}") from exc
+
+
+def _send_email_sync(msg):
+    """Envía con Gmail por defecto. Brevo solo si EMAIL_PROVIDER=brevo."""
+    proveedor = _proveedor_correo()
+    if proveedor in ("gmail", "smtp"):
+        _enviar_smtp_sync(msg)
+        return
+    if proveedor == "brevo":
+        if not brevo_client.brevo_configurado():
+            raise RuntimeError("Brevo: falta BREVO_API_KEY")
+        _enviar_brevo_sync(msg)
+        return
+    raise RuntimeError(
+        f"EMAIL_PROVIDER inválido: {proveedor}. Usa gmail o brevo."
+    )
 
 async def send_purchase_notification_email(admin_email: str, purchase_details: dict):
     subject = "Nueva Solicitud de Compra - Bot DNI"
