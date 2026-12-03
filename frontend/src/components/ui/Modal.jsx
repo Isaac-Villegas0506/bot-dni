@@ -45,11 +45,13 @@ export default function Modal({
             <div className="fixed inset-0 min-h-[100dvh] bg-slate-950/45" aria-hidden="true" />
 
             <div
-                className={`fixed inset-0 flex min-h-[100dvh] justify-center overflow-y-auto overscroll-contain ${isSheet
+                data-lenis-prevent
+          className={`fixed inset-0 flex min-h-[100dvh] justify-center overflow-y-auto overscroll-contain ${isSheet
                     ? 'items-end pt-[var(--safe-top)] pb-[var(--safe-bottom)] sm:items-center sm:p-4'
                     : 'items-center px-[max(1rem,var(--safe-left))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] pr-[max(1rem,var(--safe-right))]'}`}
             >
                 <DialogPanel
+        data-lenis-prevent
                     transition
                     className={`relative w-full overflow-y-auto overscroll-contain bg-white outline-none dark:bg-slate-900
                         max-h-[calc(100dvh-var(--safe-top)-var(--safe-bottom)-2rem)]

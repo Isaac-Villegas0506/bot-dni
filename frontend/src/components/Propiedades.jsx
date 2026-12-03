@@ -6,7 +6,7 @@ import { useCreditCosts } from '../hooks/useCredits';
 import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch } from '../utils/api';
 import { ERRORES_CONSULTA, mensajeDeError } from '../utils/mensajes';
-import { OptionCard } from './ui/ConsultSurface';
+import { OptionCard, ResultAsideCard, ResultAsideRow, ResultActionButton } from './ui/ConsultSurface';
 import SearchInputModal from './ui/SearchInputModal';
 import HelpModal from './HelpModal';
 import AlertModal from './AlertModal';
@@ -298,7 +298,7 @@ export default function Propiedades() {
                 <motion.div
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="mx-auto flex w-full max-w-3xl flex-col"
+                    className="mx-auto flex w-full max-w-3xl flex-col lg:grid lg:max-w-5xl lg:[&>*:not(.result-aside)]:col-start-1 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start lg:gap-6"
                 >
                     <div className="mb-4 flex items-center gap-3">
                         <button
@@ -376,6 +376,23 @@ export default function Propiedades() {
                     <button onClick={volver} className="btn-secondary-minimal mt-3 w-full px-4 text-sm">
                         Volver
                     </button>
+            <div className="result-aside hidden lg:col-start-2 lg:row-start-1 lg:block">
+                <ResultAsideCard title="Resumen" icon="fact_check">
+                    <ResultAsideRow
+                        label="Documento"
+                        value={placa || generatedData.queryTarget || generatedData.dni || generatedData.numero || generatedData.documento || generatedData.placa || ""}
+                        mono
+                    />
+                    {generatedData.tipo && <ResultAsideRow label="Tipo" value={generatedData.tipo} />}
+                    <ResultAsideRow label="Estado" value="Listo" />
+                </ResultAsideCard>
+                <div className="mt-3">
+                    <ResultActionButton variant="secondary" onClick={volver}>
+                        <span className="material-icons-round text-[18px]" aria-hidden="true">refresh</span>
+                        Nueva consulta
+                    </ResultActionButton>
+                </div>
+            </div>
                 </motion.div>
             )}
 

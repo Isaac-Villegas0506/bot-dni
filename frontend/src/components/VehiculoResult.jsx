@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import { ResultAsideCard, ResultAsideRow, ResultActionButton } from './ui/ConsultSurface';
 
 /**
  * Resultado de las consultas de vehículo por placa (SUNARP, SOAT, revisión
@@ -116,7 +117,7 @@ export default function VehiculoResult({ datos, tipo, onBack, onDownload }) {
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.2 }}
-            className="mx-auto flex w-full max-w-3xl flex-col"
+            className="mx-auto flex w-full max-w-3xl flex-col lg:grid lg:max-w-5xl lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start lg:gap-6 lg:[&>*:not(.result-aside)]:col-start-1"
         >
             {/* Cabecera */}
             <div className="mb-5 flex items-center gap-3">
@@ -215,6 +216,17 @@ export default function VehiculoResult({ datos, tipo, onBack, onDownload }) {
             <button onClick={onBack} className="btn-secondary-minimal mt-2 w-full px-4 text-sm">
                 Volver
             </button>
+      <aside className="result-aside mt-5 hidden lg:col-start-2 lg:row-start-1 lg:mt-0 lg:block lg:sticky lg:top-24">
+        <ResultAsideCard title="Resumen" icon="summarize">
+          <ResultAsideRow label="Placa" value={datos?.placa || datos?.n_placa || '—'} mono />
+          <ResultAsideRow label="Documentos" value={archivos.length} />
+          <ResultAsideRow label="Consulta" value={titulos[tipo] || 'Vehicular'} />
+        </ResultAsideCard>
+        <ResultActionButton variant="secondary" className="mt-3" onClick={onBack}>
+          <span className="material-icons-round text-[18px]" aria-hidden="true">refresh</span>
+          Nueva consulta
+        </ResultActionButton>
+      </aside>
         </motion.div>
     );
 }

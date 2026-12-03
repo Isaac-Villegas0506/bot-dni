@@ -7,7 +7,7 @@ import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch } from '../utils/api';
 import { ERRORES_CONSULTA } from '../utils/mensajes';
 import { mensajeDeError } from '../utils/mensajes';
-import { OptionCard } from './ui/ConsultSurface';
+import { OptionCard, ResultDesktopLayout, ResultAsideCard, ResultAsideRow, ResultActionButton } from './ui/ConsultSurface';
 import SearchInputModal from './ui/SearchInputModal';
 import HelpModal from './HelpModal';
 import AlertModal from './AlertModal';
@@ -401,10 +401,32 @@ export default function Actas() {
             )}
 
             {view === 'result' && generatedData && (
+                <ResultDesktopLayout
+                aside={(
+                    <div className="space-y-3">
+                        <ResultAsideCard title="Acta" icon="description">
+                            <ResultAsideRow label="DNI consultado" value={generatedData.queryTarget} mono />
+                            {generatedData.fecha && <ResultAsideRow label="Fecha del acta" value={generatedData.fecha} />}
+                            <ResultAsideRow label="Documentos" value={generatedData.archivos.length} />
+                            <ResultAsideRow label="Estado" value="Listo" />
+                        </ResultAsideCard>
+                        {generatedData.archivos.length > 0 && (
+                            <ResultActionButton onClick={descargar}>
+                                <span className="material-icons-round text-[18px]" aria-hidden="true">download</span>
+                                Descargar PDF
+                            </ResultActionButton>
+                        )}
+                        <ResultActionButton variant="secondary" onClick={volver}>
+                            <span className="material-icons-round text-[18px]" aria-hidden="true">refresh</span>
+                            Nueva consulta
+                        </ResultActionButton>
+                    </div>
+                )}
+            >
                 <motion.div
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
-                    className="mx-auto flex w-full max-w-3xl flex-col"
+                    className="flex w-full flex-col"
                 >
                     <div className="mb-4 flex items-center gap-3">
                         <button
@@ -437,7 +459,7 @@ export default function Actas() {
                             />
                             <button
                                 onClick={descargar}
-                                className="btn-primary-minimal mt-3 w-full px-4 text-sm"
+                                className="btn-primary-minimal mt-3 w-full px-4 text-sm lg:hidden"
                             >
                                 <span className="material-icons-round text-[18px]">download</span>
                                 Descargar PDF
@@ -449,10 +471,11 @@ export default function Actas() {
                         </p>
                     )}
 
-                    <button onClick={volver} className="btn-secondary-minimal mt-3 w-full px-4 text-sm">
+                    <button onClick={volver} className="btn-secondary-minimal mt-3 w-full px-4 text-sm lg:hidden">
                         Volver
                     </button>
                 </motion.div>
+        </ResultDesktopLayout>
             )}
 
             {/* Modal de búsqueda compartido: mismo diseño en todas las pestañas */}

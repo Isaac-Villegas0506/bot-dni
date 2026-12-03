@@ -1,14 +1,14 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useState, useEffect, useCallback } from 'react';
+import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { mensajeDeError , ERRORES_CONSULTA} from '../utils/mensajes';
 import AlertModal from '../components/AlertModal';
-import { OptionCard, ResultPanel, BackButton } from '../components/ui/ConsultSurface';
+import { OptionCard, ResultPanel, BackButton, ResultAsideCard, ResultAsideRow, ResultActionButton } from '../components/ui/ConsultSurface';
 import HelpModal from '../components/HelpModal';
 import PdfViewer from '../components/PdfViewer';
+import SearchInputModal from '../components/ui/SearchInputModal';
 
 import ExitWithoutDownloadModal from '../components/ui/ExitWithoutDownloadModal';
 
@@ -31,11 +31,11 @@ export default function InfoGlobal() {
     const [result, setResult] = useState(null);
     const [alertMessage, setAlertMessage] = useState(null);
     const [helpModal, setHelpModal] = useState({ isOpen: false, title: '', description: '', details: [] });
-    
+
     const [hasDownloaded, setHasDownloaded] = useState(false);
     const [showExitModal, setShowExitModal] = useState(false);
     const [exitCountDown, setExitCountDown] = useState(5);
-    const autoSearchTriggered = useRef(false);
+  const [loading, setLoading] = useState(false);
 
     // El proveedor (/seekerpdf) devuelve muchos menos campos que antes: solo
     // DNI y estado. Antes se pintaban 6 tarjetas con "No registrado" cada una.
@@ -87,9 +87,9 @@ export default function InfoGlobal() {
         }
 
         setShowInputModal(false);
-        showLoading(null, 'metadata');
+        setLoading(true);
+    showLoading(null, 'metadata');
         setAlertMessage(null);
-        autoSearchTriggered.current = false; // reset for next time
 
         try {
             const response = await queryFetch(getApiUrl('/api/metadata'), {
@@ -122,22 +122,19 @@ export default function InfoGlobal() {
         } catch (e) {
             setAlertMessage(e?.name === 'TimeoutError' || e?.name === 'AbortError' ? mensajeDeError(e, 'dni').message : 'Error de conexión con el servidor.');
         } finally {
-            hideLoading();
+            setLoading(false);
+    hideLoading();
         }
     }, [dni, user, token, openLoginModal, showLoading, hideLoading, registerAbort]);
 
-    const handleDniChange = (e) => {
-        const val = e.target.value.replace(/\D/g, '').slice(0, 8);
+    const handleDniChange = (value) => {
+        const val = value.replace(/\D/g, '').slice(0, 8);
         setDni(val);
-        if (val.length === 8 && !autoSearchTriggered.current) {
-            autoSearchTriggered.current = true;
-            handleGenerate(val);
-        }
+
     };
 
     const handleOptionClick = () => {
         setDni('');
-        autoSearchTriggered.current = false;
         setShowInputModal(true);
     };
 
@@ -179,7 +176,7 @@ export default function InfoGlobal() {
 
     return (
         <div className="w-full max-w-5xl mx-auto p-4 flex flex-col items-center">
-            
+
             <HelpModal
                 isOpen={helpModal.isOpen}
                 onClose={() => setHelpModal({ ...helpModal, isOpen: false })}
@@ -204,9 +201,9 @@ export default function InfoGlobal() {
 
             {/* VISTA 2: Resultados */}
             {view === 'result' && result && (
-                <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-4xl space-y-6 pb-20">
+                <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="w-full max-w-4xl space-y-6 pb-20 lg:grid lg:max-w-6xl lg:grid-cols-[minmax(0,1fr)_17rem] lg:items-start lg:gap-6 lg:space-y-0">
                     <ResultPanel className="overflow-hidden">
-                        
+
                         {/* Header de Resultados */}
                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-50 dark:bg-slate-800/50 p-4 md:px-6 border-b border-slate-200 dark:border-slate-800">
                             <div>
@@ -372,7 +369,7 @@ export default function InfoGlobal() {
                                 />
                             </div>
                         )}
-                        
+
                         {/* 3. Buttons Bottom */}
                         <div className="flex flex-row w-full gap-3 p-6 border-t border-slate-200 dark:border-slate-800">
                             {result.pdf_url && (
@@ -394,62 +391,49 @@ export default function InfoGlobal() {
                         </div>
 
                     </ResultPanel>
+
+            <aside className="hidden lg:sticky lg:top-24 lg:col-start-2 lg:row-start-1 lg:block" aria-label="Resumen del reporte">
+                <ResultAsideCard title="Resumen" icon="fact_check">
+                    <ResultAsideRow label="DNI" value={result.dni} mono />
+                    {tieneDato(result.datos?.denuncias) && <ResultAsideRow label="Denuncias" value={result.datos.denuncias} />}
+                    <ResultAsideRow label="Informe PDF" value={result.pdf_url ? "Disponible" : "No disponible"} />
+                    <ResultAsideRow label="Estado" value="Listo" />
+                </ResultAsideCard>
+                <div className="mt-3 space-y-2">
+                    {result.pdf_url && (
+                        <ResultActionButton onClick={() => handleDownloadPdf(result.pdf_url)}>
+                            <span className="material-icons-round text-[18px]" aria-hidden="true">download</span>
+                            Descargar PDF
+                        </ResultActionButton>
+                    )}
+                    <ResultActionButton variant="secondary" onClick={handleBackClick}>
+                        <span className="material-icons-round text-[18px]" aria-hidden="true">refresh</span>
+                        Nueva consulta
+                    </ResultActionButton>
+                </div>
+            </aside>
                 </motion.div>
             )}
 
-            {/* Modal de Input de DNI */}
-            {createPortal(
-                <AnimatePresence>
-                    {showInputModal && (
-                        <div className="fixed inset-0 z-[100] flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] bg-black/50 backdrop-blur-sm">
-                            <motion.div
-                                initial={{ scale: 0.9, opacity: 0 }}
-                                animate={{ scale: 1, opacity: 1 }}
-                                exit={{ scale: 0.9, opacity: 0 }}
-                                className="bg-white dark:bg-slate-900 p-6 rounded-2xl shadow-2xl max-w-sm w-full border border-slate-200 dark:border-slate-700"
-                            >
-                                <div className="flex items-center gap-3 mb-6">
-                                    <div className={`w-10 h-10 rounded-lg ${option.color} flex items-center justify-center text-white shrink-0`}>
-                                        <span className="material-icons-round">{option.icon}</span>
-                                    </div>
-                                    <div>
-                                        <h3 className="font-bold text-slate-900 dark:text-white leading-tight">
-                                            {option.title}
-                                        </h3>
-                                        <p className="text-xs text-slate-500">Ingrese DNI para generar</p>
-                                    </div>
-                                </div>
-
-                                <input
-                                    type="text"
-                                    value={dni}
-                                    onChange={handleDniChange}
-                                    placeholder="DNI (8 dígitos)"
-                                    className="w-full px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border-none ring-1 ring-slate-200 dark:ring-slate-700 focus:ring-2 focus:ring-blue-500 outline-none transition-all font-mono text-lg text-center mb-6 text-slate-900 dark:text-white"
-                                    autoFocus
-                                />
-
-                                <div className="flex gap-3">
-                                    <button
-                                        onClick={() => setShowInputModal(false)}
-                                        className="flex-1 py-2.5 rounded-xl text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium transition-colors"
-                                    >
-                                        Cancelar
-                                    </button>
-                                    <button
-                                        onClick={() => handleGenerate()}
-                                        disabled={!dni || dni.length !== 8}
-                                        className={`flex-1 py-2.5 rounded-xl font-bold text-white transition-all shadow-lg ${!dni || dni.length !== 8 ? 'bg-slate-300 dark:bg-slate-700 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700 shadow-blue-500/30'}`}
-                                    >
-                                        Generar
-                                    </button>
-                                </div>
-                            </motion.div>
-                        </div>
-                    )}
-                </AnimatePresence>,
-                document.body
-            )}
+            <SearchInputModal
+                isOpen={showInputModal}
+                onClose={() => setShowInputModal(false)}
+                onSubmit={() => handleGenerate()}
+                loading={loading}
+                option={option}
+                fields={[{
+                    key: 'dni',
+                    label: 'Documento de identidad',
+                    placeholder: 'DNI (8 dígitos)',
+                    numeric: true,
+                    maxLength: 8,
+                    value: dni,
+                    onChange: handleDniChange,
+                    autoSearch: (value) => value.length === 8,
+                }]}
+                submitLabel="Generar"
+                hint="La consulta se realiza automáticamente al completar los 8 dígitos."
+            />
 
             {/* EXIT CONFIRMATION MODAL */}
             <ExitWithoutDownloadModal

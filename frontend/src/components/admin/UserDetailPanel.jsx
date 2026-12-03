@@ -32,7 +32,7 @@ function CreditHistoryModal({ logs, onClose }) {
     }, [logs, searchAmount, filterDate]);
 
     return (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm" onClick={onClose}>
+        <div data-lenis-prevent role="presentation" className="fixed inset-0 z-[200] flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm" onClick={onClose}>
             <motion.div
                 initial={{ opacity: 0, scale: 0.95 }}
                 animate={{ opacity: 1, scale: 1 }}
@@ -64,7 +64,7 @@ function CreditHistoryModal({ logs, onClose }) {
                     </div>
                 </div>
 
-                <div className="p-4 flex-1 overflow-y-auto space-y-2.5">
+                <div data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 space-y-2.5">
                     {filteredLogs.length === 0 ? (
                         <div className="text-center py-10 text-slate-400 flex flex-col items-center gap-2">
                             <span className="material-icons-round text-3xl opacity-30">inbox</span>
@@ -131,13 +131,13 @@ function ManageCreditsModal({ user, onClose, onUpdate }) {
     };
 
     return (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm" onClick={onClose}>
+        <div data-lenis-prevent role="presentation" className="fixed inset-0 z-[200] flex items-center justify-center p-2 sm:p-4 bg-black/60 backdrop-blur-sm" onClick={onClose}>
             <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }} onClick={e => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-xl w-full max-w-md shadow-md overflow-hidden border border-slate-200 dark:border-slate-800 max-h-[85dvh] flex flex-col">
                 <div className="p-6 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                     <h3 className="font-bold text-lg flex items-center gap-2 text-slate-900 dark:text-white"><span className="material-icons-round text-slate-900 dark:text-white">settings_suggest</span>Gestionar Créditos</h3>
                     <button onClick={onClose} className="flex size-9 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"><span className="material-icons-round">close</span></button>
                 </div>
-                <div className="p-4 sm:p-6 space-y-6 overflow-y-auto flex-1">
+                <div data-lenis-prevent className="min-h-0 flex-1 space-y-6 overflow-y-auto overscroll-contain p-4 sm:p-6">
                     <div className="flex p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
                         <button onClick={() => setAction('credits')} className={`flex-1 py-2 rounded-xl text-sm font-bold transition ${action === 'credits' ? 'bg-white dark:bg-slate-900 dark:bg-slate-700 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500'}`}>Créditos</button>
                         <button onClick={() => setAction('premium')} className={`flex-1 py-2 rounded-xl text-sm font-bold transition ${action === 'premium' ? 'bg-white dark:bg-slate-900 dark:bg-slate-700 text-indigo-600 shadow-sm' : 'text-slate-500'}`}>Membresía</button>
@@ -251,7 +251,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
         { id: 'unlimited', label: '∞ Días', active: 'bg-indigo-600 text-white border-indigo-600', inactive: '' },
     ];
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-3 bg-black/60 backdrop-blur-sm" onClick={onClose}>
+        <div data-lenis-prevent role="presentation" className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-3 bg-black/60 backdrop-blur-sm" onClick={onClose}>
             <motion.div
                 initial={{ opacity: 0, scale: 0.97, y: 16 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -269,7 +269,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                     </button>
                 </div>
 
-                <div className="overflow-y-auto flex-1 p-4 sm:p-6">
+                <div data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
                     {loading ? (
                         <div className="flex flex-col items-center justify-center h-40 gap-3">
                             <div className="size-7 animate-spin rounded-full border border-slate-200 border-t-slate-900 dark:border-slate-700 dark:border-t-white" />

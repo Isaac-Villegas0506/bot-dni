@@ -10,7 +10,7 @@ import AlertModal from './AlertModal';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { mensajeDeError , ERRORES_CONSULTA} from '../utils/mensajes';
 import PdfViewer from './PdfViewer';
-import { OptionCard } from './ui/ConsultSurface';
+import { OptionCard, ResultAsideCard, ResultAsideRow, ResultActionButton } from './ui/ConsultSurface';
 import SearchInputModal from './ui/SearchInputModal';
 import MedidasProteccion from './MedidasProteccion';
 
@@ -452,7 +452,7 @@ export default function Delitos() {
         <motion.div
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
-          className={selectedOption?.id === 'antper' ? "w-full max-w-3xl relative" : "w-full max-w-5xl"}
+          className={selectedOption?.id === 'antper' ? "w-full max-w-3xl relative lg:grid lg:max-w-5xl lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start lg:gap-6" : "w-full max-w-5xl"}
         >
           {selectedOption?.id === 'medidas' ? (
             <MedidasProteccion
@@ -461,7 +461,8 @@ export default function Delitos() {
               onDownload={() => setHasDownloaded(true)}
             />
           ) : selectedOption?.id === 'antper' ? (
-            <div className="p-1 sm:p-2 flex flex-col items-center relative">
+            <>
+            <div className="p-1 sm:p-2 flex flex-col items-center relative lg:col-start-1">
               {/* Back button (Arrow) */}
               <button
                 onClick={handleBackClick}
@@ -516,6 +517,18 @@ export default function Delitos() {
                 </button>
               </div>
             </div>
+            <aside className="result-aside mt-6 hidden lg:col-start-2 lg:row-start-1 lg:mt-0 lg:block lg:sticky lg:top-24">
+              <ResultAsideCard title="Resumen" icon="summarize">
+                <ResultAsideRow label="Documento" value={generatedData.queryTarget || '—'} mono />
+                <ResultAsideRow label="Registros" value={(generatedData.parsedDenuncias?.[0]?.length ?? 0)} />
+                <ResultAsideRow label="Documento PDF" value={generatedData.archivos?.length ? 'Disponible' : 'No disponible'} />
+              </ResultAsideCard>
+              <ResultActionButton variant="secondary" className="mt-3" onClick={handleBackClick}>
+                <span className="material-icons-round text-[18px]" aria-hidden="true">refresh</span>
+                Nueva consulta
+              </ResultActionButton>
+            </aside>
+            </>
           ) : (
             <>
               <div className="flex items-center justify-between mb-8 pb-6 border-b border-slate-200 dark:border-slate-800">
