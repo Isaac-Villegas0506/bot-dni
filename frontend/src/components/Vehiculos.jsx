@@ -10,7 +10,7 @@ import AlertModal from './AlertModal';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { mensajeDeError , ERRORES_CONSULTA} from '../utils/mensajes';
 import PdfViewer from './PdfViewer';
-import { OptionCard } from './ui/ConsultSurface';
+import { OptionCard, ResultAsideCard, ResultAsideRow, ResultActionButton } from './ui/ConsultSurface';
 import SearchInputModal from './ui/SearchInputModal';
 import VehiculoResult from './VehiculoResult';
 
@@ -441,9 +441,9 @@ export default function Vehiculos() {
         <motion.div
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="w-full max-w-5xl"
+          className="w-full max-w-5xl lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start lg:gap-6"
         >
-          <div className="flex items-center justify-between mb-8 pb-6 border-b border-slate-200 dark:border-slate-800">
+          <div className="flex items-center justify-between mb-8 pb-6 border-b border-slate-200 dark:border-slate-800 lg:col-start-1">
             <button
               onClick={handleBackClick}
               className="min-h-[44px] rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-4 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 flex items-center justify-center gap-2"
@@ -456,7 +456,7 @@ export default function Vehiculos() {
               Resultados de Búsqueda
             </h2>
           </div>
-          <div className="w-full max-w-3xl mx-auto flex flex-col gap-6">
+          <div className="w-full max-w-3xl mx-auto flex flex-col gap-6 lg:col-start-1 lg:mx-0">
             {/* Visor de PDF (Arriba) */}
             {generatedData.file_path ? (
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 p-5 shadow-sm flex flex-col">
@@ -523,6 +523,17 @@ export default function Vehiculos() {
               </div>
             </div>
           </div>
+          <aside className="result-aside mt-6 hidden lg:col-start-2 lg:row-start-1 lg:mt-0 lg:block lg:sticky lg:top-24">
+            <ResultAsideCard title="Resumen" icon="summarize">
+              <ResultAsideRow label="Placa" value={generatedData.queryTarget || '—'} mono />
+              <ResultAsideRow label="Documentos" value={generatedData.archivos?.length ?? 0} />
+              <ResultAsideRow label="Estado" value="Listo" />
+            </ResultAsideCard>
+            <ResultActionButton variant="secondary" className="mt-3" onClick={handleBackClick}>
+              <span className="material-icons-round text-[18px]" aria-hidden="true">refresh</span>
+              Nueva consulta
+            </ResultActionButton>
+          </aside>
         </motion.div>
         )
       )}

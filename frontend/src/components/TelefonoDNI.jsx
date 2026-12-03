@@ -11,6 +11,7 @@ import { toast } from 'sonner';
 import { queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { mensajeDeError , ERRORES_CONSULTA, ERRORES_RED} from '../utils/mensajes';
 import { OptionCard } from './ui/ConsultSurface';
+import SearchInputModal from './ui/SearchInputModal';
 import { pdfTelefonia } from '../utils/pdfInformes';
 
 import ExitWithoutDownloadModal from './ui/ExitWithoutDownloadModal';
@@ -348,102 +349,27 @@ function parseCelResponse(rawText) {
 // ─── Input modal (per option) ─────────────────────────────────────────────────
 function TelefonoModal({ option, onClose, onSubmit, loading }) {
   const [inputValue, setInputValue] = useState('');
-  const isValid = inputValue.length === option.inputMaxLen;
-  const autoSearchTriggered = useRef(false);
 
-  const handleInputChange = (e) => {
-    const val = e.target.value.replace(/\D/g, '');
-    if (val.length <= option.inputMaxLen) setInputValue(val);
-  };
-
-  // Auto-search when input reaches required length
-  useEffect(() => {
-    if (isValid && !loading && !autoSearchTriggered.current) {
-      autoSearchTriggered.current = true;
-      onSubmit(inputValue);
-    }
-    if (!isValid) {
-      autoSearchTriggered.current = false;
-    }
-  }, [inputValue, isValid, loading, onSubmit]);
-
-  return createPortal(
-    <AnimatePresence>
-      <motion.div
-        key="backdrop"
-        initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-        className="fixed inset-0 z-[80] flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] bg-black/50 backdrop-blur-sm"
-        onClick={(e) => { if (e.target === e.currentTarget && !loading) onClose(); }}
-      >
-        <motion.div
-          key="modal"
-          initial={{ opacity: 0, scale: 0.95, y: 16 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 16 }}
-          transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-          className="bg-white dark:bg-slate-900 p-6 rounded-2xl shadow-2xl max-w-sm w-full border border-slate-200 dark:border-slate-700"
-        >
-          <div className="flex items-center gap-3 mb-5">
-            <div className={`w-10 h-10 rounded-xl ${option.iconBg} flex items-center justify-center text-white shrink-0`}>
-              <span className="material-icons-round">{option.icon}</span>
-            </div>
-            <div>
-              <p className="font-bold text-slate-900 dark:text-white text-sm leading-tight">{option.title}</p>
-            </div>
-          </div>
-
-          <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">
-            {option.inputLabel}
-          </label>
-          <input
-            type="text"
-            inputMode="numeric"
-            maxLength={option.inputMaxLen}
-            placeholder={option.inputPlaceholder}
-            value={inputValue}
-            onChange={handleInputChange}
-            disabled={loading}
-            autoFocus
-            onKeyDown={(e) => { if (e.key === 'Enter' && isValid) onSubmit(inputValue); }}
-            className="w-full px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-lg tracking-widest focus:outline-none focus:ring-2 focus:ring-violet-500 mb-4 disabled:opacity-50"
-          />
-
-          <div className="flex gap-3">
-            <button
-              onClick={onClose}
-              disabled={loading}
-              className="flex-1 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors text-sm disabled:opacity-50"
-            >
-              Cancelar
-            </button>
-            <button
-              onClick={() => onSubmit(inputValue)}
-              disabled={!isValid || loading}
-              className={`flex-1 py-3 rounded-xl font-bold text-white text-sm transition-all shadow-lg flex items-center justify-center gap-2 ${!isValid || loading
-                ? 'bg-slate-300 dark:bg-slate-700 cursor-not-allowed'
-                : `${option.iconBg} hover:brightness-110 active:scale-95`
-                }`}
-            >
-              {loading ? (
-                <>
-                  <svg className="animate-spin h-4 w-4 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
-                  </svg>
-                  Consultando...
-                </>
-              ) : (
-                <>
-                  <span className="material-icons-round text-sm">search</span>
-                  {option.actionLabel}
-                </>
-              )}
-            </button>
-          </div>
-        </motion.div>
-      </motion.div>
-    </AnimatePresence>,
-    document.body
+  return (
+    <SearchInputModal
+      isOpen
+      onClose={onClose}
+      onSubmit={() => onSubmit(inputValue)}
+      loading={loading}
+      option={{ ...option, color: option.color || option.iconBg }}
+      fields={[{
+        key: 'value',
+        label: option.inputLabel || 'Documento',
+        placeholder: option.inputPlaceholder,
+        numeric: true,
+        maxLength: option.inputMaxLen,
+        value: inputValue,
+        onChange: setInputValue,
+        autoSearch: (value) => value.length === option.inputMaxLen,
+      }]}
+      submitLabel={option.actionLabel || 'Consultar'}
+      hint="La consulta se realiza automáticamente al completar el número."
+    />
   );
 }
 

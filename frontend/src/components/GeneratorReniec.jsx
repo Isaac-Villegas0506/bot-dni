@@ -10,7 +10,7 @@ import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import { useLoading } from '../context/LoadingContext';
 import PdfViewer from './PdfViewer';
-import { OptionCard } from './ui/ConsultSurface';
+import { OptionCard, ResultAsideCard, ResultAsideRow, ResultActionButton } from './ui/ConsultSurface';
 import SearchInputModal from './ui/SearchInputModal';
 import { ERRORES_CONSULTA, ERRORES_RED, mensajeDeError } from '../utils/mensajes';
 
@@ -457,9 +457,9 @@ export default function GeneratorReniec() {
         <motion.div
           initial={{ opacity: 0, scale: 0.9 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-xl overflow-hidden border border-slate-200 dark:border-slate-800"
+          className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-xl overflow-hidden border border-slate-200 dark:border-slate-800 lg:grid lg:max-w-5xl lg:grid-cols-[minmax(0,1fr)_17rem]"
         >
-          <div className="p-8 flex flex-col items-center relative">
+          <div className="lg:col-start-1 lg:row-start-1 p-8 flex flex-col items-center relative">
             {/* Back button (Arrow) */}
             <button
               onClick={handleBackClick}
@@ -557,7 +557,7 @@ className="w-full object-contain"
             )}
 
             {/* 3. Buttons */}
-            <div className="flex flex-col sm:flex-row w-full gap-3 mt-6">
+            <div className="lg:hidden flex flex-col sm:flex-row w-full gap-3 mt-6">
               {(generatedData.type?.id === 'virtual_azul' || generatedData.type?.id === 'amarillo' || generatedData.type?.id === 'virtual_electronico') ? (
                 <button
                   onClick={downloadImages}
@@ -584,6 +584,30 @@ className="w-full object-contain"
               </button>
             </div>
           </div>
+            <aside className="hidden lg:col-start-2 lg:row-start-1 lg:flex lg:flex-col lg:border-l lg:border-slate-200 lg:bg-slate-50/60 lg:p-6 dark:lg:border-slate-800 dark:lg:bg-slate-900/60" aria-label="Resumen del documento">
+                <ResultAsideCard title="Documento" icon="verified">
+                    <ResultAsideRow
+                        label="DNI"
+                        value={generatedData.dni || generatedData.queryTarget || ""}
+                        mono
+                    />
+                    <ResultAsideRow label="Estado" value="Generado" />
+                    <ResultAsideRow label="Formato" value={(generatedData.file_path || "").toLowerCase().endsWith(".pdf") ? "PDF" : "Imagen / documento"} />
+                </ResultAsideCard>
+                <div className="mt-3 space-y-2">
+                    <ResultActionButton onClick={() => {
+                        const esVirtual = generatedData.type?.id === 'virtual_azul' || generatedData.type?.id === 'amarillo' || generatedData.type?.id === 'virtual_electronico';
+                        return esVirtual ? downloadImages() : downloadPdf();
+                    }}>
+                        <span className="material-icons-round text-[18px]" aria-hidden="true">download</span>
+                        Descargar documento
+                    </ResultActionButton>
+                    <ResultActionButton variant="secondary" onClick={handleBackClick}>
+                        <span className="material-icons-round text-[18px]" aria-hidden="true">refresh</span>
+                        Nueva consulta
+                    </ResultActionButton>
+                </div>
+            </aside>
         </motion.div>
       )}
 

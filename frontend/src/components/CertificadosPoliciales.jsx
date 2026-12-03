@@ -10,7 +10,7 @@ import { useLoading } from '../context/LoadingContext';
 import AlertModal from './AlertModal';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import PdfViewer from './PdfViewer';
-import { OptionCard } from './ui/ConsultSurface';
+import { OptionCard, ResultAsideCard, ResultAsideRow, ResultActionButton } from './ui/ConsultSurface';
 import SearchInputModal from './ui/SearchInputModal';
 import { ERRORES_CONSULTA, ERRORES_RED, mensajeDeError } from '../utils/mensajes';
 
@@ -369,9 +369,9 @@ export default function CertificadosPoliciales() {
         <motion.div
           initial={{ opacity: 0, scale: 0.9 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-xl overflow-hidden border border-slate-200 dark:border-slate-800"
+          className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-3xl shadow-xl overflow-hidden border border-slate-200 dark:border-slate-800 lg:grid lg:max-w-5xl lg:grid-cols-[minmax(0,1fr)_17rem]"
         >
-          <div className="p-4 sm:p-6 md:p-8 flex flex-col items-center relative">
+          <div className="lg:col-start-1 lg:row-start-1 p-4 sm:p-6 md:p-8 flex flex-col items-center relative">
             {/* Back button (Arrow) */}
             <button
               onClick={handleBackClick}
@@ -466,7 +466,7 @@ export default function CertificadosPoliciales() {
             )}
 
             {/* Buttons */}
-            <div className="flex flex-col sm:flex-row w-full gap-3 mt-2">
+            <div className="lg:hidden flex flex-col sm:flex-row w-full gap-3 mt-2">
               <button
                 onClick={downloadResult}
                 className="btn-primary-minimal flex-1 px-4 text-sm sm:text-lg"
@@ -483,6 +483,27 @@ export default function CertificadosPoliciales() {
               </button>
             </div>
           </div>
+            <aside className="hidden lg:col-start-2 lg:row-start-1 lg:flex lg:flex-col lg:border-l lg:border-slate-200 lg:bg-slate-50/60 lg:p-6 dark:lg:border-slate-800 dark:lg:bg-slate-900/60" aria-label="Resumen del documento">
+                <ResultAsideCard title="Documento" icon="verified">
+                    <ResultAsideRow
+                        label="DNI"
+                        value={generatedData.dni || generatedData.queryTarget || ""}
+                        mono
+                    />
+                    <ResultAsideRow label="Estado" value="Generado" />
+                    <ResultAsideRow label="Formato" value={(generatedData.file_path || "").toLowerCase().endsWith(".pdf") ? "PDF" : "Imagen / documento"} />
+                </ResultAsideCard>
+                <div className="mt-3 space-y-2">
+                    <ResultActionButton onClick={downloadResult}>
+                        <span className="material-icons-round text-[18px]" aria-hidden="true">download</span>
+                        {generatedData.file_path ? 'Descargar certificado' : 'Descargar imagen'}
+                    </ResultActionButton>
+                    <ResultActionButton variant="secondary" onClick={handleBackClick}>
+                        <span className="material-icons-round text-[18px]" aria-hidden="true">refresh</span>
+                        Nueva consulta
+                    </ResultActionButton>
+                </div>
+            </aside>
         </motion.div>
       )}
 

@@ -7,7 +7,7 @@ import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { ERRORES_CONSULTA, mensajeDeError } from '../utils/mensajes';
 import { pdfConsumosSunat, pdfHistorialLaboral } from '../utils/pdfGastos';
-import { OptionCard, ResultPanel } from '../components/ui/ConsultSurface';
+import { OptionCard, ResultAsideCard, ResultAsideRow, ResultActionButton, ResultPanel } from '../components/ui/ConsultSurface';
 import SearchInputModal from '../components/ui/SearchInputModal';
 import HelpModal from '../components/HelpModal';
 import AlertModal from '../components/AlertModal';
@@ -409,7 +409,7 @@ export default function Gastos() {
             )}
 
             {result && (
-                <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mx-auto flex w-full max-w-3xl flex-col">
+                <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="mx-auto flex w-full max-w-3xl flex-col lg:grid lg:max-w-5xl lg:[&>*:not(.result-aside)]:col-start-1 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start lg:gap-6">
                     <div className="mb-4 flex items-center gap-3">
                         <button onClick={volver} aria-label="Volver" className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white dark:bg-slate-900 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700">
                             <span className="material-icons-round text-[20px]">arrow_back</span>
@@ -466,6 +466,23 @@ export default function Gastos() {
                     )}
 
                     <button onClick={volver} className="btn-secondary-minimal mt-2 w-full px-4 text-sm">Volver</button>
+            <div className="result-aside hidden lg:col-start-2 lg:row-start-1 lg:block">
+                <ResultAsideCard title="Resumen" icon="fact_check">
+                    <ResultAsideRow
+                        label="Documento"
+                        value={form.dni || result?.data?.dni || result?.data?.numero || result?.data?.documento || result?.data?.placa || ""}
+                        mono
+                    />
+                    {result.tipo && <ResultAsideRow label="Tipo" value={result.tipo} />}
+                    <ResultAsideRow label="Estado" value="Listo" />
+                </ResultAsideCard>
+                <div className="mt-3">
+                    <ResultActionButton variant="secondary" onClick={volver}>
+                        <span className="material-icons-round text-[18px]" aria-hidden="true">refresh</span>
+                        Nueva consulta
+                    </ResultActionButton>
+                </div>
+            </div>
                 </motion.div>
             )}
 

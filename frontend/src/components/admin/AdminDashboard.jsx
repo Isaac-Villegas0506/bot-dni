@@ -190,7 +190,7 @@ const activeTab = tabParam === 'compras' ? 'purchases' : tabParam;
  </div>
  </div>
 
-                <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 py-2">
+                <nav data-lenis-prevent className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-2.5 py-2 scrollbar-gutter-stable">
                     {NAV_GROUPS.map((group, i) => (
                         <div key={i}>
                             <p className="mb-1.5 px-2.5 text-[10px] font-medium uppercase tracking-[0.12em] text-slate-400 dark:text-slate-500">
@@ -245,7 +245,7 @@ const activeTab = tabParam === 'compras' ? 'purchases' : tabParam;
                 </div>
 
                 {/* Scrollable Content */}
-                <div tabIndex={0} role="region" aria-label="Contenido del panel" className="flex-1 overflow-y-auto p-4 pb-20 scroll-smooth md:p-6 md:pb-6">
+                <div tabIndex={0} role="region" aria-label="Contenido del panel" data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 pb-20 scroll-smooth md:p-6 md:pb-6">
                 <h1 className="sr-only">Administración de Bot DNI</h1>
                     {loading ? (
                         <div className="flex flex-col items-center justify-center h-full gap-3">
@@ -340,7 +340,7 @@ const activeTab = tabParam === 'compras' ? 'purchases' : tabParam;
                                         <span aria-hidden="true" className="material-icons-round text-xl">close</span>
                                     </button>
                                 </div>
-                                <div className="flex-1 overflow-y-auto px-4 pb-[max(1.5rem,var(--safe-bottom))] space-y-4">
+                                <div data-lenis-prevent className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(1.5rem,var(--safe-bottom))] space-y-4">
                                     {NAV_GROUPS.map((group, i) => (
                                         <div key={i}>
                                             <p className="mb-1.5 px-2.5 text-[10px] font-medium uppercase tracking-[0.12em] text-slate-400 dark:text-slate-500">

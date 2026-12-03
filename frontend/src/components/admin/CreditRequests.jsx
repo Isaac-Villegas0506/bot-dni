@@ -31,7 +31,7 @@ function RequestDetailModal({ purchase, onClose, onAction, onRejectModalOpen }) 
     const s = STATUS_UI[purchase.status];
 
        return (
-        <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm" onClick={onClose}>
+        <div data-lenis-prevent className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/60 backdrop-blur-sm" onClick={onClose}>
             <motion.div
                 initial={{ opacity: 0, scale: 0.95, y: 20 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -45,7 +45,7 @@ function RequestDetailModal({ purchase, onClose, onAction, onRejectModalOpen }) 
                 </div>
 
                 {/* Content Section */}
-                <div className="w-full md:w-1/2 flex flex-col p-4 pb-12 sm:pb-4 md:p-6 md:pb-6 overflow-y-auto flex-1 min-h-0 min-w-0">
+                <div data-lenis-prevent className="w-full md:w-1/2 flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain p-4 pb-12 sm:pb-4 md:p-6 md:pb-6">
                     <div className="flex justify-between items-start mb-4 md:mb-6">
                         <div className="flex-1 min-w-0">
                             <h3 className="text-base md:text-xl font-semibold text-slate-900 dark:text-white">Detalle de Pago</h3>
@@ -365,7 +365,7 @@ export default function CreditRequests() {
 
             <AnimatePresence>
                 {rejectModal.isOpen && (
-                    <div className="fixed inset-0 z-[210] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={() => setRejectModal({ isOpen: false, purchaseId: null, reason: '' })}>
+                    <div data-lenis-prevent className="fixed inset-0 z-[210] flex items-center justify-center overflow-y-auto overscroll-contain p-4 bg-black/60 backdrop-blur-sm" onClick={() => setRejectModal({ isOpen: false, purchaseId: null, reason: '' })}>
                         <motion.div initial={{ opacity: 0, scale: 0.9, y: 20 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: 0.9, y: 20 }} onClick={e => e.stopPropagation()} className="bg-white dark:bg-slate-900 rounded-xl p-6 w-full max-w-sm shadow-md border border-slate-200 dark:border-slate-700">
                             <div className="w-14 h-14 rounded-full bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 flex items-center justify-center mb-4 mx-auto">
                                 <span className="material-icons-round text-3xl">cancel</span>
