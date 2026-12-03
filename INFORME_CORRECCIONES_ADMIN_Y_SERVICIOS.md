@@ -91,7 +91,7 @@ Servicios adaptados: Actas, Certificados Policiales, Generador RENIEC, Delitos (
 | Páginas de servicio | **Estudios.jsx**, **Descansos.jsx**, **Gastos.jsx**, **PagosReales.jsx**, **Venezolanos.jsx** |
 | Documentación | **PLAN_CORRECCIONES_ADMIN_Y_SERVICIOS.md**, este informe |
 
-No se modificaron dependencias, el backend ni la configuración de despliegue.
+No se modificaron dependencias. Como seguimiento posterior al primer informe se corrigió en el backend la allowlist CORS (**X-Query-Id**) y el tratamiento de los preflight en el rate limit; se detalla en la sección 11.
 
 ## 5. Pruebas realizadas
 
@@ -207,3 +207,19 @@ La adaptación no es un simple aumento de ancho:
 ## 10. Conclusión
 
 Los bloqueos funcionales reportados quedaron corregidos y verificados en navegador real: el admin desplaza su barra lateral y sus modales, Familiares abre y valida, y todos los servicios muestran errores de campo accesibles. La experiencia móvil de resultados se mantiene y el escritorio cuenta ahora con una composición propia. Las pruebas que no se pudieron realizar con datos reales quedan explícitas en la sección 8.
+
+## 11. Anexo posterior: preflight CORS de las consultas
+
+Al revisar la consola de producción se reprodujo un fallo específico: el navegador enviaba el preflight de **/api/dni** con el encabezado **X-Query-Id** y el backend respondía **400 Disallowed CORS headers**. El mismo preflight sin ese encabezado respondía 200. Los demás endpoints que no usan recuperación de consultas no fallaban.
+
+**Causa:** **queryFetch** añade **X-Query-Id** a todas las peticiones para la recuperación idempotente, pero la allowlist de CORS del backend sólo permitía **Authorization**, **Content-Type** y **X-Turnstile-Token**. El navegador bloqueaba la petición real antes de enviarla.
+
+**Corrección:**
+- Se añadió **X-Query-Id** a **allow_headers** en **backend/main.py**.
+- Se registró el rate limit antes que CORS para que CORS quede como middleware exterior y los 429 también incluyan cabeceras CORS.
+- El rate limit ya no cuenta los **OPTIONS** como consultas; antes cada consulta consumía dos cupos (preflight + petición) y un preflight podía recibir 429 sin cabeceras.
+- Se eliminó el **console.log** de anuncios que aparecía en producción.
+
+**Verificación:** con **TestClient** sobre la app real, tres preflight seguidos a **/api/dni** devolvieron 200 con **X-Query-Id** permitido; con el límite en 1, la segunda petición devolvió 429 con **Access-Control-Allow-Origin** correcto. Los 31 tests de CORS y rate limit pasan.
+
+El **404 de /api/query-status** era secundario: como el preflight fallaba, la consulta nunca llegaba a registrarse y el frontend intentaba recuperar un UUID inexistente. Al corregir CORS deja de producirse ese flujo. Los avisos **Cross-Origin-Opener-Policy** provienen del popup de Firebase/Google; no bloquean el inicio de sesión y no se modificó el flujo de autenticación. El cambio requiere volver a desplegar el backend en Render para sustituir el proceso que aún ejecuta la allowlist anterior.

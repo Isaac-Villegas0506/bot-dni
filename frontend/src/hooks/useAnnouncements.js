@@ -8,8 +8,7 @@ export function useAnnouncements() {
     useEffect(() => {
         let mounted = true;
         axios.get(getApiUrl('/api/announcements/active')).then(res => {
-            console.log("API active announcements:", res.data);
-            if (!mounted) return;
+                       if (!mounted) return;
             if (res.data && res.data.length > 0) {
                 // Check all active announcements
                 const toShow = res.data.filter(ann => {

@@ -156,6 +156,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         if not self.enabled:
             return await call_next(request)
+        # El navegador envía un preflight por cada consulta con Authorization.
+        # Contarlo consumía el doble del límite y, al agotarse, el preflight
+        # recibía 429 sin cabeceras CORS. Nunca se limita OPTIONS.
+        if request.method == "OPTIONS":
+            return await call_next(request)
 
         path = request.url.path
         bucket = _bucket_for(path, request.method)

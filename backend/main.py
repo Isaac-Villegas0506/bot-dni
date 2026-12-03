@@ -89,21 +89,24 @@ class ProtectedStaticFiles(StaticFiles):
 
 app.mount("/api/static", ProtectedStaticFiles(directory=str(static_dir)), name="static_root")
 
-# --- CORS ---
-if IS_PROD and not ALLOWED_ORIGINS:
-    raise RuntimeError("En producción debes definir ALLOWED_ORIGINS con al menos un origen.")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=ALLOWED_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Turnstile-Token"],
-)
-
 # --- Rate limiting por IP (ver middleware/rate_limit.py) ---
 from middleware.rate_limit import RateLimitMiddleware
 app.add_middleware(RateLimitMiddleware)
+
+# --- CORS ---
+# CORS se registra al final para quedar como middleware exterior. Así los
+# 429 del rate limit también incluyen cabeceras CORS y el navegador puede
+# leer la respuesta en lugar de reportar un fallo de preflight.
+if IS_PROD and not ALLOWED_ORIGINS:
+ raise RuntimeError("En producción debes definir ALLOWED_ORIGINS con al menos un origen.")
+
+app.add_middleware(
+ CORSMiddleware,
+ allow_origins=ALLOWED_ORIGINS,
+ allow_credentials=True,
+ allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+ allow_headers=["Authorization", "Content-Type", "X-Turnstile-Token", "X-Query-Id"],
+)
 
 @app.api_route("/", methods=["GET", "HEAD"])
 async def root():
