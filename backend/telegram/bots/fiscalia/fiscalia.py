@@ -11,9 +11,8 @@ import time
 from pathlib import Path
 from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados
+from config.bots import FISCALIA_BOT
 
-
-TARGET_BOT = "@Infordata1_bot"
 
 _OPTION_MAP = {
     "fiscalia_dni":    ("/fiscaliapdf", "FISCALIAPDF"),
@@ -24,16 +23,16 @@ _OPTION_MAP = {
 
 
 async def query_fiscalia(
-    client,
+    clients,
     target: str,
     option_type: str,
     static_base_dir: Path,
 ) -> dict:
     """
-    Consulta datos de Fiscalía via @Infordata1_bot.
+    Consulta datos de Fiscalía via el bot gratuito de Fiscalía.
 
     Args:
-        client:          Instancia conectada de TelegramClient.
+        clients:         Lista de cuentas habilitadas para lo gratis.
         target:          DNI / RUC / nombre / caso.
         option_type:     Uno de: fiscalia_dni, fiscalia_ruc, fiscalia_nombre, caso_fiscal.
         static_base_dir: Directorio backend/static/ para guardar el PDF.
@@ -48,6 +47,12 @@ async def query_fiscalia(
     """
     if option_type not in _OPTION_MAP:
         raise ValueError(f"Opción de fiscalía no válida: {option_type}")
+
+    if not clients:
+        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
+
+    TARGET_BOT = FISCALIA_BOT
+    client = clients[0]
 
     cmd_prefix, pdf_prefix = _OPTION_MAP[option_type]
     cmd = f"{cmd_prefix} {target}"

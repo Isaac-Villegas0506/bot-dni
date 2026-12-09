@@ -14,6 +14,7 @@ import ErrorBanner from './ErrorBanner';
 
 const UserManagement         = lazy(() => import('./UserManagement'));
 const BotManagement          = lazy(() => import('./BotManagement'));
+const AccountManagement      = lazy(() => import('./AccountManagement'));
 const EmailCampaigns = lazy(() => import('./EmailCampaigns'));
 const AnnouncementManagement = lazy(() => import('./AnnouncementManagement'));
 const PriceManagement        = lazy(() => import('./PriceManagement'));
@@ -68,6 +69,7 @@ const NAV_GROUPS = [
             { id: 'correos', icon: 'forward_to_inbox', label: 'Correos', mobileLabel: 'Correos' },
             { id: 'announcements', icon: 'campaign', label: 'Anuncios', mobileLabel: 'Avisos' },
             { id: 'bots', icon: 'smart_toy', label: 'Bots', mobileLabel: 'Bots' },
+            { id: 'accounts', icon: 'switch_account', label: 'Cuentas', mobileLabel: 'Cuentas' },
             { id: 'settings', icon: 'tune', label: 'Configuración', mobileLabel: 'Ajustes' }
         ]
     }
@@ -164,6 +166,7 @@ const activeTab = tabParam === 'compras' ? 'purchases' : tabParam;
             case 'dashboard':     return <DashboardHome stats={stats} />;
             case 'users':         return <UserManagement />;
             case 'bots':          return <BotManagement />;
+            case 'accounts':      return <AccountManagement />;
             case 'correos':        return <EmailCampaigns />;
             case 'announcements': return <AnnouncementManagement />;
             case 'precios':       return <PriceManagement />;

@@ -8,20 +8,30 @@ Consultas de teléfonos — extraído de:
 """
 from __future__ import annotations
 import asyncio
+import os
 import re
 from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados
+from config.bots import FREE_BOTS
 
-TARGET_BOT = "@Infordata1_bot"
+# Bot que atiende /tel y /telx. Antes estaba fijo a @Infordata1_bot, que ya
+# no es un bot de consultas (es una tienda de ropa). Se puede sobreescribir
+# con TELEFONIA_BOT_USERNAME; por defecto usa el primer bot gratis verificado.
+TARGET_BOT = os.getenv("TELEFONIA_BOT_USERNAME") or FREE_BOTS[0]
 
 
-async def query_telx(client, dni: str) -> dict:
+async def query_telx(clients, dni: str) -> dict:
     """
-    Consulta números de celular vinculados a un DNI usando /telp en @Infordata1_bot.
+    Consulta números de celular vinculados a un DNI usando /tel.
+
+    `clients` es la lista de cuentas habilitadas para lo gratis.
 
     Returns:
         {"raw_text": str, "parts": int}
     """
+    if not clients:
+        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
+    client = clients[0]
     try:
         bot_entity = await client.get_entity(TARGET_BOT)
         target_bot_id = bot_entity.id
@@ -193,13 +203,18 @@ async def query_telp(client, phone: str, target_group: int, target_bot_id: int) 
     return {"raw_text": combined, "parts": total_parts or 1}
 
 
-async def query_cel(client, phone: str) -> dict:
+async def query_cel(clients, phone: str) -> dict:
     """
-    Consulta titular de un número usando /telp en @Infordata1_bot (versión gratis).
+    Consulta titular de un número usando /telx en el bot gratuito.
+
+    `clients` es la lista de cuentas habilitadas para lo gratis.
 
     Returns:
         {"raw_text": str}
     """
+    if not clients:
+        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
+    client = clients[0]
     try:
         bot_entity = await client.get_entity(TARGET_BOT)
         target_bot_id = bot_entity.id

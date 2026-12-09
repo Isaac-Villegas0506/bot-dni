@@ -10,16 +10,17 @@ import uuid
 from pathlib import Path
 from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados
+from config.bots import FREE_BOTS
 
-TARGET_BOT = "@Infordata1_bot"
+TARGET_BOT = FREE_BOTS[0]
 
 
-async def query_record(client, target: str, static_base_dir: Path) -> dict:
+async def query_record(clients, target: str, static_base_dir: Path) -> dict:
     """
-    Consulta récord vehicular usando /record en @Infordata1_bot.
+    Consulta récord vehicular usando /record en el bot gratuito.
 
     Args:
-        client:          TelegramClient conectado.
+        clients:         Lista de cuentas habilitadas para lo gratis.
         target:          DNI o placa.
         static_base_dir: Directorio backend/static/.
 
@@ -28,6 +29,9 @@ async def query_record(client, target: str, static_base_dir: Path) -> dict:
     Raises:
         SinResultadosError, Exception
     """
+    if not clients:
+        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
+    client = clients[0]
     try:
         bot_entity = await client.get_entity(TARGET_BOT)
         target_bot_id = bot_entity.id

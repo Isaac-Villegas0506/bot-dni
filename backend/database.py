@@ -549,6 +549,27 @@ class Database:
             )
             """)
 
+            # 12. Cuentas de Telegram (sesiones)
+            # Cada cuenta declara su rol: 'free' (solo consultas gratis),
+            # 'premium' (solo @Bitxdatabot) o 'both'. Antes eran dos variables
+            # del .env y los bots gratis elegían al azar entre ellas, así que
+            # una cuenta caída rompía la mitad de las consultas.
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS telegram_accounts (
+                id SERIAL PRIMARY KEY,
+                label VARCHAR(80) NOT NULL,
+                api_id BIGINT NOT NULL,
+                api_hash VARCHAR(80) NOT NULL,
+                session_string TEXT NOT NULL,
+                role VARCHAR(20) NOT NULL DEFAULT 'free',
+                enabled BOOLEAN NOT NULL DEFAULT TRUE,
+                priority INT NOT NULL DEFAULT 100,
+                last_checked TIMESTAMP NULL,
+                last_status VARCHAR(200),
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+            """)
+
             self.conn.commit()
             cursor.close()
             print("Connected to PostgreSQL and tables initialized.")
@@ -1638,6 +1659,124 @@ class Database:
             return affected > 0
         except Exception as e:
             print(f"Error update_bot_type: {e}")
+            return False
+
+    # ─── Cuentas de Telegram ───────────────────────────────────────────────────
+
+    async def get_telegram_accounts(self, include_secrets: bool = False):
+        """
+        Lista las cuentas de Telegram.
+
+        `include_secrets=True` solo lo usa AccountManager para construir los
+        clientes. El panel nunca recibe el session_string.
+        """
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            if include_secrets:
+                cursor.execute(
+                    "SELECT id, label, api_id, api_hash, session_string, role, "
+                    "enabled, priority, last_checked, last_status, created_at "
+                    "FROM telegram_accounts ORDER BY priority ASC, id ASC"
+                )
+            else:
+                cursor.execute(
+                    "SELECT id, label, api_id, role, enabled, priority, "
+                    "last_checked, last_status, created_at "
+                    "FROM telegram_accounts ORDER BY priority ASC, id ASC"
+                )
+            rows = cursor.fetchall()
+            cursor.close()
+            for r in rows:
+                if hasattr(r.get('last_checked'), 'strftime'):
+                    r['last_checked'] = iso(r['last_checked'])
+                if hasattr(r.get('created_at'), 'strftime'):
+                    r['created_at'] = iso(r['created_at'])
+            return rows
+        except Exception as e:
+            print(f"Error get_telegram_accounts: {e}")
+            return []
+
+    async def create_telegram_account(
+        self,
+        label: str,
+        api_id: int,
+        api_hash: str,
+        session_string: str,
+        role: str = 'free',
+        priority: int = 100,
+    ):
+        """Inserta una cuenta y la devuelve completa (con session_string)."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "INSERT INTO telegram_accounts "
+                "(label, api_id, api_hash, session_string, role, enabled, priority) "
+                "VALUES (%s, %s, %s, %s, %s, TRUE, %s) "
+                "RETURNING id, label, api_id, api_hash, session_string, role, "
+                "enabled, priority",
+                (label, int(api_id), api_hash, session_string, role, int(priority)),
+            )
+            row = cursor.fetchone()
+            self.conn.commit()
+            cursor.close()
+            return row
+        except Exception as e:
+            print(f"Error create_telegram_account: {e}")
+            return None
+
+    async def update_telegram_account(self, account_id: int, fields: dict) -> bool:
+        """Actualiza label, role, enabled o priority de una cuenta."""
+        allowed = {'label', 'role', 'enabled', 'priority'}
+        updates = {k: v for k, v in (fields or {}).items() if k in allowed}
+        if not updates:
+            return False
+        await self._ensure_connection()
+        try:
+            sets = ", ".join(f"{k} = %s" for k in updates)
+            values = list(updates.values()) + [int(account_id)]
+            cursor = self.conn.cursor()
+            cursor.execute(
+                f"UPDATE telegram_accounts SET {sets} WHERE id = %s", values
+            )
+            self.conn.commit()
+            affected = cursor.rowcount
+            cursor.close()
+            return affected > 0
+        except Exception as e:
+            print(f"Error update_telegram_account: {e}")
+            return False
+
+    async def set_telegram_account_status(
+        self, account_id: int, status: str
+    ) -> None:
+        """Guarda el resultado de la última prueba de la cuenta."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "UPDATE telegram_accounts SET last_checked = CURRENT_TIMESTAMP, "
+                "last_status = %s WHERE id = %s",
+                ((status or '')[:200], int(account_id)),
+            )
+            self.conn.commit()
+            cursor.close()
+        except Exception as e:
+            print(f"Error set_telegram_account_status: {e}")
+
+    async def delete_telegram_account(self, account_id: int) -> bool:
+        """Elimina una cuenta por id."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute("DELETE FROM telegram_accounts WHERE id = %s", (int(account_id),))
+            self.conn.commit()
+            affected = cursor.rowcount
+            cursor.close()
+            return affected > 0
+        except Exception as e:
+            print(f"Error delete_telegram_account: {e}")
             return False
 
     # ─── Admin History ─────────────────────────────────────────────────────────
