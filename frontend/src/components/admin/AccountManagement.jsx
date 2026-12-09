@@ -49,12 +49,6 @@ export default function AccountManagement() {
     const [verified, setVerified] = useState(null);
     const [busy, setBusy] = useState(false);
 
-    // Modo de alta: 'paste' (pegar session_string, el fiable) o 'login'.
-    const [mode, setMode] = useState('paste');
-    const [pasteForm, setPasteForm] = useState({
-        label: '', session_string: '', role: 'free', priority: 30,
-    });
-
     useEffect(() => { loadAccounts(); }, []);
 
     const authHeaders = () => ({
@@ -141,40 +135,6 @@ export default function AccountManagement() {
     const resetLogin = () => {
         setStep(1); setLoginToken(null); setVerified(null); setBusy(false);
         setLoginForm({ api_id: '', api_hash: '', phone: '', code: '', password: '', label: '', role: 'free', priority: 30 });
-        setPasteForm({ label: '', session_string: '', role: 'free', priority: 30 });
-    };
-
-    const savePasted = async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        try {
-            const res = await fetch(getApiUrl('/api/admin/accounts/paste'), {
-                method: 'POST', headers: authHeaders(),
-                body: JSON.stringify({
-                    label: pasteForm.label.trim() || 'Cuenta nueva',
-                    session_string: pasteForm.session_string.trim(),
-                    role: pasteForm.role,
-                    priority: Number(pasteForm.priority) || 30,
-                }),
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.detail || 'No se pudo guardar la cuenta');
-
-            if (data.test?.ok) {
-                const who = data.test.name || data.test.username || data.test.phone || 'la cuenta';
-                setAlert({ isOpen: true, type: 'success', title: 'Cuenta añadida y verificada', message: `La sesión responde como ${who}.` });
-            } else {
-                setAlert({
-                    isOpen: true, type: 'error', title: 'Guardada, pero la sesión no responde',
-                    message: data.test?.error || 'La cuenta quedó registrada pero Telegram no la autorizó. Revisa el session_string.',
-                });
-            }
-            setShowLogin(false);
-            resetLogin();
-            loadAccounts();
-        } catch (err) {
-            setAlert({ isOpen: true, type: 'error', title: 'No se pudo guardar', message: err.message || ERRORES_RED.sinConexion });
-        } finally { setBusy(false); }
     };
 
     const startLogin = async (e) => {
@@ -318,74 +278,14 @@ export default function AccountManagement() {
                                 <span className="material-icons-round text-[22px]">login</span>
                             </div>
                             <div>
-                                <h3 className="font-semibold text-slate-900 dark:text-white tracking-tight">Añadir una cuenta</h3>
+                                <h3 className="font-semibold text-slate-900 dark:text-white tracking-tight">Iniciar sesión con otra cuenta</h3>
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    {mode === 'paste'
-                                        ? 'Pega el session_string que generaste con el script.'
-                                        : `Paso ${step} de 3 · ${step === 1 ? 'credenciales de la app' : step === 2 ? 'código de Telegram' : 'guardar la cuenta'}`}
+                                    Paso {step} de 3 · {step === 1 ? 'credenciales de la app' : step === 2 ? 'código de Telegram' : 'guardar la cuenta'}
                                 </p>
                             </div>
                         </div>
 
-                        {/* Selector de modo */}
-                        <div className="flex gap-2">
-                            <button type="button" onClick={() => setMode('paste')}
-                                className={`flex-1 px-3 py-2 rounded-lg text-[11px] font-semibold border transition ${mode === 'paste'
-                                    ? 'bg-slate-900 text-white border-slate-900'
-                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500'}`}>
-                                Pegar sesión (recomendado)
-                            </button>
-                            <button type="button" onClick={() => setMode('login')}
-                                className={`flex-1 px-3 py-2 rounded-lg text-[11px] font-semibold border transition ${mode === 'login'
-                                    ? 'bg-slate-900 text-white border-slate-900'
-                                    : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-500'}`}>
-                                Iniciar sesión aquí
-                            </button>
-                        </div>
-
-                        {mode === 'paste' && (
-                            <form onSubmit={savePasted} className="space-y-4">
-                                <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-700 p-3">
-                                    <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                                        Ejecuta <code className="font-mono font-bold">python auth_nueva_cuenta.py</code> en la carpeta
-                                        <code className="font-mono font-bold"> backend</code>. Te dará un session_string.
-                                        Pégalo aquí abajo.
-                                    </p>
-                                </div>
-                                <div className="space-y-1.5">
-                                    <label className={labelCls}>Session string</label>
-                                    <textarea value={pasteForm.session_string} onChange={e => setPasteForm(f => ({ ...f, session_string: e.target.value }))}
-                                        placeholder="1AZWar..." rows={4} required
-                                        className={`${inputCls} font-mono text-[11px] resize-y`} />
-                                </div>
-                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <div className="space-y-1.5">
-                                        <label className={labelCls}>Nombre de la cuenta</label>
-                                        <input value={pasteForm.label} onChange={e => setPasteForm(f => ({ ...f, label: e.target.value }))}
-                                            placeholder="Cuenta 3" className={inputCls} required />
-                                    </div>
-                                    <div className="space-y-1.5">
-                                        <label className={labelCls}>Para qué sirve</label>
-                                        <select value={pasteForm.role} onChange={e => setPasteForm(f => ({ ...f, role: e.target.value }))}
-                                            className={`${inputCls} appearance-none cursor-pointer`}>
-                                            {ROLES.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                                        </select>
-                                    </div>
-                                </div>
-                                <div className="space-y-1.5">
-                                    <label className={labelCls}>Prioridad (menor = se usa primero)</label>
-                                    <input type="number" value={pasteForm.priority} onChange={e => setPasteForm(f => ({ ...f, priority: e.target.value }))}
-                                        className={inputCls} />
-                                </div>
-                                <div className="flex justify-end">
-                                    <button type="submit" disabled={busy} className="px-8 py-3 bg-slate-900 hover:bg-slate-700 text-white font-semibold rounded-xl text-[11px] shadow-lg shadow-slate-900/10 transition active:scale-95 disabled:opacity-50">
-                                        {busy ? 'Guardando y verificando…' : 'Guardar cuenta'}
-                                    </button>
-                                </div>
-                            </form>
-                        )}
-
-                        {mode === 'login' && step === 1 && (
+                        {step === 1 && (
                             <form onSubmit={startLogin} className="space-y-4">
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                     <div className="space-y-1.5">
