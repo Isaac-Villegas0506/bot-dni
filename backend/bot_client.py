@@ -29,6 +29,9 @@ from telegram.exceptions import SinResultadosError   # noqa: F401 — usado por 
 # ── Cliente PREMIUM (BitxData) ─────────────────────────────────────────────
 from telegram.bitx_client import run_command as _bitx_run
 
+# ── Gestor de cuentas (multi-sesión) ──────────────────────────────────────
+from telegram.accounts import account_manager
+
 # ── Módulos especializados del POOL GRATUITO ───────────────────────────────
 # (todo lo premium vive ahora en telegram/bitx_client.py)
 from telegram.bots.reniec.dni_gratis import query_dni_gratis
@@ -85,6 +88,11 @@ class BotClient:
                 StringSession(session_string2), api_id2, api_hash2
             )
 
+        # Gestor multi-cuenta: decide qué cuenta hace lo gratis y cuál lo premium.
+        # Se carga desde la base en startup (ver main.py). Si no hay cuentas en
+        # la base, cae a los clientes del .env de arriba.
+        self.accounts = account_manager
+
         # Configuración premium
         self.premium_group_id = int(os.getenv("TELEGRAM_GROUP_ID", "0"))
         self.premium_bot_id   = int(os.getenv("TELEGRAM_PREMIUM_BOT_ID", "0"))
@@ -111,6 +119,7 @@ class BotClient:
         await self.client.disconnect()
         if self.client2:
             await self.client2.disconnect()
+        await self.accounts.stop_all()
 
     async def _ensure_connection(self):
         try:
@@ -118,6 +127,7 @@ class BotClient:
                 await self.client.connect()
             if self.client2 and not self.client2.is_connected():
                 await self.client2.connect()
+            await self.accounts.ensure_connected()
         except Exception as e:
             print(f"🔄 Error en _ensure_connection: {e}. Reconectando...")
             try:
@@ -126,8 +136,26 @@ class BotClient:
                 if self.client2:
                     await self.client2.disconnect()
                     await self.client2.connect()
+                await self.accounts.ensure_connected()
             except Exception:
                 pass
+
+    # ── Selección de cuenta ──────────────────────────────────────────────
+
+    def _free_clients(self) -> list:
+        """
+        Cuentas para las consultas gratuitas.
+
+        Usa las cuentas de la base con rol 'free'/'both'. Si la base aún no
+        tiene cuentas, cae a los clientes del .env para no romper el arranque.
+        """
+        fallback = self.client
+        return self.accounts.free_clients_or(fallback)
+
+    def _premium_client(self):
+        """Cuenta de las consultas de pago; si no hay, la del .env."""
+        return self.accounts.premium_client() or self.client
+
 
     # ── Helpers de BitxData (PREMIUM) ────────────────────────────────────
 
@@ -140,7 +168,7 @@ class BotClient:
         """
         await self._ensure_connection()
         result = await _bitx_run(
-            self.client,
+            self._premium_client(),
             command_key,
             argument,
             _static_dir(),
@@ -155,14 +183,14 @@ class BotClient:
         """Consulta DNI gratuita — pool de bots gratis."""
         await self._ensure_connection()
         return await query_dni_gratis(
-            self.client, self.client2, self.bot_pool, str(dni), _static_dir()
+            self._free_clients(), self.bot_pool, str(dni), _static_dir()
         )
 
     async def search_with_sirius(self, nombres, paterno, materno):
         """Búsqueda por nombre — pool de bots gratis."""
         await self._ensure_connection()
         return await busqueda_por_nombre(
-            self.client, self.client2, self.bot_pool,
+            self._free_clients(), self.bot_pool,
             nombres, paterno, materno, _static_dir()
         )
 
@@ -174,27 +202,29 @@ class BotClient:
     async def query_fiscalia_bot(self, target: str, option_type: str) -> dict:
         """Consulta Fiscalía — pool de bots gratis."""
         await self._ensure_connection()
-        return await query_fiscalia(self.client, target, option_type, _static_dir())
+        return await query_fiscalia(
+            self._free_clients(), target, option_type, _static_dir()
+        )
 
     async def query_operadora(self, phone: str) -> dict:
         """Consulta operadora — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_operadora(self.client, self.client2, phone)
+        return await _query_operadora(self._free_clients(), phone)
 
     async def query_telx(self, dni: str) -> dict:
         """Teléfonos por DNI — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_telx(self.client, dni)
+        return await _query_telx(self._free_clients(), dni)
 
     async def query_cel(self, phone: str) -> dict:
         """Titular por número — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_cel(self.client, phone)
+        return await _query_cel(self._free_clients(), phone)
 
     async def query_record(self, target: str) -> dict:
         """Récord vehicular — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_record(self.client, target, _static_dir())
+        return await _query_record(self._free_clients(), target, _static_dir())
 
     # ── Vehículos por placa (BitxData) ───────────────────────────────────
 

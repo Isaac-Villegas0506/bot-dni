@@ -459,6 +459,9 @@ async def startup_event():
     try: 
         await db.connect()
         await db.ensure_default_costs()
+        # Las cuentas de Telegram se cargan DESPUÉS de la base: la primera vez
+        # se siembran desde el .env y luego mandan las del panel de admin.
+        await bot_client.accounts.load(db)
     except Exception as e: logger.error(f"❌ Error DB: {e}")
 
     # Iniciar tarea de limpieza en background
@@ -858,6 +861,178 @@ async def delete_bot(username: str, admin: dict = Depends(get_current_admin)):
     if not ok:
         raise HTTPException(404, f"Bot '{username}' no encontrado")
     return {"ok": True, "message": f"Bot '{username}' eliminado"}
+
+# ─── Cuentas de Telegram (panel) ──────────────────────────────────────────────
+# Cada cuenta declara su rol: 'free' (solo consultas gratis), 'premium' (solo
+# @Bitxdatabot) o 'both'. Así se puede añadir una tercera cuenta solo para lo
+# gratis sin tocar la que ya hace lo premium.
+
+class AccountCreate(BaseModel):
+    label: str
+    api_id: int
+    api_hash: str
+    session_string: str
+    role: str = 'free'
+    priority: int = 100
+
+class AccountUpdate(BaseModel):
+    label: Optional[str] = None
+    role: Optional[str] = None
+    enabled: Optional[bool] = None
+    priority: Optional[int] = None
+
+class AccountLoginStart(BaseModel):
+    api_id: int
+    api_hash: str
+    phone: str
+
+class AccountLoginVerify(BaseModel):
+    login_token: str
+    code: str
+    password: Optional[str] = None
+
+class AccountLoginSave(BaseModel):
+    label: str
+    api_id: int
+    api_hash: str
+    session_string: str
+    role: str = 'free'
+    priority: int = 100
+
+
+def _account_payload(row: dict) -> dict:
+    """Cuenta para el panel: nunca incluye el session_string."""
+    from telegram.accounts import mask_session
+    return {
+        "id": row["id"],
+        "label": row.get("label"),
+        "api_id": row.get("api_id"),
+        "role": row.get("role"),
+        "enabled": row.get("enabled"),
+        "priority": row.get("priority"),
+        "last_checked": row.get("last_checked"),
+        "last_status": row.get("last_status"),
+        "session_preview": mask_session(row.get("session_string")) if row.get("session_string") else None,
+    }
+
+
+@app.get("/api/admin/accounts")
+async def get_accounts(admin: dict = Depends(get_current_admin)):
+    """Lista las cuentas de Telegram con su estado de conexión."""
+    from telegram.accounts import account_manager
+    # Se leen con secretos para poder mostrar el preview enmascarado; el valor
+    # completo del session_string nunca sale de aquí (_account_payload lo tapa).
+    rows = await db.get_telegram_accounts(include_secrets=True)
+    runtime = {a["id"]: a for a in account_manager.status()}
+    accounts = []
+    for row in rows:
+        item = _account_payload(row)
+        live = runtime.get(row["id"], {})
+        item["connected"] = live.get("connected", False)
+        accounts.append(item)
+    return {
+        "accounts": accounts,
+        "free_count": len(account_manager.free_clients()),
+        "has_premium": account_manager.premium_client() is not None,
+    }
+
+
+@app.post("/api/admin/accounts")
+async def create_account(body: AccountCreate, admin: dict = Depends(get_current_admin)):
+    """Registra una cuenta con un session_string ya generado."""
+    from telegram.accounts import normalize_role, account_manager
+    role = normalize_role(body.role)
+    row = await db.create_telegram_account(
+        label=body.label.strip(),
+        api_id=body.api_id,
+        api_hash=body.api_hash.strip(),
+        session_string=body.session_string.strip(),
+        role=role,
+        priority=body.priority,
+    )
+    if not row:
+        raise HTTPException(500, "No se pudo guardar la cuenta")
+    await account_manager.reload(db)
+    return {"ok": True, "account": _account_payload(row)}
+
+
+@app.put("/api/admin/accounts/{account_id}")
+async def update_account(account_id: int, body: AccountUpdate, admin: dict = Depends(get_current_admin)):
+    """Cambia el rol, el nombre, la prioridad o el estado de una cuenta."""
+    from telegram.accounts import normalize_role, account_manager
+    fields = body.model_dump(exclude_none=True)
+    if "role" in fields:
+        fields["role"] = normalize_role(fields["role"])
+    ok = await db.update_telegram_account(account_id, fields)
+    if not ok:
+        raise HTTPException(404, "Cuenta no encontrada o sin cambios")
+    await account_manager.reload(db)
+    return {"ok": True}
+
+
+@app.delete("/api/admin/accounts/{account_id}")
+async def delete_account(account_id: int, admin: dict = Depends(get_current_admin)):
+    """Elimina una cuenta del sistema."""
+    from telegram.accounts import account_manager
+    ok = await db.delete_telegram_account(account_id)
+    if not ok:
+        raise HTTPException(404, "Cuenta no encontrada")
+    await account_manager.reload(db)
+    return {"ok": True}
+
+
+@app.post("/api/admin/accounts/{account_id}/test")
+async def test_account(account_id: int, admin: dict = Depends(get_current_admin)):
+    """Comprueba que la sesión sigue autorizada y devuelve el usuario de Telegram."""
+    from telegram.accounts import account_manager
+    result = await account_manager.test(account_id)
+    status = "OK" if result.get("ok") else f"FALLO: {result.get('error', 'desconocido')}"
+    await db.set_telegram_account_status(account_id, status)
+    return result
+
+
+@app.post("/api/admin/accounts/login/start")
+async def account_login_start(body: AccountLoginStart, admin: dict = Depends(get_current_admin)):
+    """Paso 1 del alta: Telegram envía el código al número indicado."""
+    from telegram.accounts import account_manager
+    phone = body.phone.strip()
+    if not phone.startswith("+"):
+        raise HTTPException(400, "El número debe incluir el código de país, por ejemplo +51987654321")
+    result = await account_manager.login_start(body.api_id, body.api_hash.strip(), phone)
+    if not result.get("ok"):
+        raise HTTPException(400, result.get("error") or "No se pudo enviar el código")
+    return result
+
+
+@app.post("/api/admin/accounts/login/verify")
+async def account_login_verify(body: AccountLoginVerify, admin: dict = Depends(get_current_admin)):
+    """Paso 2 del alta: confirma el código y devuelve el session_string."""
+    from telegram.accounts import account_manager
+    result = await account_manager.login_verify(
+        body.login_token, body.code.strip(), (body.password or "").strip() or None
+    )
+    if not result.get("ok"):
+        raise HTTPException(400, result.get("error") or "No se pudo verificar el código")
+    return result
+
+
+@app.post("/api/admin/accounts/login/save")
+async def account_login_save(body: AccountLoginSave, admin: dict = Depends(get_current_admin)):
+    """Paso 3 del alta: guarda la sesión verificada como cuenta del sistema."""
+    from telegram.accounts import normalize_role, account_manager
+    row = await db.create_telegram_account(
+        label=body.label.strip(),
+        api_id=body.api_id,
+        api_hash=body.api_hash.strip(),
+        session_string=body.session_string.strip(),
+        role=normalize_role(body.role),
+        priority=body.priority,
+    )
+    if not row:
+        raise HTTPException(500, "No se pudo guardar la cuenta")
+    await account_manager.reload(db)
+    return {"ok": True, "account": _account_payload(row)}
+
 
 @app.post("/api/admin/users/{user_id}/unlimited")
 async def admin_grant_unlimited(user_id: int, body: dict, admin: dict = Depends(get_current_admin)):

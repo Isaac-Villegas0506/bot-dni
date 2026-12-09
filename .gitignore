@@ -61,3 +61,6 @@ backend/static/files/*.pdf
 backend/static/files/
 backend/*.session
 backend/*.session-journal
+
+# Config local de Perch (no es del proyecto)
+.perch/

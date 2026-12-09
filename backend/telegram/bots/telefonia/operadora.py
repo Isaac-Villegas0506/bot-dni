@@ -6,14 +6,10 @@ Consulta de operadora telefónica — extraído de BotClient.query_operadora()
 from __future__ import annotations
 import asyncio
 import re
-import random
 from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados, check_antispam
+from config.bots import FREE_BOTS
 
-FREE_BOTS = [
-    "@OlimpoDataBot", "@SeleneSearch_Bot", "@DEALERDATABOT",
-    "@HexDataBOT", "@Infordata1_bot", "@ImperialData_bot",
-]
 _WAIT_KWS = ["procesando", "wait", "buscando", "cargando", "espere", "moment"]
 _BRAND_MAP = {
     "ENTEL":    ["ENTEL"],
@@ -31,21 +27,28 @@ def _detect_brand(s: str) -> str | None:
     return None
 
 
-async def query_operadora(client, client2, phone: str) -> dict:
+async def query_operadora(clients, phone: str) -> dict:
     """
     Verifica la operadora de un número usando /op en bots gratuitos.
+
+    `clients` es la lista de cuentas habilitadas para lo gratis.
 
     Returns:
         {"telefono", "operador", "empresa", "ruc", "fecha", "raw_text"}
     Raises:
         SinResultadosError, Exception
     """
+    if not clients:
+        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
+
     bots = list(dict.fromkeys([b for b in FREE_BOTS if b]))
     last_err = None
+    turno = 0
 
     for bot in bots:
         try:
-            active_client = random.choice([client, client2]) if client2 else client
+            active_client = clients[turno % len(clients)]
+            turno += 1
             try:
                 prior = await active_client.get_messages(bot, limit=1)
                 baseline_id = prior[0].id if prior else 0

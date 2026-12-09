@@ -1,26 +1,16 @@
 from __future__ import annotations
 import asyncio
-import random
 import re
 import uuid
 from pathlib import Path
 from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados, check_antispam
-
-FREE_BOTS = [
-    "@OlimpoDataBot",
-    "@SeleneSearch_Bot",
-    "@DEALERDATABOT",
-    "@HexDataBOT",
-    "@Infordata1_bot",
-    "@ImperialData_bot",
-]
+from config.bots import FREE_BOTS
 
 _WAIT_KWS = ["procesando", "wait", "recopilando", "buscando", "cargando", "analizando", "espere", "moment"]
 
 async def query_dni_gratis(
-    client,
-    client2,
+    clients,
     bot_pool,
     dni: str,
     static_base_dir: Path,
@@ -28,14 +18,22 @@ async def query_dni_gratis(
     """
     Consulta DNI gratuita con fallback entre bots libres.
 
+    `clients` es la lista de cuentas habilitadas para lo gratis (la decide
+    AccountManager). Se rota entre ellas por consulta en vez de usar
+    `random.choice`, que mandaba la mitad del tráfico a una cuenta caída.
+
     Returns:
         (texto_respuesta, ruta_imagen_relativa_o_None)
     Raises:
         SinResultadosError
         Exception
     """
+    if not clients:
+        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
+
     bots = list(dict.fromkeys([b for b in FREE_BOTS if b]))
     last_err = None
+    turno = 0
 
     for bot in bots:
         acquired_bot = None
@@ -46,7 +44,8 @@ async def query_dni_gratis(
                 continue
 
         try:
-            active_client = random.choice([client, client2]) if client2 else client
+            active_client = clients[turno % len(clients)]
+            turno += 1
             print(f"🤖 Consultando DNI {dni} en {bot}...")
 
             try:

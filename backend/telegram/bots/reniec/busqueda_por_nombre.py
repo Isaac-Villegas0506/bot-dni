@@ -1,18 +1,9 @@
 from __future__ import annotations
 import asyncio
 import re
-import random
 from pathlib import Path
 from telegram.guards import check_antispam
-
-FREE_BOTS = [
-    "@OlimpoDataBot",
-    "@SeleneSearch_Bot",
-    "@DEALERDATABOT",
-    "@HexDataBOT",
-    "@Infordata1_bot",
-    "@ImperialData_bot",
-]
+from config.bots import FREE_BOTS
 
 _WAIT_KWS = ["procesando", "wait", "recopilando", "buscando", "cargando", "analizando", "espere", "moment"]
 
@@ -50,8 +41,7 @@ def _parse_sirius_re(text: str) -> list[dict]:
     return results
 
 async def busqueda_por_nombre(
-    client,
-    client2,
+    clients,
     bot_pool,
     nombres: str,
     paterno: str,
@@ -61,15 +51,22 @@ async def busqueda_por_nombre(
     """
     Búsqueda por nombre usando /nmdb en bots gratuitos.
 
+    `clients` es la lista de cuentas habilitadas para lo gratis (la decide
+    AccountManager), en orden de prioridad.
+
     Returns:
         {"resultados": [...], "archivo_url": str|None, "total_count": int}
     """
+    if not clients:
+        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
+
     n = nombres.strip().replace(" ", ",")
     p = paterno.strip().replace(" ", "+")
     m = materno.strip().replace(" ", "+")
     query = f"/nmdb {n}|{p}|{m}"
 
     last_error = None
+    turno = 0
 
     for bot in FREE_BOTS:
         acquired_bot = None
@@ -83,7 +80,8 @@ async def busqueda_por_nombre(
                 continue
 
         try:
-            active_client = random.choice([client, client2]) if client2 else client
+            active_client = clients[turno % len(clients)]
+            turno += 1
             print(f"🚀 Enviando {query} a {bot}...")
             await active_client.send_message(bot, query)
             await asyncio.sleep(2)
