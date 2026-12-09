@@ -900,24 +900,6 @@ class AccountLoginSave(BaseModel):
     priority: int = 100
 
 
-class AccountPaste(BaseModel):
-    """
-    Alta pegando un session_string ya generado.
-
-    Este es el camino fiable: el login interactivo del panel hace el paso 1 y
-    el paso 2 en el servidor, y si Render se duerme o reinicia entre ambos (o
-    hay más de un worker) el login se pierde y la cuenta nunca se guarda.
-    Con `python auth_nueva_cuenta.py` la sesión se genera en la máquina del
-    usuario y aquí solo se guarda.
-    """
-    label: str
-    session_string: str
-    role: str = 'free'
-    priority: int = 100
-    api_id: Optional[int] = None
-    api_hash: Optional[str] = None
-
-
 def _account_payload(row: dict) -> dict:
     """Cuenta para el panel: nunca incluye el session_string."""
     from telegram.accounts import mask_session
@@ -1032,60 +1014,6 @@ async def account_login_verify(body: AccountLoginVerify, admin: dict = Depends(g
     if not result.get("ok"):
         raise HTTPException(400, result.get("error") or "No se pudo verificar el código")
     return result
-
-
-@app.post("/api/admin/accounts/paste")
-async def account_paste(body: AccountPaste, admin: dict = Depends(get_current_admin)):
-    """
-    Alta pegando un session_string ya generado (recomendado).
-
-    No depende del login interactivo, así que no se rompe si Render se
-    duerme entre el paso 1 y el 2 del asistente.
-    """
-    from telegram.accounts import normalize_role, account_manager
-
-    session_string = (body.session_string or "").strip()
-    if not session_string:
-        raise HTTPException(400, "Falta el session_string")
-
-    # Si no mandan api_id/api_hash, se usan los del .env: identifican la app
-    # de Telegram, no la cuenta, así que sirven para cualquier sesión creada
-    # con esas mismas credenciales.
-    api_id = body.api_id or int(os.getenv("TELEGRAM_API_ID", "0") or 0)
-    api_hash = (body.api_hash or os.getenv("TELEGRAM_API_HASH") or "").strip()
-    if not api_id or not api_hash:
-        raise HTTPException(
-            400,
-            "Faltan api_id/api_hash y no están en el .env del servidor. "
-            "Escríbelos junto al session_string.",
-        )
-
-    row = await db.create_telegram_account(
-        label=(body.label or "Cuenta nueva").strip(),
-        api_id=int(api_id),
-        api_hash=api_hash,
-        session_string=session_string,
-        role=normalize_role(body.role),
-        priority=int(body.priority or 100),
-    )
-    if not row:
-        raise HTTPException(500, "No se pudo guardar la cuenta")
-
-    await account_manager.reload(db)
-
-    # Se prueba de inmediato: si la sesión no vale, se avisa aquí y no
-    # cuando el usuario ya cree que está todo listo.
-    test = await account_manager.test(int(row["id"]))
-    await db.set_telegram_account_status(
-        int(row["id"]),
-        "OK" if test.get("ok") else f"FALLO: {test.get('error', 'desconocido')}",
-    )
-
-    return {
-        "ok": True,
-        "account": _account_payload(row),
-        "test": test,
-    }
 
 
 @app.post("/api/admin/accounts/login/save")
