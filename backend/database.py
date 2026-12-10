@@ -247,6 +247,20 @@ class Database:
                 except Exception as e:
                     print(f"Error adding bot_type column: {e}")
 
+            # 5.1 Estado de los bots: cooldown individual persistente.
+            # El cooldown se guarda como instante absoluto para que un reinicio
+            # del backend no lo reinicie (ver bot_pool.py).
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS bot_state (
+                username VARCHAR(50) PRIMARY KEY,
+                cooldown_until TIMESTAMPTZ NULL,
+                status VARCHAR(20) DEFAULT 'available',
+                last_error TEXT NULL,
+                last_ok_at TIMESTAMPTZ NULL,
+                updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+            )
+            """)
+
             # 6. Announcements
             cursor.execute("""
             CREATE TABLE IF NOT EXISTS announcements (
@@ -1716,6 +1730,16 @@ class Database:
             print(f"Error get_all_bots: {e}")
             return []
 
+    @staticmethod
+    def _nombre_bot(username: str) -> str:
+        """Normaliza el username: sin '@' y sin espacios.
+
+        El pool usa '@Nombre' (formato de Telegram) y el panel puede enviar
+        cualquiera de los dos. Guardar siempre la misma forma evita filas
+        duplicadas ('@Selene' y 'Selene') y 404 al cambiar el tipo.
+        """
+        return (username or "").strip().lstrip("@")
+
     async def create_bot(self, username: str, bot_type: str = 'dni') -> bool:
         """Insert a new bot. Returns True on success."""
         await self._ensure_connection()
@@ -1723,7 +1747,7 @@ class Database:
             cursor = self.conn.cursor()
             cursor.execute(
                 "INSERT INTO bots (username, bot_type, status, is_available) VALUES (%s, %s, 'active', TRUE)",
-                (username, bot_type)
+                (self._nombre_bot(username), bot_type)
             )
             self.conn.commit()
             cursor.close()
@@ -1736,10 +1760,16 @@ class Database:
         """Remove a bot by username. Returns True on success."""
         await self._ensure_connection()
         try:
+            nombre = self._nombre_bot(username)
             cursor = self.conn.cursor()
-            cursor.execute("DELETE FROM bots WHERE username = %s", (username,))
+            cursor.execute("DELETE FROM bots WHERE username = %s", (nombre,))
             self.conn.commit()
             affected = cursor.rowcount
+            try:
+                cursor.execute("DELETE FROM bot_state WHERE username = %s", (nombre,))
+                self.conn.commit()
+            except Exception:
+                pass
             cursor.close()
             return affected > 0
         except Exception as e:
@@ -1757,13 +1787,58 @@ class Database:
                 VALUES (%s, %s, 'active', TRUE)
                 ON CONFLICT (username) DO UPDATE SET bot_type = EXCLUDED.bot_type
                 """,
-                (username, bot_type)
+                (self._nombre_bot(username), bot_type)
             )
             self.conn.commit()
             cursor.close()
             return True
         except Exception as e:
             print(f"Error update_bot_type: {e}")
+            return False
+
+    # ─── Estado persistente de los bots (cooldown) ─────────────────────────────
+
+    async def load_bot_states(self):
+        """Filas de bot_state para restaurar cooldowns tras un reinicio."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT username, cooldown_until, status, last_error, last_ok_at, updated_at "
+                "FROM bot_state"
+            )
+            rows = cursor.fetchall()
+            cursor.close()
+            return rows
+        except Exception as e:
+            print(f"Error load_bot_states: {e}")
+            return []
+
+    async def save_bot_state(self, username: str, cooldown_until=None,
+                             status: str = "available", last_error=None,
+                             last_ok_at=None) -> bool:
+        """Guarda (upsert) el estado de un bot."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO bot_state (username, cooldown_until, status, last_error, last_ok_at, updated_at)
+                VALUES (%s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                ON CONFLICT (username) DO UPDATE SET
+                    cooldown_until = EXCLUDED.cooldown_until,
+                    status = EXCLUDED.status,
+                    last_error = EXCLUDED.last_error,
+                    last_ok_at = EXCLUDED.last_ok_at,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (self._nombre_bot(username), cooldown_until, status, last_error, last_ok_at)
+            )
+            self.conn.commit()
+            cursor.close()
+            return True
+        except Exception as e:
+            print(f"Error save_bot_state: {e}")
             return False
 
     # ─── Cuentas de Telegram ───────────────────────────────────────────────────

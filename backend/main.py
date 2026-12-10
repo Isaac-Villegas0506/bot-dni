@@ -6,9 +6,10 @@ from pydantic import BaseModel
 from typing import Optional
 import re
 import os
+import time
 from dotenv import load_dotenv
 from bot_client import BotClient, SinResultadosError
-from bot_pool import BotPool
+from bot_pool import BotPool, BotsNoDisponiblesError
 from database import Database
 from parser import parse_bot_response
 import asyncio
@@ -527,6 +528,11 @@ async def startup_event():
         # Las cuentas de Telegram se cargan DESPUÉS de la base: la primera vez
         # se siembran desde el .env y luego mandan las del panel de admin.
         await bot_client.accounts.load(db)
+        # Cooldowns por bot: se restauran de `bot_state` para que un reinicio
+        # del backend no devuelva al instante bots que aún deben esperar.
+        if bot_client.bot_pool:
+            bot_client.bot_pool.bind_db(db)
+            await bot_client.bot_pool.restore()
     except Exception as e: logger.error(f"❌ Error DB: {e}")
 
     # Iniciar tarea de limpieza en background
@@ -774,6 +780,15 @@ class BotCreate(BaseModel):
 class BotTypeUpdate(BaseModel):
     bot_type: str
 
+class BotTestRequest(BaseModel):
+    """Datos de la prueba individual de un bot (solo consultas gratis)."""
+    kind: str = 'dni'          # dni | nombre | operadora
+    dni: str = ''
+    nombres: str = ''
+    ap_paterno: str = ''
+    ap_materno: str = ''
+    phone: str = ''
+
 BOT_TYPES_VALIDOS = ('dni', 'nombre', 'operadora', 'todas')
 
 class CreditDeduct(BaseModel):
@@ -926,28 +941,76 @@ async def ban_ip(ban_req: BanIPRequest, admin: dict = Depends(get_current_admin)
     if not success: raise HTTPException(500, "Error banning IP")
     return {"message": "IP banned"}
 
+def _nombre_bot(username: str) -> str:
+    """Normaliza un username de bot: sin '@' (el pool los guarda con '@')."""
+    return (username or "").strip().lstrip("@")
+
+
+def _clave_pool(username: str) -> str:
+    """Devuelve la clave del pool ('@Nombre') a partir de un nombre con o sin '@'."""
+    pool = getattr(bot_client, "bot_pool", None)
+    if not pool:
+        return f"@{_nombre_bot(username)}" if username else ""
+    buscado = _nombre_bot(username).lower()
+    for clave in pool.orden:
+        if _nombre_bot(clave).lower() == buscado:
+            return clave
+    return f"@{_nombre_bot(username)}"
+
+
 @app.get("/api/admin/bots")
 async def get_bots(admin: dict = Depends(get_current_admin)):
-    # Also load DB bots and merge with pool status
+    """Lista de bots con su estado real: disponible, procesando o cooldown."""
     db_bots = await db.get_all_bots()
-    status = bot_client.bot_pool.get_pool_status()
-    # Apply pool lock status to DB bots
+    # Filas antiguas podían guardar '@Nombre' y 'Nombre' por separado.
+    vistos = set()
+    unicos = []
     for b in db_bots:
-        pool_info = status.get(b['username'], {})
-        b['locked'] = pool_info.get('locked', False)
-        b['is_available'] = not b['locked']
-    # Add in-pool bots not in DB
-    db_usernames = {b['username'] for b in db_bots}
-    for bot, info in status.items():
-        if bot not in db_usernames:
-            db_bots.append({
-                'username': bot,
-                'status': 'active',
-                'bot_type': 'dni',
-                'locked': info['locked'],
-                'is_available': not info['locked']
-            })
-    return {"bots": db_bots}
+        clave = _nombre_bot(b.get('username')).lower()
+        if clave and clave not in vistos:
+            vistos.add(clave)
+            unicos.append(b)
+    db_bots = unicos
+    pool = getattr(bot_client, "bot_pool", None)
+    estado_pool = {_nombre_bot(k).lower(): v for k, v in (pool.get_pool_status().items() if pool else [])}
+
+    for b in db_bots:
+        info = estado_pool.pop(_nombre_bot(b.get('username')).lower(), None) or {}
+        b['username'] = _nombre_bot(b.get('username'))
+        b['locked'] = info.get('locked', False)
+        b['status'] = info.get('status', 'available')
+        b['disponible'] = info.get('disponible', info.get('status', 'available') == 'available')
+        b['cooldown_remaining'] = info.get('cooldown_remaining', 0)
+        b['cooldown_until'] = info.get('cooldown_until')
+        b['last_error'] = info.get('last_error')
+        b['last_ok_at'] = info.get('last_ok_at')
+        b['is_available'] = b['disponible']
+        b['en_pool'] = bool(info)
+
+    # Bots del pool que aún no tienen fila en la tabla.
+    for clave, info in (pool.get_pool_status().items() if pool else []):
+        nombre = _nombre_bot(clave)
+        if any(_nombre_bot(b.get('username')).lower() == nombre.lower() for b in db_bots):
+            continue
+        db_bots.append({
+            'username': nombre,
+            'status': info.get('status', 'available'),
+            'bot_type': 'dni',
+            'locked': info.get('locked', False),
+            'disponible': info.get('disponible', True),
+            'cooldown_remaining': info.get('cooldown_remaining', 0),
+            'cooldown_until': info.get('cooldown_until'),
+            'last_error': info.get('last_error'),
+            'last_ok_at': info.get('last_ok_at'),
+            'is_available': info.get('disponible', True),
+            'en_pool': True,
+        })
+
+    return {
+        "bots": db_bots,
+        "cooldown_segundos": getattr(pool, "cooldown_segundos", 60) if pool else 60,
+        "servidor_ms": int(time.time() * 1000),
+    }
 
 @app.post("/api/admin/bots")
 async def create_bot(bot: BotCreate, admin: dict = Depends(get_current_admin)):
@@ -971,6 +1034,97 @@ async def delete_bot(username: str, admin: dict = Depends(get_current_admin)):
     if not ok:
         raise HTTPException(404, f"Bot '{username}' no encontrado")
     return {"ok": True, "message": f"Bot '{username}' eliminado"}
+
+# Prueba individual: solo el bot indicado, solo consultas gratis y sin tocar
+# créditos ni aplicar cooldown (es una comprobación manual del administrador).
+_PRUEBAS_BOT: dict[str, float] = {}
+_PRUEBA_BOT_MIN_SEGUNDOS = 10
+
+
+@app.post("/api/admin/bots/{username}/test")
+async def test_bot(username: str, body: BotTestRequest, admin: dict = Depends(get_current_admin)):
+    pool = getattr(bot_client, "bot_pool", None)
+    clave = _clave_pool(username)
+    if not pool or not pool.contiene(clave):
+        raise HTTPException(404, f"El bot '{_nombre_bot(username)}' no está en el pool activo.")
+
+    ahora = time.time()
+    ultima = _PRUEBAS_BOT.get(clave, 0)
+    if ahora - ultima < _PRUEBA_BOT_MIN_SEGUNDOS:
+        raise HTTPException(
+            429,
+            f"Espera {int(_PRUEBA_BOT_MIN_SEGUNDOS - (ahora - ultima))} s antes de volver a probar este bot.",
+        )
+    if pool.esta_ocupado(clave):
+        raise HTTPException(409, "El bot está procesando una consulta. Inténtalo en unos segundos.")
+    _PRUEBAS_BOT[clave] = ahora
+
+    kind = (body.kind or 'dni').lower()
+    if kind not in ('dni', 'nombre', 'operadora'):
+        raise HTTPException(422, "Tipo de prueba inválido. Usa: dni, nombre u operadora.")
+
+    inicio = time.monotonic()
+    try:
+        if kind == 'dni':
+            if not re.fullmatch(r"\d{8}", body.dni or ''):
+                raise HTTPException(422, "El DNI de prueba debe tener 8 dígitos.")
+            raw, _img = await bot_client.query_bot(body.dni, solo_bot=clave)
+            parsed = parse_bot_response(raw) or {}
+            resumen = {
+                "documento": parsed.get('documento') or body.dni,
+                "nombres": parsed.get('nombres'),
+                "apellidos": parsed.get('apellidos'),
+            }
+        elif kind == 'nombre':
+            if not (body.nombres or '').strip():
+                raise HTTPException(422, "Escribe al menos el nombre de prueba.")
+            data = await bot_client.search_with_sirius(
+                body.nombres.strip(), body.ap_paterno.strip(), body.ap_materno.strip(),
+                solo_bot=clave,
+            )
+            resumen = {
+                "total_count": (data or {}).get('total_count', 0),
+                "archivo": bool((data or {}).get('archivo_url')),
+            }
+        else:
+            if not re.fullmatch(r"\d{9}", body.phone or ''):
+                raise HTTPException(422, "El celular de prueba debe tener 9 dígitos.")
+            data = await bot_client.query_operadora(body.phone, solo_bot=clave)
+            resumen = {
+                "telefono": data.get('telefono'),
+                "operador": data.get('operador'),
+                "empresa": data.get('empresa'),
+            }
+    except HTTPException:
+        raise
+    except BotsNoDisponiblesError as e:
+        raise HTTPException(409, str(e))
+    except SinResultadosError as e:
+        # El bot respondió correctamente: la prueba es válida aunque no haya datos.
+        return {
+            "ok": True,
+            "bot": clave,
+            "kind": kind,
+            "ms": int((time.monotonic() - inicio) * 1000),
+            "resumen": {"sin_resultados": str(e)},
+        }
+    except Exception as e:
+        logger.warning(f"Prueba del bot {clave} falló: {e}")
+        return {
+            "ok": False,
+            "bot": clave,
+            "kind": kind,
+            "ms": int((time.monotonic() - inicio) * 1000),
+            "error": str(e),
+        }
+
+    return {
+        "ok": True,
+        "bot": clave,
+        "kind": kind,
+        "ms": int((time.monotonic() - inicio) * 1000),
+        "resumen": resumen,
+    }
 
 # ─── Cuentas de Telegram (panel) ──────────────────────────────────────────────
 # Cada cuenta declara su rol: 'free' (solo consultas gratis), 'premium' (solo
@@ -2101,6 +2255,8 @@ async def get_verificador_operadora(request: Request, body: PhoneRequest, Author
             "ruc":      result.get("ruc", ""),
             "fecha":    result.get("fecha", ""),
         }
+    except BotsNoDisponiblesError as e:
+        raise HTTPException(503, detail=str(e), headers={"Retry-After": str(e.reintentar_en)})
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
     except Exception as e:
@@ -2354,6 +2510,10 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
         return parsed
 
     except HTTPException as he: raise he # Re-raise HTTP exceptions
+    except BotsNoDisponiblesError as e:
+        # Todos los bots en cooldown/ocupados: se informa y se indica cuándo
+        # reintentar. No es un error del usuario ni del servidor.
+        raise HTTPException(503, detail=str(e), headers={"Retry-After": str(e.reintentar_en)})
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
     except Exception as e:
@@ -2413,6 +2573,8 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
         return data
 
 
+    except BotsNoDisponiblesError as e:
+        raise HTTPException(503, detail=str(e), headers={"Retry-After": str(e.reintentar_en)})
     except Exception as e:
         logger.error(f"Error name search: {e}")
         err_msg = str(e)

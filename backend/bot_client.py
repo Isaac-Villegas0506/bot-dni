@@ -193,19 +193,20 @@ class BotClient:
 
     # ── Métodos GRATIS (pool de bots) ────────────────────────────────────
 
-    async def query_bot(self, dni):
-        """Consulta DNI gratuita — pool de bots gratis."""
+    async def query_bot(self, dni, solo_bot=None):
+        """Consulta DNI gratuita — pool de bots gratis con cooldown por bot."""
         await self._ensure_connection()
         return await query_dni_gratis(
-            self._free_clients("dni_gratis"), self.bot_pool, str(dni), _static_dir()
+            self._free_clients("dni_gratis"), self.bot_pool, str(dni), _static_dir(),
+            solo_bot=solo_bot,
         )
 
-    async def search_with_sirius(self, nombres, paterno, materno):
-        """Búsqueda por nombre — pool de bots gratis."""
+    async def search_with_sirius(self, nombres, paterno, materno, solo_bot=None):
+        """Búsqueda por nombre — pool de bots gratis con cooldown por bot."""
         await self._ensure_connection()
         return await busqueda_por_nombre(
             self._free_clients("nombre"), self.bot_pool,
-            nombres, paterno, materno, _static_dir()
+            nombres, paterno, materno, _static_dir(), solo_bot=solo_bot,
         )
 
     def parse_sirius_re(self, text):
@@ -220,10 +221,13 @@ class BotClient:
             self._free_clients("fiscalia"), target, option_type, _static_dir()
         )
 
-    async def query_operadora(self, phone: str) -> dict:
-        """Consulta operadora — pool de bots gratis."""
+    async def query_operadora(self, phone: str, solo_bot: str | None = None) -> dict:
+        """Consulta operadora — pool de bots gratis con cooldown por bot."""
         await self._ensure_connection()
-        return await _query_operadora(self._free_clients("operadora"), phone)
+        return await _query_operadora(
+            self._free_clients("operadora"), phone,
+            bot_pool=self.bot_pool, solo_bot=solo_bot,
+        )
 
     async def query_telx(self, dni: str) -> dict:
         """Teléfonos por DNI — pool de bots gratis."""

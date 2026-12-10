@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from telegram.guards import check_antispam
 from config.bots import FREE_BOTS
+from bot_pool import BotsNoDisponiblesError
 
 _WAIT_KWS = ["procesando", "wait", "recopilando", "buscando", "cargando", "analizando", "espere", "moment"]
 
@@ -54,6 +55,109 @@ def _parse_sirius_re(text: str) -> list[dict]:
         })
     return results
 
+
+async def _liberar(bot_pool, bot: str, outcome: str, error: str | None = None,
+                   segundos: int | None = None, aplicar_cooldown: bool = True) -> None:
+    if not bot_pool:
+        return
+    try:
+        await bot_pool.release_bot(
+            bot, outcome=outcome, error=error, cooldown_segundos=segundos,
+            aplicar_cooldown=aplicar_cooldown,
+        )
+    except TypeError:
+        await bot_pool.release_bot(bot)
+
+
+def _segundos(texto: str):
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*s", texto or "", re.IGNORECASE)
+    if not m:
+        return None
+    try:
+        return int(float(m.group(1).replace(",", "."))) or 60
+    except ValueError:
+        return None
+
+
+async def _consultar_en(bot: str, active_client, query: str, static_base_dir: Path) -> dict:
+    print(f"🚀 Enviando {query} a {bot}...")
+    await active_client.send_message(bot, query)
+    await asyncio.sleep(2)
+
+    found_result = False
+    found_spam = None
+    file_path_rel = None
+    all_results = []
+    total_count = 0
+
+    for i in range(10):
+        msgs = await active_client.get_messages(bot, limit=1)
+        if not msgs:
+            await asyncio.sleep(2)
+            continue
+
+        msg = msgs[0]
+        text = msg.text or ""
+
+        spam = check_antispam(text)
+        if spam:
+            found_spam = spam
+            break
+
+        if any(k in text.lower() for k in _WAIT_KWS):
+            await asyncio.sleep(2)
+            continue
+
+        text_lower = text.lower()
+        if "formato inválido" in text_lower or "formato incorrecto" in text_lower or "ejemplo correcto" in text_lower:
+            raise Exception("INVALID_FORMAT: El formato del nombre es incorrecto.")
+        if "no se encontró" in text_lower or "no se encontro" in text_lower or "sin resultados" in text_lower:
+            raise Exception("NO_FOUND_404: No se encontraron resultados para ese nombre.")
+
+        is_success = msg.document or "resultados" in text_lower or "coincidencias" in text_lower or "dni" in text_lower
+        if is_success:
+            found_result = True
+            if msg.document:
+                files_dir = static_base_dir / "files"
+                files_dir.mkdir(parents=True, exist_ok=True)
+                # Nombre no adivinable: el resultado contiene datos
+                # personales y /api/files se sirve sin autenticación,
+                # así que un nombre predecible (NM-NOMBRE-APELLIDO.txt)
+                # permitía descargar la búsqueda de otra persona.
+                huella = hashlib.sha256(
+                    f"{query}|{time.time_ns()}".encode("utf-8")
+                ).hexdigest()[:32]
+                clean_name = f"NM-{huella}.txt"
+                abs_path = files_dir / Path(clean_name).name
+                await msg.download_media(file=abs_path)
+                file_path_rel = f"files/{abs_path.name}"
+
+            if text:
+                mc = re.search(r"RESULTADOS[^\d]+(\d+)", text, re.IGNORECASE)
+                if mc:
+                    total_count = int(mc.group(1))
+                results = _parse_sirius_re(text)
+                if results:
+                    all_results.extend(results)
+            break
+
+        if any(phrase in text_lower for phrase in ["no se encontraron", "sin resultados", "no results"]):
+            return {"resultados": [], "archivo_url": None, "total_count": 0}
+
+        await asyncio.sleep(2)
+
+    if found_spam:
+        raise RuntimeError(found_spam)
+    if not found_result:
+        raise RuntimeError(f"{bot} timeout")
+
+    return {
+        "resultados": all_results,
+        "archivo_url": file_path_rel,
+        "total_count": total_count if total_count else len(all_results),
+    }
+
+
 async def busqueda_por_nombre(
     clients,
     bot_pool,
@@ -61,12 +165,14 @@ async def busqueda_por_nombre(
     paterno: str,
     materno: str,
     static_base_dir: Path,
+    solo_bot: str | None = None,
 ) -> dict:
     """
     Búsqueda por nombre usando /nmdb en bots gratuitos.
 
     `clients` es la lista de cuentas habilitadas para lo gratis (la decide
-    AccountManager), en orden de prioridad.
+    AccountManager), en orden de prioridad. `solo_bot` limita la consulta a un
+    bot concreto (prueba individual del panel).
 
     Returns:
         {"resultados": [...], "archivo_url": str|None, "total_count": int}
@@ -88,111 +194,47 @@ async def busqueda_por_nombre(
     m = m.replace(" ", "+")
     query = f"/nmdb {n}|{p}|{m}"
 
+    if solo_bot:
+        candidatos = [solo_bot]
+    elif bot_pool is not None and getattr(bot_pool, "orden", None):
+        candidatos = list(bot_pool.orden)
+    else:
+        candidatos = list(dict.fromkeys([b for b in FREE_BOTS if b]))
     last_error = None
     turno = 0
+    probados = 0
 
-    for bot in FREE_BOTS:
-        acquired_bot = None
+    while probados < len(candidatos):
         if bot_pool:
-            try:
-                acquired_bot = await bot_pool.acquire_bot([bot], timeout=5)
-                if not acquired_bot:
-                    continue
-            except Exception as e:
-                print(f"⚠️ Error adquiriendo {bot}: {e}")
-                continue
+            bot = await bot_pool.acquire_bot(candidatos, timeout=3.0, ignorar_cooldown=bool(solo_bot))
+            if not bot:
+                raise BotsNoDisponiblesError(
+                    "Todos los bots gratis están en espera. Vuelve a intentarlo en unos segundos.",
+                    reintentar_en=bot_pool.espera_minima() if hasattr(bot_pool, "espera_minima") else 60,
+                )
+        else:
+            bot = candidatos[probados]
+        probados += 1
 
         try:
             active_client = clients[turno % len(clients)]
             turno += 1
-            print(f"🚀 Enviando {query} a {bot}...")
-            await active_client.send_message(bot, query)
-            await asyncio.sleep(2)
-
-            found_result = False
-            found_spam = None
-            file_path_rel = None
-            all_results = []
-            total_count = 0
-
-            for i in range(10):
-                msgs = await active_client.get_messages(bot, limit=1)
-                if not msgs:
-                    await asyncio.sleep(2)
-                    continue
-
-                msg = msgs[0]
-                text = msg.text or ""
-
-                spam = check_antispam(text)
-                if spam:
-                    found_spam = spam
-                    break
-
-                if any(k in text.lower() for k in _WAIT_KWS):
-                    await asyncio.sleep(2)
-                    continue
-
-                text_lower = text.lower()
-                if "formato inválido" in text_lower or "formato incorrecto" in text_lower or "ejemplo correcto" in text_lower:
-                    raise Exception("INVALID_FORMAT: El formato del nombre es incorrecto.")
-                if "no se encontró" in text_lower or "no se encontro" in text_lower or "sin resultados" in text_lower:
-                    raise Exception("NO_FOUND_404: No se encontraron resultados para ese nombre.")
-
-                is_success = msg.document or "resultados" in text_lower or "coincidencias" in text_lower or "dni" in text_lower
-                if is_success:
-                    found_result = True
-                    if msg.document:
-                        files_dir = static_base_dir / "files"
-                        files_dir.mkdir(parents=True, exist_ok=True)
-                        # Nombre no adivinable: el resultado contiene datos
-                        # personales y /api/files se sirve sin autenticación,
-                        # así que un nombre predecible (NM-NOMBRE-APELLIDO.txt)
-                        # permitía descargar la búsqueda de otra persona.
-                        huella = hashlib.sha256(
-                            f"{n}|{p}|{m}|{time.time_ns()}".encode("utf-8")
-                        ).hexdigest()[:32]
-                        clean_name = f"NM-{huella}.txt"
-                        abs_path = files_dir / Path(clean_name).name
-                        await msg.download_media(file=abs_path)
-                        file_path_rel = f"files/{abs_path.name}"
-
-                    if text:
-                        mc = re.search(r"RESULTADOS[^\d]+(\d+)", text, re.IGNORECASE)
-                        if mc:
-                            total_count = int(mc.group(1))
-                        results = _parse_sirius_re(text)
-                        if results:
-                            all_results.extend(results)
-                    break
-
-                if any(phrase in text_lower for phrase in ["no se encontraron", "sin resultados", "no results"]):
-                    return {"resultados": [], "archivo_url": None, "total_count": 0}
-
-                await asyncio.sleep(2)
-
-            if found_spam:
-                last_error = found_spam
-                continue
-            if not found_result:
-                last_error = f"{bot} timeout"
-                continue
-
-            final_total = total_count if total_count else len(all_results)
-            return {
-                "resultados": all_results,
-                "archivo_url": file_path_rel,
-                "total_count": final_total,
-            }
+            data = await _consultar_en(bot, active_client, query, static_base_dir)
+            await _liberar(bot_pool, bot, "success", aplicar_cooldown=not solo_bot)
+            return data
 
         except Exception as e:
             err_str = str(e)
             last_error = err_str
             if "NO_FOUND_404" in err_str or "INVALID_FORMAT" in err_str:
+                await _liberar(bot_pool, bot, "sin_resultados")
                 raise
+            if "POR FAVOR ESPERA" in err_str:
+                await _liberar(bot_pool, bot, "antispam", error=err_str,
+                               segundos=_segundos(err_str), aplicar_cooldown=not solo_bot)
+            else:
+                await _liberar(bot_pool, bot, "error", error=err_str,
+                               aplicar_cooldown=not solo_bot)
             continue
-        finally:
-            if bot_pool and acquired_bot:
-                await bot_pool.release_bot(acquired_bot)
 
     raise Exception(str(last_error) if last_error else "Todos los bots fallaron")

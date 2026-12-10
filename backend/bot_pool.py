@@ -1,121 +1,339 @@
+"""
+bot_pool.py
+───────────
+Administra el pool de bots gratuitos de Telegram.
+
+Reglas (ver AUDITORIA / requisitos del panel):
+
+* Cada bot tiene su PROPIO cooldown. Tras una consulta gratuita exitosa queda
+  60 s sin recibir otra, aunque el usuario que la pidió sea distinto.
+* La selección es atómica: se hace dentro de un `asyncio.Lock` y se reserva el
+  bot (contador de ocupados) antes de devolverlo. Dos peticiones simultáneas
+  nunca obtienen el mismo bot si hay otro libre.
+* Un bot en cooldown JAMÁS se entrega: se salta en la rotación, sin esperar a
+  que Telegram responda "anti-spam".
+* El estado se guarda en la tabla `bot_state` para sobrevivir reinicios. El
+  cooldown se guarda como instante absoluto, así que un reinicio no lo reinicia.
+
+El módulo no depende de FastAPI ni de la base de datos: si no hay `db` asociada
+funciona igual en memoria (útil para pruebas y para arranques sin PostgreSQL).
+"""
+from __future__ import annotations
+
 import asyncio
+import math
+import os
 import time
-from typing import Optional, List
+from datetime import datetime, timezone
+from typing import Iterable, List, Optional
+
+# Cooldown por defecto tras una consulta exitosa (segundos). Configurable por
+# entorno para poder bajarlo en pruebas sin tocar código.
+COOLDOWN_SEGUNDOS = int(os.getenv("BOT_COOLDOWN_SECONDS", "60"))
+# Penalización cuando el bot falla (desconexión, timeout, error del parser).
+COOLDOWN_ERROR_SEGUNDOS = int(os.getenv("BOT_ERROR_COOLDOWN_SECONDS", "20"))
+# Si una reserva queda colgada (tarea cancelada sin liberar), deja de contar
+# como ocupada pasado este tiempo. Holgado: una consulta gratis tarda < 30 s.
+MAX_OCUPADO_SEGUNDOS = int(os.getenv("BOT_MAX_BUSY_SECONDS", "120"))
+# Tiempo máximo que una consulta gratuita espera a que se libere un bot.
+ESPERA_BOT_SEGUNDOS = float(os.getenv("BOT_WAIT_SECONDS", "3"))
+
+
+class BotsNoDisponiblesError(Exception):
+    """No hay ningún bot libre: todos están ocupados o en cooldown."""
+
+    def __init__(self, mensaje: str, reintentar_en: int = COOLDOWN_SEGUNDOS):
+        super().__init__(mensaje)
+        self.reintentar_en = max(1, int(reintentar_en))
+
+
+def segundos_de_espera(texto: str) -> Optional[float]:
+    """Extrae los segundos de un mensaje de anti-spam del bot ("... 15.5s")."""
+    import re
+
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*s(?:eg|egundos)?\b", texto or "", re.IGNORECASE)
+    if not m:
+        return None
+    try:
+        return float(m.group(1).replace(",", "."))
+    except ValueError:
+        return None
+
+
+def _normalizar(nombre: str) -> str:
+    return (nombre or "").strip().lstrip("@").lower()
 
 
 class BotPool:
-    """
-    Manages a pool of Telegram bots with concurrency control.
-    Prevents multiple users from accessing the same bot simultaneously.
-    """
-    
-    def __init__(self, bot_names: List[str]):
-        """
-        Initialize bot pool with locks for each bot.
-        
-        Args:
-            bot_names: List of bot usernames (e.g., ['@Infordata1_bot', '@SiriusxData_bot'])
-        """
-        # Create a lock for each bot
-        self.bots = {bot: asyncio.Lock() for bot in bot_names}
-        # Track when each bot was last acquired (for timeout monitoring)
-        self.bot_acquire_times = {bot: 0 for bot in bot_names}
-        print(f"[POOL] BotPool initialized with {len(bot_names)} bots: {', '.join(bot_names)}")
-    
-    async def acquire_bot(self, bot_list: Optional[List[str]] = None, timeout: float = 5.0) -> Optional[str]:
-        """
-        Acquire an available bot from the pool.
-        
-        Args:
-            bot_list: Specific bots to try (if None, tries all bots in order)
-            timeout: Maximum time to wait for a bot to become available (seconds)
-        
-        Returns:
-            Bot name if acquired, None if timeout
-        """
-        start_time = time.time()
-        bots_to_try = bot_list if bot_list else list(self.bots.keys())
-        
-        FORCE_RELEASE_AFTER = 30  # segundos máximos que un bot puede estar bloqueado
+    """Pool de bots con rotación round-robin, reserva atómica y cooldown."""
 
-        while (time.time() - start_time) < timeout:
-            # Try each bot in order
-            for bot in bots_to_try:
-                if bot not in self.bots:
-                    continue
-
-                # Check if bot is locked
-                if self.bots[bot].locked():
-                    acquire_time = self.bot_acquire_times.get(bot, 0)
-                    elapsed = time.time() - acquire_time if acquire_time > 0 else 0
-
-                    # Force-release if the lock has been held too long
-                    if acquire_time > 0 and elapsed > FORCE_RELEASE_AFTER:
-                        print(f"⚠️ Force releasing {bot} (locked > {FORCE_RELEASE_AFTER}s)")
-                        try:
-                            self.bots[bot].release()
-                            self.bot_acquire_times[bot] = 0
-                            print(f"🔓 Force released: {bot}")
-                        except RuntimeError:
-                            # Lock was already released by another coroutine
-                            pass
-                    else:
-                        continue
-
-                # Attempt to acquire the lock (non-blocking)
-                try:
-                    await asyncio.wait_for(self.bots[bot].acquire(), timeout=0.1)
-                    self.bot_acquire_times[bot] = time.time()
-                    print(f"🔒 Bot acquired: {bot}")
-                    return bot
-                except asyncio.TimeoutError:
-                    continue
-
-            # No bot available, wait a bit before retrying
-            await asyncio.sleep(0.5)
-
-        print(f"⏰ Timeout: No bot available after {timeout}s")
-        return None
-    
-    async def release_bot(self, bot_name: str):
-        """
-        Release a bot back to the pool.
-        
-        Args:
-            bot_name: Name of the bot to release
-        """
-        if bot_name not in self.bots:
-            print(f"⚠️ Attempted to release unknown bot: {bot_name}")
-            return
-        
-        if self.bots[bot_name].locked():
-            self.bots[bot_name].release()
-            self.bot_acquire_times[bot_name] = 0
-            print(f"🔓 Bot released: {bot_name}")
-        else:
-            print(f"⚠️ Attempted to release unlocked bot: {bot_name}")
-    
-    def get_available_bots(self) -> List[str]:
-        """n
-        Get list of currently available (unlocked) bots.
-        
-        Returns:
-            List of available bot names
-        """
-        return [bot for bot, lock in self.bots.items() if not lock.locked()]
-    
-    def get_pool_status(self) -> dict:
-        """
-        Get current status of all bots in the pool.
-        
-        Returns:
-            Dictionary with bot status information
-        """
-        return {
+    def __init__(self, bot_names: Iterable[str], cooldown_segundos: int = COOLDOWN_SEGUNDOS):
+        # Se conservan los nombres tal y como los usa Telegram (con '@').
+        self.orden: List[str] = list(dict.fromkeys(b for b in bot_names if b))
+        self.bots = {bot: asyncio.Lock() for bot in self.orden}  # compatibilidad
+        self.cooldown_segundos = int(cooldown_segundos)
+        self._estado: dict[str, dict] = {
             bot: {
-                "locked": lock.locked(),
-                "acquire_time": self.bot_acquire_times.get(bot, 0)
+                "cooldown_hasta": 0.0,   # epoch (segundos)
+                "status": "available",   # available | busy | cooldown | error
+                "last_error": None,
+                "last_ok": 0.0,
+                "ultimo_uso": 0.0,
             }
-            for bot, lock in self.bots.items()
+            for bot in self.orden
+        }
+        self._ocupados: dict[str, list[float]] = {bot: [] for bot in self.orden}
+        self._lock = asyncio.Lock()
+        self._cursor = 0
+        self._db = None
+        self._db_lock = asyncio.Lock()
+        print(f"[POOL] BotPool inicializado con {len(self.orden)} bots: {', '.join(self.orden)}")
+
+    # ── Persistencia ─────────────────────────────────────────────────────
+
+    def bind_db(self, db) -> None:
+        """Asocia la base de datos para guardar/restaurar cooldowns."""
+        self._db = db
+
+    async def restore(self) -> None:
+        """Recupera cooldowns guardados (sobreviven a un reinicio del servidor)."""
+        if self._db is None:
+            return
+        try:
+            filas = await self._db.load_bot_states()
+        except Exception as e:  # la BD no debe impedir arrancar
+            print(f"[POOL] No se pudo restaurar el estado de los bots: {e}")
+            return
+        ahora = time.time()
+        for fila in filas or []:
+            bot = next(
+                (b for b in self.orden if _normalizar(b) == _normalizar(fila.get("username"))),
+                None,
+            )
+            if not bot:
+                continue
+            hasta = fila.get("cooldown_until")
+            if isinstance(hasta, datetime):
+                hasta = hasta.timestamp()
+            elif isinstance(hasta, (int, float)):
+                hasta = float(hasta)
+            else:
+                hasta = 0.0
+            estado = self._estado[bot]
+            estado["cooldown_hasta"] = max(0.0, hasta)
+            estado["last_error"] = fila.get("last_error")
+            ok = fila.get("last_ok_at")
+            if isinstance(ok, datetime):
+                estado["last_ok"] = ok.timestamp()
+            if estado["cooldown_hasta"] > ahora:
+                estado["status"] = "cooldown"
+            elif estado["last_error"]:
+                estado["status"] = "available"
+        print(f"[POOL] Estado restaurado para {len(self.orden)} bots")
+
+    async def _persistir(self, bot: str) -> None:
+        if self._db is None:
+            return
+        e = self._estado[bot]
+        hasta = e["cooldown_hasta"]
+        try:
+            async with self._db_lock:
+                await self._db.save_bot_state(
+                    username=bot,
+                    cooldown_until=(
+                        datetime.fromtimestamp(hasta, tz=timezone.utc) if hasta > 0 else None
+                    ),
+                    status=e["status"],
+                    last_error=e["last_error"],
+                    last_ok_at=(
+                        datetime.fromtimestamp(e["last_ok"], tz=timezone.utc)
+                        if e["last_ok"] > 0
+                        else None
+                    ),
+                )
+        except Exception as e:
+            # Nunca romper una consulta por no poder guardar telemetría.
+            print(f"[POOL] No se pudo guardar el estado de {bot}: {e}")
+
+    # ── Estado interno ───────────────────────────────────────────────────
+
+    def _podar_ocupados(self, bot: str, ahora: float) -> None:
+        vivos = [t for t in self._ocupados.get(bot, []) if ahora - t < MAX_OCUPADO_SEGUNDOS]
+        self._ocupados[bot] = vivos
+
+    def _disponible(self, bot: str, ahora: float, ignorar_cooldown: bool = False) -> bool:
+        self._podar_ocupados(bot, ahora)
+        if self._ocupados.get(bot):
+            return False
+        if ignorar_cooldown:
+            return True
+        return self._estado[bot]["cooldown_hasta"] <= ahora
+
+    def _estado_publico_bot(self, bot: str, ahora: float) -> dict:
+        self._podar_ocupados(bot, ahora)
+        e = self._estado[bot]
+        restante = max(0.0, e["cooldown_hasta"] - ahora)
+        if self._ocupados.get(bot):
+            status = "busy"
+        elif restante > 0:
+            # Tras un fallo, el panel muestra "error" mientras dura la penalización.
+            status = "error" if e["status"] == "error" else "cooldown"
+        else:
+            status = "available"
+        return {
+            "username": bot,
+            "busy": len(self._ocupados.get(bot, [])),
+            "status": status,
+            "disponible": status == "available",
+            "cooldown_remaining": int(math.ceil(restante)),
+            "cooldown_until": (
+                int((ahora + restante) * 1000) if restante > 0 else None
+            ),
+            "last_error": e["last_error"],
+            "last_ok_at": (
+                datetime.fromtimestamp(e["last_ok"], tz=timezone.utc).isoformat()
+                if e["last_ok"] > 0
+                else None
+            ),
+            "ultimo_uso": e["ultimo_uso"] or None,
         }
 
+    # ── Selección ────────────────────────────────────────────────────────
+
+    async def acquire_bot(
+        self,
+        bot_list: Optional[List[str]] = None,
+        timeout: float = 5.0,
+        ignorar_cooldown: bool = False,
+    ) -> Optional[str]:
+        """
+        Reserva un bot disponible.
+
+        `bot_list` limita los candidatos (p. ej. un bot concreto para una prueba
+        del panel). Sin lista se rota por todo el pool en orden round-robin.
+        `timeout` es lo máximo que espera si todos están ocupados/en cooldown;
+        con 0 devuelve None de inmediato.
+        """
+        candidatos = [b for b in (bot_list or self.orden) if b in self._estado]
+        if not candidatos:
+            return None
+        limite = time.time() + max(0.0, timeout)
+        while True:
+            async with self._lock:
+                ahora = time.time()
+                n = len(self.orden)
+                # Rotación: empieza por el bot siguiente al último entregado.
+                inicio = self._cursor % n if n else 0
+                orden_rotado = self.orden[inicio:] + self.orden[:inicio]
+                for bot in orden_rotado:
+                    if bot not in candidatos:
+                        continue
+                    if not self._disponible(bot, ahora, ignorar_cooldown):
+                        continue
+                    self._ocupados[bot].append(ahora)
+                    e = self._estado[bot]
+                    e["status"] = "busy"
+                    e["ultimo_uso"] = ahora
+                    self._cursor = (self.orden.index(bot) + 1) % n if n else 0
+                    return bot
+            if time.time() >= limite:
+                return None
+            await asyncio.sleep(min(0.25, max(0.01, limite - time.time())))
+
+    def espera_minima(self) -> int:
+        """Segundos hasta que se libere el primer bot (0 si hay alguno libre)."""
+        ahora = time.time()
+        if any(self._disponible(bot, ahora) for bot in self.orden):
+            return 0
+        restantes = [
+            max(0.0, self._estado[bot]["cooldown_hasta"] - ahora) for bot in self.orden
+        ]
+        return max(1, int(math.ceil(min(restantes)))) if restantes else self.cooldown_segundos
+
+    async def acquire_para_consulta(self, timeout: float = ESPERA_BOT_SEGUNDOS) -> str:
+        """Como `acquire_bot` pero lanza `BotsNoDisponiblesError` si no hay ninguno."""
+        bot = await self.acquire_bot(timeout=timeout)
+        if bot:
+            return bot
+        raise BotsNoDisponiblesError(
+            "Todos los bots están ocupados o en espera. "
+            "Vuelve a intentarlo en unos segundos.",
+            reintentar_en=self.espera_minima(),
+        )
+
+    async def release_bot(
+        self,
+        bot_name: str,
+        outcome: str = "success",
+        error: Optional[str] = None,
+        cooldown_segundos: Optional[int] = None,
+        aplicar_cooldown: bool = True,
+    ) -> None:
+        """
+        Libera la reserva y aplica la política de cooldown.
+
+        outcome:
+          * "success"        → cooldown normal (60 s por defecto)
+          * "sin_resultados" → el bot respondió bien; sin cooldown
+          * "antispam"       → cooldown = segundos indicados por el bot (o 60)
+          * "error"          → penalización corta (20 s) y estado "error"
+        """
+        if bot_name not in self._estado:
+            return
+        async with self._lock:
+            ahora = time.time()
+            self._podar_ocupados(bot_name, ahora)
+            if self._ocupados.get(bot_name):
+                self._ocupados[bot_name].pop()
+            e = self._estado[bot_name]
+            e["status"] = "available"
+            if aplicar_cooldown:
+                segundos = 0
+                if outcome == "success":
+                    segundos = int(cooldown_segundos or self.cooldown_segundos)
+                    e["last_ok"] = ahora
+                    e["last_error"] = None
+                elif outcome == "antispam":
+                    segundos = int(cooldown_segundos or self.cooldown_segundos)
+                    e["last_error"] = error or "El bot pidió esperar"
+                elif outcome == "error":
+                    segundos = int(cooldown_segundos or COOLDOWN_ERROR_SEGUNDOS)
+                    e["last_error"] = error or "Error de conexión con el bot"
+                elif outcome == "sin_resultados":
+                    e["last_error"] = None
+                if segundos > 0:
+                    e["cooldown_hasta"] = ahora + segundos
+                    e["status"] = "cooldown" if outcome != "error" else "error"
+            guardar = aplicar_cooldown and outcome in ("success", "antispam", "error")
+        if guardar:
+            await self._persistir(bot_name)
+
+    # ── Estado para el panel ─────────────────────────────────────────────
+
+    def get_pool_status(self) -> dict:
+        """Estado por bot. Compatible con claves antiguas (`locked`)."""
+        ahora = time.time()
+        salida = {}
+        for bot in self.orden:
+            pub = self._estado_publico_bot(bot, ahora)
+            pub["locked"] = pub["status"] == "busy"
+            pub["acquire_time"] = self._estado[bot]["ultimo_uso"]
+            salida[bot] = pub
+        return salida
+
+    def estado_publico(self) -> List[dict]:
+        ahora = time.time()
+        return [self._estado_publico_bot(bot, ahora) for bot in self.orden]
+
+    def esta_ocupado(self, bot_name: str) -> bool:
+        if bot_name not in self._estado:
+            return False
+        self._podar_ocupados(bot_name, time.time())
+        return bool(self._ocupados.get(bot_name))
+
+    def get_available_bots(self) -> List[str]:
+        ahora = time.time()
+        return [bot for bot in self.orden if self._disponible(bot, ahora)]
+
+    def contiene(self, bot_name: str) -> bool:
+        return bot_name in self._estado
