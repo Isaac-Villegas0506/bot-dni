@@ -1747,18 +1747,21 @@ class Database:
             return False
 
     async def update_bot_type(self, username: str, bot_type: str) -> bool:
-        """Update bot_type for a bot. Returns True on success."""
+        """Set bot_type. Crea la fila si el bot solo existe en el pool (antes daba 404)."""
         await self._ensure_connection()
         try:
             cursor = self.conn.cursor()
             cursor.execute(
-                "UPDATE bots SET bot_type = %s WHERE username = %s",
-                (bot_type, username)
+                """
+                INSERT INTO bots (username, bot_type, status, is_available)
+                VALUES (%s, %s, 'active', TRUE)
+                ON CONFLICT (username) DO UPDATE SET bot_type = EXCLUDED.bot_type
+                """,
+                (username, bot_type)
             )
             self.conn.commit()
-            affected = cursor.rowcount
             cursor.close()
-            return affected > 0
+            return True
         except Exception as e:
             print(f"Error update_bot_type: {e}")
             return False

@@ -4,6 +4,7 @@ import AlertModal from '../AlertModal';
 import ConfirmationModal from './ConfirmationModal';
 import { getApiUrl } from '../../utils/api';
 import { ERRORES_RED } from '../../utils/mensajes';
+import BotTest from './BotTest';
 
 const BOT_TYPES = [
     { value: 'dni', label: 'Búsqueda DNI', icon: 'badge', color: 'text-slate-900 dark:text-white bg-slate-100 dark:bg-slate-800' },
@@ -34,8 +35,11 @@ export default function BotManagement() {
     const [filterType, setFilterType] = useState('all');
     const [modal, setModal] = useState({ isOpen: false, bot: null });
     const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: '', message: '' });
+    const [testing, setTesting] = useState(false);
 
     useEffect(() => { loadBots(); }, []);
+
+    if (testing) return <BotTest onBack={() => setTesting(false)} />;
 
     const loadBots = async () => {
         setLoading(true);
@@ -64,7 +68,12 @@ export default function BotManagement() {
         const token = localStorage.getItem('token');
         try {
             const res = await fetch(getApiUrl(`/api/admin/bots/${encodeURIComponent(bot.username)}`), { method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ bot_type: newBotType }) });
-            if (!res.ok) throw new Error();
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                const detalle = typeof data.detail === 'string' ? data.detail : `Error ${res.status} al guardar.`;
+                setAlert({ isOpen: true, type: 'error', title: 'No se pudo actualizar', message: detalle });
+                return;
+            }
             setEditingBot(null); loadBots();
         } catch {
             setAlert({ isOpen: true, type: 'error', title: 'No se pudo actualizar', message: ERRORES_RED.sinConexion });
@@ -105,6 +114,10 @@ export default function BotManagement() {
                 <div className="flex flex-row items-center gap-2 w-full lg:w-auto mt-2 lg:mt-0">
                     <button onClick={loadBots} className={`w-[46px] h-[46px] shrink-0 flex items-center justify-center rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition shadow-sm active:scale-90 ${loading ? 'animate-spin' : ''}`}>
                         <span className="material-icons-round text-slate-400">refresh</span>
+                    </button>
+                    <button onClick={() => setTesting(true)} className="h-[46px] px-4 shrink-0 flex items-center justify-center gap-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-white shadow-sm transition active:scale-95">
+                        <span className="material-icons-round text-[18px]">science</span>
+                        <span>Probar bot</span>
                     </button>
                     <button onClick={() => setShowForm(v => !v)} className={`flex-1 lg:min-w-[200px] h-[46px] flex items-center justify-center gap-2 ${showForm ? 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-white' : 'bg-slate-900 text-white shadow-lg shadow-slate-900/10'} rounded-xl font-semibold text-[11px] md:text-xs transition active:scale-95`}>
                         <span className="material-icons-round text-[18px] md:text-[20px]">{showForm ? 'close' : 'add'}</span>

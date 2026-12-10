@@ -774,6 +774,8 @@ class BotCreate(BaseModel):
 class BotTypeUpdate(BaseModel):
     bot_type: str
 
+BOT_TYPES_VALIDOS = ('dni', 'nombre', 'operadora', 'todas')
+
 class CreditDeduct(BaseModel):
     amount: int
     reason: str = ''
@@ -956,9 +958,11 @@ async def create_bot(bot: BotCreate, admin: dict = Depends(get_current_admin)):
 
 @app.put("/api/admin/bots/{username}")
 async def update_bot(username: str, body: BotTypeUpdate, admin: dict = Depends(get_current_admin)):
+    if body.bot_type not in BOT_TYPES_VALIDOS:
+        raise HTTPException(422, f"Tipo de bot inválido. Usa: {', '.join(BOT_TYPES_VALIDOS)}")
     ok = await db.update_bot_type(username, body.bot_type)
     if not ok:
-        raise HTTPException(404, f"Bot '{username}' no encontrado")
+        raise HTTPException(500, f"No se pudo guardar el tipo del bot '{username}'")
     return {"ok": True, "message": f"Tipo de bot '{username}' actualizado a '{body.bot_type}'"}
 
 @app.delete("/api/admin/bots/{username}")
