@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import AlertModal from '../AlertModal';
 import ConfirmationModal from './ConfirmationModal';
@@ -12,6 +12,21 @@ const BOT_TYPES = [
     { value: 'operadora',label: 'Verificar Operadora',icon: 'wifi_calling', color: 'text-cyan-600 bg-cyan-50 dark:bg-cyan-900/20' },
     { value: 'todas', label: 'Todas las opciones', icon: 'hub', color: 'text-emerald-600 bg-emerald-50 dark:bg-emerald-900/20' },
 ];
+
+// Datos de prueba que pidió el administrador. Solo se usan al pulsar
+// "Probar" en una tarjeta y nunca descuentan créditos.
+const PRUEBA_POR_TIPO = {
+    dni: { kind: 'dni', dni: '48814362' },
+    nombre: { kind: 'nombre', nombres: 'YESICA BEATRIZ', ap_paterno: 'TIMOTEO', ap_materno: 'MENDOZA' },
+    operadora: { kind: 'operadora', phone: '928669585' },
+};
+
+const ESTADO_UI = {
+    available: { label: 'Disponible', dot: 'bg-emerald-600 shadow-[0_0_8px_rgba(16,185,129,0.4)]', text: 'text-emerald-600' },
+    busy: { label: 'Procesando', dot: 'bg-amber-500 animate-pulse', text: 'text-amber-600' },
+    cooldown: { label: 'Cooldown', dot: 'bg-amber-600 animate-pulse', text: 'text-amber-600' },
+    error: { label: 'Error de conexión', dot: 'bg-red-500', text: 'text-red-500' },
+};
 
 // ─── Skeleton Component ───────────────────────────────────────────────────
 function BotSkeleton() {
@@ -36,19 +51,40 @@ export default function BotManagement() {
     const [modal, setModal] = useState({ isOpen: false, bot: null });
     const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: '', message: '' });
     const [testing, setTesting] = useState(false);
+    const [pruebas, setPruebas] = useState({});   // username -> { cargando, ok, mensaje, ms }
+    const [ahora, setAhora] = useState(Date.now());
+    const offsetServidor = useRef(0);             // servidor_ms - Date.now()
 
     useEffect(() => { loadBots(); }, []);
 
+    // Sondeo periódico: el estado y el cooldown los manda el servidor.
+    useEffect(() => {
+        if (testing) return;
+        const id = setInterval(() => loadBots(true), 5000);
+        return () => clearInterval(id);
+    }, [testing]);
+
+    // Solo para repintar el contador; el valor real sale de `cooldown_until`.
+    useEffect(() => {
+        const id = setInterval(() => setAhora(Date.now()), 1000);
+        return () => clearInterval(id);
+    }, []);
+
     if (testing) return <BotTest onBack={() => setTesting(false)} />;
 
-    const loadBots = async () => {
-        setLoading(true);
+    const loadBots = async (silencioso = false) => {
         const token = localStorage.getItem('token');
         try {
             const res = await fetch(getApiUrl('/api/admin/bots'), { headers: { 'Authorization': `Bearer ${token}` } });
-            if (res.ok) setBots((await res.json()).bots || []);
+            if (!res.ok) throw new Error();
+            const data = await res.json();
+            if (data.servidor_ms) offsetServidor.current = data.servidor_ms - Date.now();
+            setBots(data.bots || []);
         } catch {
-            setAlert({ isOpen: true, type: 'error', title: 'No se pudo cargar', message: ERRORES_RED.sinConexion });
+            // El sondeo automático no debe abrir un modal cada 5 segundos.
+            if (!silencioso) {
+                setAlert({ isOpen: true, type: 'error', title: 'No se pudo cargar', message: ERRORES_RED.sinConexion });
+            }
         } finally { setLoading(false); }
     };
 
@@ -60,7 +96,7 @@ export default function BotManagement() {
         try {
             const res = await fetch(getApiUrl('/api/admin/bots'), { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ username: newUsername.trim(), bot_type: newType }) });
             if (res.ok) { setAlert({ isOpen: true, type: 'success', title: '¡Bot registrado!', message: `Bot ${newUsername} añadido.` }); setNewUsername(''); setShowForm(false); loadBots(); }
-            else { const err = await res.json(); setAlert({ isOpen: true, type: 'error', title: 'Error', message: err.detail || 'No se pudo registrar.' }); }
+            else { const err = await res.json().catch(() => ({})); setAlert({ isOpen: true, type: 'error', title: 'Error', message: err.detail || 'No se pudo registrar.' }); }
         } catch { setAlert({ isOpen: true, type: 'error', title: 'No se pudo registrar', message: ERRORES_RED.sinConexion }); } finally { setAdding(false); }
     };
 
@@ -74,7 +110,10 @@ export default function BotManagement() {
                 setAlert({ isOpen: true, type: 'error', title: 'No se pudo actualizar', message: detalle });
                 return;
             }
-            setEditingBot(null); loadBots();
+            const data = await res.json().catch(() => ({}));
+            setEditingBot(null);
+            setAlert({ isOpen: true, type: 'success', title: 'Guardado', message: data.message || 'Tipo actualizado.' });
+            loadBots();
         } catch {
             setAlert({ isOpen: true, type: 'error', title: 'No se pudo actualizar', message: ERRORES_RED.sinConexion });
         }
@@ -92,10 +131,55 @@ export default function BotManagement() {
         }
     };
 
+    // Prueba individual: SOLO el bot de la tarjeta.
+    const handleTest = async (bot) => {
+        const datos = PRUEBA_POR_TIPO[bot.bot_type] || PRUEBA_POR_TIPO.dni;
+        setPruebas(p => ({ ...p, [bot.username]: { cargando: true } }));
+        const token = localStorage.getItem('token');
+        try {
+            const res = await fetch(getApiUrl(`/api/admin/bots/${encodeURIComponent(bot.username)}/test`), {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify(datos),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `Error ${res.status}`);
+            setPruebas(p => ({
+                ...p,
+                [bot.username]: {
+                    cargando: false,
+                    ok: !!data.ok,
+                    ms: data.ms,
+                    mensaje: data.ok
+                        ? (data.resumen?.sin_resultados ? 'Respondió correctamente (sin datos para la prueba).' : 'Funcionando correctamente.')
+                        : (data.error || 'El bot no respondió.'),
+                },
+            }));
+        } catch (err) {
+            setPruebas(p => ({ ...p, [bot.username]: { cargando: false, ok: false, mensaje: err.message || 'Error de conexión.' } }));
+        } finally {
+            loadBots();
+        }
+    };
+
     const copyToClipboard = (text) => {
         navigator.clipboard.writeText(text)
             .then(() => setAlert({ isOpen: true, type: 'info', title: 'Copiado', message: 'Username copiado al portapapeles.' }))
             .catch(() => setAlert({ isOpen: true, type: 'error', title: 'Error', message: 'No se pudo copiar al portapapeles.' }));
+    };
+
+    const restante = (bot) => {
+        if (!bot.cooldown_until) return 0;
+        const ms = bot.cooldown_until - (ahora + offsetServidor.current);
+        return Math.max(0, Math.ceil(ms / 1000));
+    };
+
+    const estadoDe = (bot) => {
+        const prueba = pruebas[bot.username];
+        if (prueba?.cargando) return { status: 'busy', label: 'Probando...', dot: 'bg-amber-500 animate-pulse', text: 'text-amber-600' };
+        if (bot.status === 'error') return ESTADO_UI.error;
+        if (bot.status === 'cooldown' || restante(bot) > 0) return { ...ESTADO_UI.cooldown, label: `Cooldown · ${restante(bot)}s` };
+        return ESTADO_UI[bot.status] || ESTADO_UI.available;
     };
 
     const filtered = filterType === 'all' ? bots : bots.filter(b => b.bot_type === filterType);
@@ -109,7 +193,7 @@ export default function BotManagement() {
             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
                 <div>
                     <h2 className="text-[20px] font-medium tracking-[-0.02em] text-slate-900 dark:text-white">Gestión de Bots</h2>
-                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-xs md:text-sm font-medium">Controla los agentes de Telegram que procesan las búsquedas.</p>
+                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-xs md:text-sm font-medium">Rotación automática con 60 s de espera por bot tras cada consulta gratis.</p>
                 </div>
                 <div className="flex flex-row items-center gap-2 w-full lg:w-auto mt-2 lg:mt-0">
                     <button onClick={loadBots} className={`w-[46px] h-[46px] shrink-0 flex items-center justify-center rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition shadow-sm active:scale-90 ${loading ? 'animate-spin' : ''}`}>
@@ -117,7 +201,7 @@ export default function BotManagement() {
                     </button>
                     <button onClick={() => setTesting(true)} className="h-[46px] px-4 shrink-0 flex items-center justify-center gap-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 text-xs font-semibold text-slate-700 dark:text-white shadow-sm transition active:scale-95">
                         <span className="material-icons-round text-[18px]">science</span>
-                        <span>Probar bot</span>
+                        <span>Probar consultas</span>
                     </button>
                     <button onClick={() => setShowForm(v => !v)} className={`flex-1 lg:min-w-[200px] h-[46px] flex items-center justify-center gap-2 ${showForm ? 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-white' : 'bg-slate-900 text-white shadow-lg shadow-slate-900/10'} rounded-xl font-semibold text-[11px] md:text-xs transition active:scale-95`}>
                         <span className="material-icons-round text-[18px] md:text-[20px]">{showForm ? 'close' : 'add'}</span>
@@ -191,10 +275,14 @@ export default function BotManagement() {
                     {filtered.map((bot) => {
                         const typeInfo = BOT_TYPES.find(t => t.value === bot.bot_type) || BOT_TYPES[0];
                         const isEditing = editingBot === bot.username;
+                        const estado = estadoDe(bot);
+                        const prueba = pruebas[bot.username];
                         return (
                             <motion.div key={bot.username} layout initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
                                 className={`bg-white dark:bg-slate-900 p-5 rounded-xl border shadow-sm flex flex-col gap-4 relative group transition hover:shadow-md
-                                    ${bot.locked ? 'border-amber-100 dark:border-amber-900/30' : 'border-slate-100 dark:border-slate-700/50'}`}>
+                                    ${bot.status === 'cooldown' ? 'border-amber-100 dark:border-amber-900/30'
+                                        : bot.status === 'error' ? 'border-red-100 dark:border-red-900/30'
+                                        : 'border-slate-100 dark:border-slate-700/50'}`}>
                                 
                                 <div className="flex items-start justify-between gap-2">
                                     <div className="flex items-center gap-3 min-w-0">
@@ -208,11 +296,9 @@ export default function BotManagement() {
                                                     <span className="material-icons-round text-[14px]">content_copy</span>
                                                 </button>
                                             </div>
-                                            <div className="flex items-center gap-1.5 mt-1">
-                                                <div className={`w-2 h-2 rounded-full ${bot.locked ? 'bg-amber-600 animate-pulse' : 'bg-emerald-600 shadow-[0_0_8px_rgba(16,185,129,0.4)]'}`} />
-                                                <span className={`text-[10px] font-semibold ${bot.locked ? 'text-amber-600' : 'text-emerald-600'}`}>
-                                                    {bot.locked ? 'Ocupado' : 'Disponible'}
-                                                </span>
+                                            <div className="flex items-center gap-1.5 mt-1" aria-live="polite">
+                                                <div className={`w-2 h-2 rounded-full ${estado.dot}`} />
+                                                <span className={`text-[10px] font-semibold ${estado.text}`}>{estado.label}</span>
                                             </div>
                                         </div>
                                     </div>
@@ -239,15 +325,36 @@ export default function BotManagement() {
                                         <button onClick={() => setEditingBot(null)} className="h-10 w-10 shrink-0 flex items-center justify-center bg-slate-100 dark:bg-slate-700 rounded-xl text-xs font-bold text-slate-500 dark:text-white hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors">✕</button>
                                     </motion.div>
                                 ) : (
-                                    <div className="mt-auto pt-2 flex items-center justify-between border-t border-slate-50 dark:border-slate-700/50">
+                                    <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-slate-50 dark:border-slate-700/50">
                                         <span className={`text-[9px] font-semibold px-3 py-1 rounded-lg ${typeInfo.color}`}>
                                             {typeInfo.label}
                                         </span>
-                                        <div className="text-[9px] font-bold text-slate-400 dark:text-slate-500 flex items-center gap-1">
-                                            <span className="material-icons-round text-[12px]">verified</span>
-                                            SISTEMA ACTIVO
-                                        </div>
+                                        <button
+                                            onClick={() => handleTest(bot)}
+                                            disabled={prueba?.cargando}
+                                            className="h-8 px-3 shrink-0 flex items-center gap-1.5 rounded-lg bg-slate-900 text-white text-[10px] font-semibold shadow-sm transition active:scale-95 disabled:opacity-50"
+                                            title={`Probar solo @${bot.username.replace(/^@/, '')}`}
+                                        >
+                                            <span className={`material-icons-round text-[14px] ${prueba?.cargando ? 'animate-spin' : ''}`}>
+                                                {prueba?.cargando ? 'autorenew' : 'science'}
+                                            </span>
+                                            {prueba?.cargando ? 'Probando' : 'Probar'}
+                                        </button>
                                     </div>
+                                )}
+
+                                {prueba && !prueba.cargando && (
+                                    <div className={`rounded-lg px-3 py-2 text-[10px] font-semibold leading-snug
+                                        ${prueba.ok ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-300'
+                                                    : 'bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300'}`}>
+                                        {prueba.mensaje}{prueba.ms ? ` (${prueba.ms} ms)` : ''}
+                                    </div>
+                                )}
+
+                                {bot.last_error && bot.status === 'error' && (
+                                    <p className="text-[10px] text-red-500 leading-snug line-clamp-2" title={bot.last_error}>
+                                        {bot.last_error}
+                                    </p>
                                 )}
                             </motion.div>
                         );

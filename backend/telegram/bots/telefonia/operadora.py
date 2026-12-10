@@ -9,6 +9,7 @@ import re
 from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados, check_antispam
 from config.bots import FREE_BOTS
+from bot_pool import BotsNoDisponiblesError
 
 _WAIT_KWS = ["procesando", "wait", "buscando", "cargando", "espere", "moment"]
 _BRAND_MAP = {
@@ -27,11 +28,111 @@ def _detect_brand(s: str) -> str | None:
     return None
 
 
-async def query_operadora(clients, phone: str) -> dict:
+async def _liberar(bot_pool, bot: str, outcome: str, error: str | None = None,
+                   segundos: int | None = None, aplicar_cooldown: bool = True) -> None:
+    if not bot_pool:
+        return
+    try:
+        await bot_pool.release_bot(
+            bot, outcome=outcome, error=error, cooldown_segundos=segundos,
+            aplicar_cooldown=aplicar_cooldown,
+        )
+    except TypeError:
+        await bot_pool.release_bot(bot)
+
+
+def _segundos(texto: str):
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*s", texto or "", re.IGNORECASE)
+    if not m:
+        return None
+    try:
+        return int(float(m.group(1).replace(",", "."))) or 60
+    except ValueError:
+        return None
+
+
+async def _consultar_en(bot: str, active_client, phone: str) -> dict:
+    try:
+        prior = await active_client.get_messages(bot, limit=1)
+        baseline_id = prior[0].id if prior else 0
+    except Exception:
+        baseline_id = 0
+
+    print(f"📡 Enviando /op {phone} a {bot}...")
+    await active_client.send_message(bot, f"/op {phone}")
+    await asyncio.sleep(3)
+
+    for i in range(8):
+        msgs = await active_client.get_messages(bot, limit=1)
+        if not msgs:
+            await asyncio.sleep(2)
+            continue
+
+        msg = msgs[0]
+        text = msg.text or ""
+        is_new = msg.id > baseline_id
+
+        spam = check_antispam(text)
+        if spam:
+            raise RuntimeError(spam)
+
+        if is_sin_resultados(text):
+            raise SinResultadosError(text)
+
+        if any(k in text.lower() for k in _WAIT_KWS):
+            await asyncio.sleep(2)
+            continue
+
+        text_upper = text.upper()
+        is_op = (
+            ("OPERADOR" in text_upper or "OPERADORA" in text_upper) and
+            ("TELEFON" in text_upper or "NÚMERO" in text_upper or "NUMERO" in text_upper)
+        )
+        if is_op and is_new:
+            clean = re.sub(r"[\*_`~]+", "", text)
+
+            def rx_field(label_pattern, txt):
+                pat = rf"(?im)^[ \t]*(?:{label_pattern})[ \t]*[^a-zA-Z0-9\n\r]{{1,10}}[ \t]*(.+?)[ \t]*$"
+                m = re.search(pat, txt)
+                if m:
+                    val = re.sub(r"[\*_`~]+", "", m.group(1).strip()).strip()
+                    return val if val and val not in ("—", "-") else ""
+                return ""
+
+            raw_tel  = rx_field(r"TELEFONO|N[ÚU]MERO", clean)
+            raw_op   = rx_field(r"OPERADOR(?!A)", clean)
+            raw_emp  = rx_field(r"EMPRESA", clean)
+            raw_ruc  = rx_field(r"RUC", clean)
+            raw_fec  = rx_field(r"FECHA", clean)
+            brand = _detect_brand(raw_op) or _detect_brand(raw_emp) or raw_op
+
+            return {
+                "telefono": raw_tel or phone,
+                "operador": brand,
+                "empresa":  raw_emp,
+                "ruc":      raw_ruc,
+                "fecha":    raw_fec,
+                "raw_text": text,
+            }
+
+        if is_new:
+            print(f"⏳ {bot} ({i+1}/8): respuesta intermedia...")
+        await asyncio.sleep(2)
+
+    raise RuntimeError(f"{bot} no respondió con datos")
+
+
+async def query_operadora(
+    clients,
+    phone: str,
+    bot_pool=None,
+    solo_bot: str | None = None,
+) -> dict:
     """
     Verifica la operadora de un número usando /op en bots gratuitos.
 
-    `clients` es la lista de cuentas habilitadas para lo gratis.
+    `clients` es la lista de cuentas habilitadas para lo gratis. `solo_bot`
+    limita la consulta a un bot concreto (prueba individual del panel).
 
     Returns:
         {"telefono", "operador", "empresa", "ruc", "fecha", "raw_text"}
@@ -41,89 +142,50 @@ async def query_operadora(clients, phone: str) -> dict:
     if not clients:
         raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
 
-    bots = list(dict.fromkeys([b for b in FREE_BOTS if b]))
+    if solo_bot:
+        candidatos = [solo_bot]
+    elif bot_pool is not None and getattr(bot_pool, "orden", None):
+        candidatos = list(bot_pool.orden)
+    else:
+        candidatos = list(dict.fromkeys([b for b in FREE_BOTS if b]))
     last_err = None
     turno = 0
+    probados = 0
 
-    for bot in bots:
+    while probados < len(candidatos):
+        if bot_pool:
+            bot = await bot_pool.acquire_bot(candidatos, timeout=3.0, ignorar_cooldown=bool(solo_bot))
+            if not bot:
+                raise BotsNoDisponiblesError(
+                    "Todos los bots gratis están en espera. Vuelve a intentarlo en unos segundos.",
+                    reintentar_en=bot_pool.espera_minima() if hasattr(bot_pool, "espera_minima") else 60,
+                )
+        else:
+            bot = candidatos[probados]
+        probados += 1
+
         try:
             active_client = clients[turno % len(clients)]
             turno += 1
-            try:
-                prior = await active_client.get_messages(bot, limit=1)
-                baseline_id = prior[0].id if prior else 0
-            except Exception:
-                baseline_id = 0
-
-            print(f"📡 Enviando /op {phone} a {bot}...")
-            await active_client.send_message(bot, f"/op {phone}")
-            await asyncio.sleep(3)
-
-            for i in range(8):
-                msgs = await active_client.get_messages(bot, limit=1)
-                if not msgs:
-                    await asyncio.sleep(2)
-                    continue
-
-                msg = msgs[0]
-                text = msg.text or ""
-                is_new = msg.id > baseline_id
-
-                spam = check_antispam(text)
-                if spam:
-                    last_err = spam
-                    break
-
-                if is_sin_resultados(text):
-                    raise SinResultadosError(text)
-
-                if any(k in text.lower() for k in _WAIT_KWS):
-                    await asyncio.sleep(2)
-                    continue
-
-                text_upper = text.upper()
-                is_op = (
-                    ("OPERADOR" in text_upper or "OPERADORA" in text_upper) and
-                    ("TELEFON" in text_upper or "NÚMERO" in text_upper or "NUMERO" in text_upper)
-                )
-                if is_op and is_new:
-                    clean = re.sub(r"[\*_`~]+", "", text)
-
-                    def rx_field(label_pattern, txt):
-                        pat = rf"(?im)^[ \t]*(?:{label_pattern})[ \t]*[^a-zA-Z0-9\n\r]{{1,10}}[ \t]*(.+?)[ \t]*$"
-                        m = re.search(pat, txt)
-                        if m:
-                            val = re.sub(r"[\*_`~]+", "", m.group(1).strip()).strip()
-                            return val if val and val not in ("—", "-") else ""
-                        return ""
-
-                    raw_tel  = rx_field(r"TELEFONO|N[ÚU]MERO", clean)
-                    raw_op   = rx_field(r"OPERADOR(?!A)", clean)
-                    raw_emp  = rx_field(r"EMPRESA", clean)
-                    raw_ruc  = rx_field(r"RUC", clean)
-                    raw_fec  = rx_field(r"FECHA", clean)
-                    brand = _detect_brand(raw_op) or _detect_brand(raw_emp) or raw_op
-
-                    return {
-                        "telefono": raw_tel or phone,
-                        "operador": brand,
-                        "empresa":  raw_emp,
-                        "ruc":      raw_ruc,
-                        "fecha":    raw_fec,
-                        "raw_text": text,
-                    }
-
-                if is_new:
-                    print(f"⏳ {bot} ({i+1}/8): respuesta intermedia...")
-                await asyncio.sleep(2)
+            data = await _consultar_en(bot, active_client, phone)
+            await _liberar(bot_pool, bot, "success", aplicar_cooldown=not solo_bot)
+            return data
 
         except SinResultadosError:
+            await _liberar(bot_pool, bot, "sin_resultados")
             raise
         except Exception as e:
             print(f"⚠️ Error {bot}: {e}")
-            last_err = str(e)
+            msg = str(e)
+            if "POR FAVOR ESPERA" in msg:
+                await _liberar(bot_pool, bot, "antispam", error=msg,
+                               segundos=_segundos(msg), aplicar_cooldown=not solo_bot)
+            else:
+                await _liberar(bot_pool, bot, "error", error=msg,
+                               aplicar_cooldown=not solo_bot)
+            last_err = msg
             continue
 
     if last_err and "POR FAVOR ESPERA" in str(last_err):
         raise Exception(last_err)
-    raise SinResultadosError(text)
+    raise SinResultadosError(last_err or "No se pudo verificar la operadora.")
