@@ -533,6 +533,13 @@ async def startup_event():
         if bot_client.bot_pool:
             bot_client.bot_pool.bind_db(db)
             await bot_client.bot_pool.restore()
+            # Bots desactivados desde el panel: se sacan del pool también al
+            # arrancar, para que un reinicio no los devuelva a la rotación.
+            try:
+                for nombre in await db.get_bots_desactivados():
+                    bot_client.bot_pool.quitar(nombre)
+            except Exception as e:
+                logger.warning(f"No se pudieron excluir bots desactivados: {e}")
     except Exception as e: logger.error(f"❌ Error DB: {e}")
 
     # Iniciar tarea de limpieza en background
@@ -962,6 +969,8 @@ def _clave_pool(username: str) -> str:
 async def get_bots(admin: dict = Depends(get_current_admin)):
     """Lista de bots con su estado real: disponible, procesando o cooldown."""
     db_bots = await db.get_all_bots()
+    # Los bots desactivados desde el panel no se listan (soft delete).
+    db_bots = [b for b in db_bots if (b.get('status') or '').lower() != 'disabled']
     # Filas antiguas podían guardar '@Nombre' y 'Nombre' por separado.
     vistos = set()
     unicos = []
@@ -1030,10 +1039,28 @@ async def update_bot(username: str, body: BotTypeUpdate, admin: dict = Depends(g
 
 @app.delete("/api/admin/bots/{username}")
 async def delete_bot(username: str, admin: dict = Depends(get_current_admin)):
+    """Borra (desactiva) un bot: lo saca del pool y lo marca 'disabled'.
+
+    Antes solo hacía DELETE de la fila en `bots`. Como los bots del pool viven
+    en config/bots.py y la mayoría no tenía fila, el borrado respondía 404
+    "no encontrado" para bots que sí existían. Ahora funciona para cualquiera.
+    """
+    pool = getattr(bot_client, "bot_pool", None)
+    clave = _clave_pool(username)
+    en_pool = bool(pool and pool.contiene(clave))
+
     ok = await db.delete_bot(username)
     if not ok:
-        raise HTTPException(404, f"Bot '{username}' no encontrado")
-    return {"ok": True, "message": f"Bot '{username}' eliminado"}
+        raise HTTPException(500, f"No se pudo desactivar el bot '{_nombre_bot(username)}'")
+
+    if en_pool:
+        pool.quitar(clave)
+
+    return {
+        "ok": True,
+        "en_pool": en_pool,
+        "message": f"Bot '{_nombre_bot(username)}' eliminado",
+    }
 
 # Prueba individual: solo el bot indicado, solo consultas gratis y sin tocar
 # créditos ni aplicar cooldown (es una comprobación manual del administrador).

@@ -124,10 +124,13 @@ export default function BotManagement() {
         const token = localStorage.getItem('token');
         try {
             const res = await fetch(getApiUrl(`/api/admin/bots/${encodeURIComponent(modal.bot.username)}`), { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } });
-            if (!res.ok) throw new Error();
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                throw new Error(typeof data.detail === 'string' ? data.detail : `Error ${res.status} al eliminar.`);
+            }
             setModal({ isOpen: false, bot: null }); loadBots();
-        } catch {
-            setAlert({ isOpen: true, type: 'error', title: 'No se pudo eliminar', message: ERRORES_RED.sinConexion });
+        } catch (err) {
+            setAlert({ isOpen: true, type: 'error', title: 'No se pudo eliminar', message: err.message || ERRORES_RED.sinConexion });
         }
     };
 

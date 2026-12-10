@@ -1741,12 +1741,24 @@ class Database:
         return (username or "").strip().lstrip("@")
 
     async def create_bot(self, username: str, bot_type: str = 'dni') -> bool:
-        """Insert a new bot. Returns True on success."""
+        """Registra un bot. Si ya existía desactivado, lo reactiva.
+
+        Antes un INSERT plano fallaba con violación de UNIQUE cuando la fila
+        ya existía, así que volver a añadir un bot borrado daba 409 "ya existe".
+        """
         await self._ensure_connection()
         try:
             cursor = self.conn.cursor()
             cursor.execute(
-                "INSERT INTO bots (username, bot_type, status, is_available) VALUES (%s, %s, 'active', TRUE)",
+                """
+                INSERT INTO bots (username, bot_type, status, is_available)
+                VALUES (%s, %s, 'active', TRUE)
+                ON CONFLICT (username) DO UPDATE SET
+                    bot_type = EXCLUDED.bot_type,
+                    status = 'active',
+                    is_available = TRUE,
+                    last_checked = CURRENT_TIMESTAMP
+                """,
                 (self._nombre_bot(username), bot_type)
             )
             self.conn.commit()
@@ -1757,24 +1769,49 @@ class Database:
             return False
 
     async def delete_bot(self, username: str) -> bool:
-        """Remove a bot by username. Returns True on success."""
+        """Desactiva un bot (soft delete). Devuelve True si se pudo marcar.
+
+        Antes esto era un DELETE de la fila. El problema: los bots del pool
+        viven en config/bots.py y la mayoría NO tiene fila en `bots`, así que
+        el DELETE afectaba 0 filas y el endpoint respondía 404 "no encontrado"
+        aunque el bot existiera y se viera en el panel. Ahora se hace upsert de
+        la fila con status='disabled', de modo que el borrado funciona para
+        cualquier bot y además sobrevive a un reinicio del servidor.
+        """
         await self._ensure_connection()
         try:
             nombre = self._nombre_bot(username)
             cursor = self.conn.cursor()
-            cursor.execute("DELETE FROM bots WHERE username = %s", (nombre,))
+            cursor.execute(
+                """
+                INSERT INTO bots (username, bot_type, status, is_available)
+                VALUES (%s, 'dni', 'disabled', FALSE)
+                ON CONFLICT (username) DO UPDATE SET
+                    status = 'disabled',
+                    is_available = FALSE,
+                    last_checked = CURRENT_TIMESTAMP
+                """,
+                (nombre,),
+            )
             self.conn.commit()
-            affected = cursor.rowcount
-            try:
-                cursor.execute("DELETE FROM bot_state WHERE username = %s", (nombre,))
-                self.conn.commit()
-            except Exception:
-                pass
             cursor.close()
-            return affected > 0
+            return True
         except Exception as e:
             print(f"Error delete_bot: {e}")
             return False
+
+    async def get_bots_desactivados(self) -> list[str]:
+        """Usernames marcados como 'disabled' (para excluirlos del pool al arrancar)."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute("SELECT username FROM bots WHERE status = 'disabled'")
+            filas = cursor.fetchall()
+            cursor.close()
+            return [self._nombre_bot(f[0]) for f in filas if f and f[0]]
+        except Exception as e:
+            print(f"Error get_bots_desactivados: {e}")
+            return []
 
     async def update_bot_type(self, username: str, bot_type: str) -> bool:
         """Set bot_type. Crea la fila si el bot solo existe en el pool (antes daba 404)."""

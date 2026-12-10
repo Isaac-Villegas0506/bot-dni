@@ -40,6 +40,11 @@ class FakeDB:
         self.bots[0]['bot_type'] = bot_type
         return True
 
+    async def delete_bot(self, username):
+        self.borrados = getattr(self, 'borrados', [])
+        self.borrados.append(username)
+        return True
+
 
 @pytest.fixture()
 def pool(monkeypatch):
@@ -184,3 +189,63 @@ def test_prueba_limitada_por_frecuencia(pool, db, cliente, como_admin, monkeypat
 async def _poner_en_cooldown(pool, bot):
     adquirido = await pool.acquire_bot([bot], timeout=0)
     await pool.release_bot(adquirido, outcome="success")
+
+
+# ── Borrado de bots ──────────────────────────────────────────────────────────
+# El bug: DELETE solo borraba la fila de `bots`. Los bots del pool viven en
+# config/bots.py y la mayoría no tiene fila, así que el borrado daba 404
+# "no encontrado" para bots que sí existían y se veían en el panel.
+
+def test_borrar_bot_que_solo_vive_en_el_pool(pool, db, cliente, como_admin):
+    """@DEALERDATABOT está en el pool pero no en la tabla: antes daba 404."""
+    assert 'DEALERDATABOT' not in {b['username'] for b in db.bots}
+
+    r = cliente.delete('/api/admin/bots/DEALERDATABOT')
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data['ok'] is True
+    assert data['en_pool'] is True
+    # Y deja de estar en el pool de inmediato.
+    assert pool.contiene('@DEALERDATABOT') is False
+
+
+def test_borrar_bot_lo_saca_del_pool(pool, db, cliente, como_admin):
+    r = cliente.delete('/api/admin/bots/@SeleneSearch_Bot')
+    assert r.status_code == 200, r.text
+    assert pool.contiene('@SeleneSearch_Bot') is False
+    assert pool.contiene('@DEALERDATABOT') is True
+
+
+def test_borrar_bot_lo_marca_desactivado(db, cliente, como_admin, monkeypatch):
+    """El borrado es un soft delete: la fila queda con status='disabled'."""
+    llamadas = {}
+
+    async def delete_bot(username):
+        llamadas['username'] = username
+        return True
+
+    monkeypatch.setattr(main.db, 'delete_bot', delete_bot)
+    r = cliente.delete('/api/admin/bots/HexDataBOT')
+    assert r.status_code == 200, r.text
+    assert llamadas['username'] == 'HexDataBOT'
+
+
+def test_borrar_solo_admin(pool, db, cliente, como_usuario):
+    assert cliente.delete('/api/admin/bots/DEALERDATABOT').status_code == 403
+
+
+def test_borrar_falla_en_base_devuelve_500(pool, db, cliente, como_admin, monkeypatch):
+    async def delete_bot(username):
+        return False
+
+    monkeypatch.setattr(main.db, 'delete_bot', delete_bot)
+    assert cliente.delete('/api/admin/bots/DEALERDATABOT').status_code == 500
+
+
+def test_el_listado_no_muestra_desactivados(pool, db, cliente, como_admin):
+    db.bots.append({'id': 2, 'username': 'HexDataBOT', 'status': 'disabled',
+                    'bot_type': 'dni', 'is_available': False, 'last_checked': None})
+    r = cliente.get('/api/admin/bots')
+    assert r.status_code == 200, r.text
+    nombres = {b['username'] for b in r.json()['bots']}
+    assert 'HexDataBOT' not in nombres

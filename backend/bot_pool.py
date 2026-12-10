@@ -337,3 +337,26 @@ class BotPool:
 
     def contiene(self, bot_name: str) -> bool:
         return bot_name in self._estado
+
+    def quitar(self, bot_name: str) -> bool:
+        """Saca un bot del pool en caliente (panel: borrar bot).
+
+        Devuelve True si estaba y se quitó. El bot deja de recibir consultas
+        de inmediato, sin esperar a reiniciar el servidor.
+        """
+        clave = next(
+            (b for b in self.orden if _normalizar(b) == _normalizar(bot_name)),
+            None,
+        )
+        if not clave:
+            return False
+        self.orden = [b for b in self.orden if b != clave]
+        self._estado.pop(clave, None)
+        self._ocupados.pop(clave, None)
+        self.bots.pop(clave, None)
+        if self.orden:
+            self._cursor %= len(self.orden)
+        else:
+            self._cursor = 0
+        print(f"[POOL] Bot {clave} retirado del pool ({len(self.orden)} activos)")
+        return True
