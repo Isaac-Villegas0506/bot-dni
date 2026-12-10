@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from datetime import datetime, timezone
 
 import psycopg2
@@ -86,6 +87,10 @@ _estado = {
     "motivo_parada": None,
 }
 _lock = asyncio.Lock()
+
+# Tope de correos de PRUEBA por hora (no consumen la cuota diaria de campaña).
+_MAX_PRUEBAS_POR_HORA = 10
+_pruebas_envio: list[float] = []
 
 
 # ── Conexión ─────────────────────────────────────────────────────────────────
@@ -354,9 +359,27 @@ async def probar(
     plantilla: str = "visual",
     segmento: str = "todos",
 ) -> dict:
-    """Envía un solo correo de prueba con datos reales del usuario si existe."""
+    """Envía un solo correo de prueba con datos reales del usuario si existe.
+
+    El envío de prueba no consume la cuota de la campaña ni deduplica, así que
+    se limita por hora para que una cuenta admin (o un token robado) no pueda
+    usarlo como lanzadera de spam/phishing ilimitado desde el dominio.
+    """
     if plantilla not in PLANTILLAS:
         return {"ok": False, "mensaje": f"Plantilla desconocida: {plantilla}"}
+
+    ahora = time.time()
+    previos = [t for t in _pruebas_envio if ahora - t < 3600]
+    if len(previos) >= _MAX_PRUEBAS_POR_HORA:
+        return {
+            "ok": False,
+            "mensaje": (
+                f"Límite de {_MAX_PRUEBAS_POR_HORA} correos de prueba por hora "
+                "alcanzado. Inténtalo más tarde."
+            ),
+        }
+    previos.append(ahora)
+    _pruebas_envio[:] = previos
 
     nombre, creditos, premium = "", 0, False
     try:

@@ -78,10 +78,14 @@ def _cabeceras_guardadas(response):
     return guardadas
 
 
-def respuesta_desde_fila(fila):
+def _cuerpo_de_la_fila(fila):
     cuerpo = fila.get('response_body') or b''
     if isinstance(cuerpo, memoryview):
         cuerpo = cuerpo.tobytes()
+    return bytes(cuerpo)
+
+
+def _cabeceras_de_la_fila(fila):
     cabeceras = fila.get('response_headers') or {}
     if isinstance(cabeceras, str):
         import json
@@ -89,10 +93,14 @@ def respuesta_desde_fila(fila):
             cabeceras = json.loads(cabeceras)
         except Exception:
             cabeceras = {}
+    return cabeceras
+
+
+def respuesta_desde_fila(fila):
     return Response(
-        content=bytes(cuerpo),
+        content=_cuerpo_de_la_fila(fila),
         status_code=int(fila.get('response_status') or 200),
-        headers=cabeceras,
+        headers=_cabeceras_de_la_fila(fila),
         media_type=fila.get('content_type') or None,
     )
 
@@ -129,6 +137,13 @@ class QueryRecoveryMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
         self.db = db
         self.resolve_user = resolve_user
+        # Marca "en este proceso ya se está ejecutando este UUID". Es
+        # imprescindible porque `begin_query_operation` devuelve 'nueva' también
+        # para la duplicada que llega mientras la primera sigue en curso
+        # (el registro existe con status 'processing', pero la API actual no
+        # distingue "mía" de "ajena"). Sin esto, un doble clic ejecutaba el
+        # endpoint dos veces; en las consultas de pago eso es doble consumo.
+        self._en_curso: dict[str, str] = {}
 
     async def _usuario(self, request):
         try:
@@ -137,6 +152,38 @@ class QueryRecoveryMiddleware(BaseHTTPMiddleware):
             logger.warning('No se pudo resolver el usuario de la consulta', exc_info=True)
             return None
 
+    async def _esperar_resultado(self, query_id, user_id):
+        """Respuesta para una petición duplicada de una consulta ya en curso."""
+        for _ in range(WAIT_SECONDS):
+            await asyncio.sleep(1)
+            try:
+                await self.db.expire_stale_query_operation(query_id)
+                actual = await self.db.get_query_operation(query_id)
+            except Exception:
+                logger.warning('No se pudo leer el estado de %s', query_id, exc_info=True)
+                actual = None
+            if not actual:
+                break
+            if actual.get('user_id') is not None and actual.get('user_id') != user_id:
+                break
+            if actual.get('status') == 'completed':
+                return respuesta_desde_fila(actual)
+            if actual.get('status') == 'failed':
+                return JSONResponse(status_code=409, content={
+                    'detail': 'La consulta se interrumpió antes de terminar. Inicia una nueva.',
+                    'code': 'QUERY_FAILED',
+                    'query_id': query_id,
+                })
+        return JSONResponse(
+            status_code=202,
+            headers={'Retry-After': '2'},
+            content={
+                'detail': 'La consulta sigue procesándose. Puedes esperar sin volver a enviarla.',
+                'code': 'QUERY_IN_PROGRESS',
+                'query_id': query_id,
+            },
+        )
+
     async def dispatch(self, request: Request, call_next):
         query_id = _uuid_valido(request.headers.get('x-query-id'))
         if not query_id or not es_ruta_recuperable(request.url.path, request.method):
@@ -144,6 +191,17 @@ class QueryRecoveryMiddleware(BaseHTTPMiddleware):
 
         usuario = await self._usuario(request)
         user_id = usuario.get('id') if usuario else None
+
+        if query_id in self._en_curso:
+            return await self._esperar_resultado(query_id, user_id)
+
+        self._en_curso[query_id] = 'processing'
+        try:
+            return await self._atender(request, call_next, query_id, user_id)
+        finally:
+            self._en_curso.pop(query_id, None)
+
+    async def _atender(self, request: Request, call_next, query_id: str, user_id):
         estado, fila = await self.db.begin_query_operation(
             query_id, user_id, request.method, request.url.path
         )
@@ -167,7 +225,8 @@ class QueryRecoveryMiddleware(BaseHTTPMiddleware):
                     'query_id': query_id,
                 })
 
-            # Sigue en curso: esperar un poco antes de devolver 202.
+            # Sigue en curso (otro worker u otro proceso): esperar un poco antes
+            # de devolver 202.
             for _ in range(WAIT_SECONDS):
                 await asyncio.sleep(1)
                 await self.db.expire_stale_query_operation(query_id)
@@ -192,7 +251,9 @@ class QueryRecoveryMiddleware(BaseHTTPMiddleware):
                 },
             )
 
-        # Operación nueva: proteger la tarea de una desconexión del cliente.
+        # Operación nueva (ninguna otra petición con este UUID está viva en
+        # este proceso: lo garantiza `_en_curso`). Se protege la tarea de una
+        # desconexión del cliente.
         tarea = asyncio.create_task(call_next(request))
         try:
             response = await asyncio.shield(tarea)
@@ -204,6 +265,14 @@ class QueryRecoveryMiddleware(BaseHTTPMiddleware):
             except Exception:
                 await self.db.fail_query_operation(query_id, 'La tarea se canceló.')
                 raise
+        body_iterator = getattr(response, 'body_iterator', None)
+        if body_iterator is None:
+            # El trabajo YA terminó: no hay otra petición que pueda reutilizar el
+            # UUID. Si el cuerpo no cabe en la caché (archivo grande) el registro
+            # 'processing' debe desaparecer; de lo contrario, todos los reintentos
+            # del mismo X-Query-Id recibirían 409 "se interrumpió" durante 30
+            # minutos y el usuario acabaría pagando la consulta otra vez.
+            self._en_curso.pop(query_id, None)
         try:
             cuerpo, response_original, codigo = await _consumir_respuesta(response)
         except Exception:
@@ -212,9 +281,9 @@ class QueryRecoveryMiddleware(BaseHTTPMiddleware):
             return response
 
         if cuerpo is None:
-            await self.db.fail_query_operation(
-                query_id, 'El resultado supera el tamaño máximo recuperable.'
-            )
+            # No recuperable: el UUID vuelve a quedar libre para que el cliente
+            # pueda reintentar (y no quede atado a un 409/413 permanente).
+            await self.db.delete_query_operation(query_id)
             return JSONResponse(
                 status_code=413,
                 content={

@@ -142,19 +142,30 @@ class BotClient:
 
     # ── Selección de cuenta ──────────────────────────────────────────────
 
-    def _free_clients(self) -> list:
+    def _free_clients(self, consulta: str = "") -> list:
         """
-        Cuentas para las consultas gratuitas.
+        Cuentas para las consultas gratuitas (rol 'free' o 'both').
 
-        Usa las cuentas de la base con rol 'free'/'both'. Si la base aún no
-        tiene cuentas, cae a los clientes del .env para no romper el arranque.
+        Sin fallback: lo gratis nunca sale por la cuenta premium. Si no hay
+        ninguna cuenta gratis, la lista va vacía y cada consulta falla con
+        "No hay ninguna cuenta de Telegram habilitada para consultas gratuitas".
+        `consulta` solo sirve para dejar en el log qué consulta usa qué cuenta.
         """
-        fallback = self.client
-        return self.accounts.free_clients_or(fallback)
+        clients = self.accounts.free_clients()
+        ids = [self.accounts.label_of(c) for c in clients]
+        print(f"[CUENTA] consulta={consulta or '?'} tipo=GRATIS cuentas={ids}")
+        return clients
 
-    def _premium_client(self):
-        """Cuenta de las consultas de pago; si no hay, la del .env."""
-        return self.accounts.premium_client() or self.client
+    def _premium_client(self, consulta: str = ""):
+        """
+        Cuenta de las consultas de pago (rol 'premium' o 'both').
+
+        Sin fallback a la sesión del .env: lo premium nunca sale por la cuenta gratis.
+        """
+        client = self.accounts.premium_client()
+        label = self.accounts.label_of(client) if client else None
+        print(f"[CUENTA] consulta={consulta or '?'} tipo=PREMIUM cuenta={label}")
+        return client
 
 
     # ── Helpers de BitxData (PREMIUM) ────────────────────────────────────
@@ -167,8 +178,11 @@ class BotClient:
         que consumen los endpoints de main.py.
         """
         await self._ensure_connection()
+        premium = self._premium_client(command_key)
+        if premium is None:
+            raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas premium.")
         result = await _bitx_run(
-            self._premium_client(),
+            premium,
             command_key,
             argument,
             _static_dir(),
@@ -183,14 +197,14 @@ class BotClient:
         """Consulta DNI gratuita — pool de bots gratis."""
         await self._ensure_connection()
         return await query_dni_gratis(
-            self._free_clients(), self.bot_pool, str(dni), _static_dir()
+            self._free_clients("dni_gratis"), self.bot_pool, str(dni), _static_dir()
         )
 
     async def search_with_sirius(self, nombres, paterno, materno):
         """Búsqueda por nombre — pool de bots gratis."""
         await self._ensure_connection()
         return await busqueda_por_nombre(
-            self._free_clients(), self.bot_pool,
+            self._free_clients("nombre"), self.bot_pool,
             nombres, paterno, materno, _static_dir()
         )
 
@@ -203,28 +217,28 @@ class BotClient:
         """Consulta Fiscalía — pool de bots gratis."""
         await self._ensure_connection()
         return await query_fiscalia(
-            self._free_clients(), target, option_type, _static_dir()
+            self._free_clients("fiscalia"), target, option_type, _static_dir()
         )
 
     async def query_operadora(self, phone: str) -> dict:
         """Consulta operadora — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_operadora(self._free_clients(), phone)
+        return await _query_operadora(self._free_clients("operadora"), phone)
 
     async def query_telx(self, dni: str) -> dict:
         """Teléfonos por DNI — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_telx(self._free_clients(), dni)
+        return await _query_telx(self._free_clients("telx"), dni)
 
     async def query_cel(self, phone: str) -> dict:
         """Titular por número — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_cel(self._free_clients(), phone)
+        return await _query_cel(self._free_clients("cel"), phone)
 
     async def query_record(self, target: str) -> dict:
         """Récord vehicular — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_record(self._free_clients(), target, _static_dir())
+        return await _query_record(self._free_clients("record"), target, _static_dir())
 
     # ── Vehículos por placa (BitxData) ───────────────────────────────────
 

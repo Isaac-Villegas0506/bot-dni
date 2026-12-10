@@ -167,3 +167,55 @@ def test_500_marca_fallida_y_no_congela_el_error():
     assert r2.status_code == 409
     assert "no se pudo completar" in r2.text
     assert intentos["n"] == 1
+
+
+# ── No re-ejecutar mientras la primera petición sigue viva ───────────────────
+# Regresión: un `asyncio.Lock` guardaba el estado "en curso" en la MISMA tarea,
+# así que la segunda petición con el mismo X-Query-Id (doble clic, reintento
+# automático del cliente, React StrictMode) volvía a ejecutar el endpoint. Para
+# rutas de consulta eso significa consultar y descontar créditos dos veces: el
+# endpoint devuelve 200 y deja el resultado guardado, y la segunda ejecución
+# responde "no cobrado" aunque el bot ya se ejecutó.
+
+def test_doble_peticion_simultanea_ejecuta_el_endpoint_una_sola_vez():
+    import threading
+    import time
+
+    db = FakeDB()
+    app = FastAPI()
+    app.add_middleware(QueryRecoveryMiddleware, db=db, resolve_user=resolver)
+
+    ejecuciones = {"n": 0}
+    liberar = threading.Event()
+
+    @app.post("/api/familiares/texto")
+    async def lenta():
+        ejecuciones["n"] += 1
+        liberar.wait(5)
+        return JSONResponse({"ok": True, "n": ejecuciones["n"]})
+
+    client = TestClient(app)
+    qid = str(uuid.uuid4())
+    headers = {"Authorization": "Bearer uno", "X-Query-Id": qid}
+    respuestas = {}
+
+    def primera():
+        respuestas["primera"] = client.post("/api/familiares/texto", headers=headers)
+
+    hilo = threading.Thread(target=primera)
+    hilo.start()
+    time.sleep(0.3)
+    # Llega la duplicada mientras la primera sigue ejecutándose.
+    segunda = client.post("/api/familiares/texto", headers=headers)
+    liberar.set()
+    hilo.join(10)
+
+    assert ejecuciones["n"] == 1, "el endpoint se ejecutó dos veces con el mismo X-Query-Id"
+    assert respuestas["primera"].status_code == 200
+    # La duplicada nunca re-ejecuta: o espera y recibe el mismo resultado, o
+    # recibe 202 para que el cliente siga esperando.
+    if segunda.status_code == 200:
+        assert segunda.json() == respuestas["primera"].json()
+    else:
+        assert segunda.status_code == 202
+        assert segunda.json()["code"] == "QUERY_IN_PROGRESS"
