@@ -3,15 +3,27 @@ Description=Bot DNI Python Service
 After=network.target
 
 [Service]
-# User running the service (change if needed)
-User=root
+# Usuario DEDICADO sin privilegios (no root). Créalo antes con:
+#   sudo useradd --system --home /var/www/html/bot-dni --shell /usr/sbin/nologin botdni
+#   sudo chown -R botdni:botdni /var/www/html/bot-dni
+# y guarda .env / sesiones de Telegram con permisos 600 de ese usuario.
+User=botdni
+Group=botdni
 # Working directory of the bot
 WorkingDirectory=/var/www/html/bot-dni/backend
-# Command to run (use full path to python/uvicorn)
-ExecStart=/usr/bin/python3 -m uvicorn main:app --host 0.0.0.0 --port 8000
+# Escucha solo en loopback: nginx/apache hace de proxy TLS hacia 127.0.0.1.
+ExecStart=/usr/bin/python3 -m uvicorn main:app --host 127.0.0.1 --port 8000
 # Restart policy
 Restart=always
 RestartSec=5
+
+# Endurecimiento: sin escritura en el sistema, sin privilegios extra.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/www/html/bot-dni/backend/static
+UMask=0077
 
 [Install]
 WantedBy=multi-user.target

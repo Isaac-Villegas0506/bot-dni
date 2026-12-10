@@ -3,12 +3,26 @@ from psycopg2.extras import RealDictCursor
 import asyncio
 import os
 import json
+import time
 from datetime import datetime, timedelta
 import pytz
 from time_utils import iso, iso_lista
 
 # Configuración de zona horaria
 LIMA_TZ = pytz.timezone('America/Lima')
+
+# Topes de saldo: un admin no puede fijar un saldo arbitrariamente grande por
+# error (o por un token robado) y el saldo no desborda la columna INTEGER.
+MAX_CREDIT_BALANCE = 1_000_000
+MAX_CREDIT_GRANT = 100_000
+
+# Una consulta de pago hace check_credits_for_option → bot → deduct_credits.
+# Entre medias el saldo no cambia, así que N peticiones simultáneas del mismo
+# usuario pasaban todas la comprobación con el saldo de UNA sola consulta y se
+# ejecutaban todas (se cobraba una o ninguna). Estas reservas en vuelo
+# descuentan del saldo disponible mientras la consulta está en curso; caducan
+# solas para que un fallo a mitad no deje al usuario bloqueado.
+RESERVA_TTL_SEGUNDOS = 240
 
 def get_now_lima():
     return datetime.now(LIMA_TZ)
@@ -26,6 +40,11 @@ class Database:
         # Serializa las transiciones de estado de compras para que dos revisiones
         # simultáneas no acrediten dos veces.
         self._purchase_lock = asyncio.Lock()
+        # Consultas de pago en curso: user_id -> [[coste, monotonic], ...].
+        # Evita que N peticiones simultáneas pasen la comprobación de saldo con
+        # los créditos de una sola consulta y se ejecuten todas.
+        self._reservas: dict[int, list[list[float]]] = {}
+        self._reservas_lock = asyncio.Lock()
 
     async def connect(self):
         try:
@@ -657,8 +676,21 @@ class Database:
     # --- User Methods ---
     async def try_give_daily_credit(self, user_id):
         """
-        Regla: SI créditos == 0 Y pasaron 24h desde último USO premium (last_premium_search) -> dar 1 crédito.
-        No acumula.
+        Bono diario: 1 vez cada 24h y solo con el saldo a CERO.
+
+        Reglas (todas en el mismo UPDATE condicional, atómicas):
+        - `credits = 0`: si no, el usuario no recibe el bono.
+        - nunca en premium/ilimitado.
+        - pasadas 24h desde el último bono (`last_daily_credit`).
+        - pasadas 24h desde el último uso premium (`last_premium_search`), con
+          margen de un minuto porque `deduct_credits` sella
+          last_premium_search = NOW() al dejar el saldo en 0.
+
+        Antes la condición era `credits = 0 AND (last_premium_search IS NULL OR
+        last_premium_search < now - 24h)` y NO miraba last_daily_credit: cada
+        consulta con el saldo a 0 (o el simple refresco de /api/auth/me)
+        regalaba el bono entero, sin límite diario real, y el bono se podía
+        encadenar dejando siempre el saldo a 0.
         """
         await self._ensure_connection()
         try:
@@ -667,18 +699,24 @@ class Database:
             # Fetch the dynamic daily reward amount
             daily_reward_cost = await self.get_cost_for_option('daily_reward')
             daily_credits = daily_reward_cost if daily_reward_cost is not None else 5
+            try:
+                daily_credits = max(0, int(daily_credits))
+            except (TypeError, ValueError):
+                daily_credits = 5
             
             cursor.execute("""
                 UPDATE users 
-                SET credits = %s
+                SET credits = %s, last_daily_credit = CURRENT_TIMESTAMP
                 WHERE id = %s 
-                  AND is_premium = FALSE
+                  AND COALESCE(is_premium, FALSE) = FALSE
+                  AND (unlimited_until IS NULL OR unlimited_until <= CURRENT_TIMESTAMP)
                   AND credits = 0 
-                  AND (last_premium_search IS NULL OR last_premium_search < CURRENT_TIMESTAMP - INTERVAL '24 hours')
+                  AND (last_daily_credit IS NULL OR last_daily_credit < CURRENT_TIMESTAMP - INTERVAL '24 hours')
+                  AND (last_premium_search IS NULL OR last_premium_search < CURRENT_TIMESTAMP - INTERVAL '24 hours 1 minute')
             """, (daily_credits, user_id))
             
             rows = cursor.rowcount
-            if rows > 0:
+            if rows > 0 and daily_credits > 0:
                 cursor.execute("""
                     INSERT INTO credit_log (user_id, amount, reason, admin_email)
                     VALUES (%s, %s, %s, %s)
@@ -761,14 +799,35 @@ class Database:
             return False
 
     async def add_credits(self, user_id, amount):
+        """
+        Admin: suma créditos a un usuario.
+
+        Devuelve False si no hay usuario o si `amount` no es un entero
+        positivo. Antes `credits + %s` aceptaba negativos (un "añadir" podía
+        vaciar el saldo) y no comprobaba que el usuario existiera, pero el
+        endpoint respondía "Credits added successfully" igualmente.
+        """
+        # `int()` a secas truncaba 1.5 → 1 y aceptaba `True` como 1 crédito.
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)):
+            return False
+        if isinstance(amount, float) and not amount.is_integer():
+            return False
+        amount = int(amount)
+        if amount <= 0 or amount > MAX_CREDIT_GRANT:
+            return False
         await self._ensure_connection()
         try:
             cursor = self.conn.cursor()
-            cursor.execute("UPDATE users SET credits = credits + %s WHERE id = %s", (amount, user_id))
+            cursor.execute(
+                "UPDATE users SET credits = credits + %s WHERE id = %s AND credits + %s <= %s",
+                (amount, user_id, amount, MAX_CREDIT_BALANCE)
+            )
+            ok = cursor.rowcount == 1
             self.conn.commit()
             cursor.close()
-            return True
-        except Exception: return False
+            return ok
+        except Exception:
+            return False
 
     async def get_credit_log(self, user_id, limit=50):
         await self._ensure_connection()
@@ -935,15 +994,45 @@ class Database:
         except Exception: return None
 
     async def process_referral(self, new_user_id, referral_code):
+        """
+        Bono de referidos: +15 al que invita, +10 al invitado.
+
+        Solo se paga UNA vez por usuario invitado (no premium, no ya referido)
+        y nunca a quien tiene el rol admin. `main.firebase_login` ya solo lo
+        llama para usuarios nuevos, pero el candado vive aquí para que ningún
+        otro camino (o un reintento) pueda repetir el bono.
+        """
         if not referral_code: return False
         await self._ensure_connection()
         try:
             referrer = await self.get_user_by_referral_code(referral_code)
             if not referrer or referrer['id'] == new_user_id:
                 return False
-            
-            cursor = self.conn.cursor()
-            cursor.execute("UPDATE users SET referred_by = %s WHERE id = %s", (referrer['id'], new_user_id))
+            if str(referrer.get('role') or '').lower() == 'admin':
+                return False
+
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT referred_by, COALESCE(is_premium, FALSE) AS is_premium, role "
+                "FROM users WHERE id = %s",
+                (new_user_id,)
+            )
+            invitado = cursor.fetchone()
+            if not invitado or invitado.get('referred_by'):
+                cursor.close()
+                return False
+            if str(invitado.get('role') or '').lower() == 'admin':
+                cursor.close()
+                return False
+
+            # La marca del referido va primero: si algo falla después, el
+            # ROLLBACK evita pagar dos veces el mismo alta.
+            cursor.execute("UPDATE users SET referred_by = %s WHERE id = %s AND referred_by IS NULL",
+                           (referrer['id'], new_user_id))
+            if cursor.rowcount != 1:
+                self.conn.rollback()
+                cursor.close()
+                return False
             cursor.execute("UPDATE users SET credits = credits + 15 WHERE id = %s", (referrer['id'],))
             cursor.execute("UPDATE users SET credits = credits + 10 WHERE id = %s", (new_user_id,))
             
@@ -965,6 +1054,10 @@ class Database:
             # Assuming log_credit_change exists (we will call it from main.py if not, but database.py might have it)
             return True, referrer['id']
         except Exception as e:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
             print(f"Error process_referral: {e}")
             return False, None
 
@@ -1024,19 +1117,28 @@ class Database:
         except Exception: return []
 
     async def update_promo_request_status(self, req_id, status, admin_id):
+        """
+        Cambia el estado de una solicitud de promo.
+
+        Solo sale de 'pending': devuelve el user_id si la transición ocurrió y
+        None si no (inexistente o ya revisada). Esa condición es la que impide
+        regalar varias veces el bono de 5 días al reintentar "Aprobar".
+        """
         await self._ensure_connection()
         try:
             cursor = self.conn.cursor(cursor_factory=RealDictCursor)
             cursor.execute("""
                 UPDATE promo_requests 
                 SET status = %s, reviewed_by = %s, reviewed_at = CURRENT_TIMESTAMP 
-                WHERE id = %s RETURNING user_id
+                WHERE id = %s AND COALESCE(status, 'pending') = 'pending'
+                RETURNING user_id
             """, (status, admin_id, req_id))
             res = cursor.fetchone()
             self.conn.commit()
             cursor.close()
             return res['user_id'] if res else None
-        except Exception: return None
+        except Exception:
+            return None
 
     async def get_promo_history(self, user_id):
         await self._ensure_connection()
@@ -1834,20 +1936,35 @@ class Database:
 
 
     async def remove_credits(self, user_id, amount):
-        """Subtract credits from user (clamp at 0)."""
+        """Admin: resta créditos (clamp at 0). Devuelve el saldo final o None.
+
+        Antes devolvía True siempre, incluso si el usuario no existía, y el
+        endpoint registraba en credit_log la cantidad pedida aunque el saldo
+        real solo bajara hasta 0 (auditoría inconsistente).
+        """
+        try:
+            amount = int(amount)
+        except (TypeError, ValueError):
+            return None
+        if amount <= 0:
+            return None
         await self._ensure_connection()
         try:
-            cursor = self.conn.cursor()
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
             cursor.execute(
-                "UPDATE users SET credits = GREATEST(0, credits - %s) WHERE id = %s",
+                "UPDATE users SET credits = GREATEST(0, credits - %s) WHERE id = %s "
+                "RETURNING credits",
                 (amount, user_id)
             )
+            fila = cursor.fetchone()
             self.conn.commit()
             cursor.close()
-            return True
+            if not fila:
+                return None
+            return int(fila['credits'])
         except Exception as e:
             print(f"Error remove_credits: {e}")
-            return False
+            return None
 
     # ─── IP Control Methods ────────────────────────────────────────────────────
 
@@ -2013,6 +2130,38 @@ class Database:
         costs = await self.get_credit_costs()
         return costs.get(option_id, {}).get('cost', default)
 
+    # -- Reservas de crédito de consultas en curso ---------------------- #
+
+    def _reservas_vigentes(self, user_id):
+        """Coste total reservado por consultas aún sin cobrar (poda las viejas)."""
+        ahora = time.monotonic()
+        vigentes = [
+            r for r in self._reservas.get(user_id, [])
+            if ahora - r[1] < RESERVA_TTL_SEGUNDOS
+        ]
+        if vigentes:
+            self._reservas[user_id] = vigentes
+        else:
+            self._reservas.pop(user_id, None)
+        return sum(r[0] for r in vigentes)
+
+    def _reservar(self, user_id, coste):
+        if coste and coste > 0:
+            self._reservas.setdefault(user_id, []).append([float(coste), time.monotonic()])
+
+    def _consumir_reserva(self, user_id, coste):
+        """Quita la reserva más antigua al cobrar la consulta."""
+        pendientes = self._reservas.get(user_id) or []
+        if not pendientes:
+            return
+        pendientes.pop(0)
+        if not pendientes:
+            self._reservas.pop(user_id, None)
+
+    def _liberar_reservas(self, user_id):
+        """Suelta todas las reservas del usuario (consulta fallida/abortada)."""
+        self._reservas.pop(user_id, None)
+
     async def check_credits_for_option(self, user_id, required_cost):
         """
         Returns (is_eligible, user_credits).
@@ -2046,8 +2195,13 @@ class Database:
                     vencido = True
                     try:
                         exp_cursor = self.conn.cursor()
+                        # También se limpia unlimited_until: dejarla vencida
+                        # permitía que una aprobación posterior con días no
+                        # positivos volviera a "activar" Premium para siempre
+                        # (ver approve_purchase).
                         exp_cursor.execute(
-                            "UPDATE users SET is_premium = FALSE, unlimited_started_at = NULL WHERE id = %s",
+                            "UPDATE users SET is_premium = FALSE, unlimited_until = NULL, "
+                            "unlimited_started_at = NULL WHERE id = %s",
                             (user_id,)
                         )
                         exp_cursor.execute(
@@ -2060,6 +2214,8 @@ class Database:
                         pass
 
             # Premium permanente (dado a mano por un admin), sin fecha de fin.
+            # Si is_premium es TRUE pero unlimited_until está VENCIDO, el acceso
+            # ya se revocó arriba: no es un Premium permanente.
             if user['is_premium'] and not vencido:
                 return True, -1  # -1 signals unlimited
 
@@ -2070,7 +2226,13 @@ class Database:
             if user.get('unlimited_until'):
                 return True, -1
             credits = user.get('credits', 0)
-            return credits >= required_cost, credits
+            # Se descuentan las consultas ya en curso: sin esto, dos peticiones
+            # simultáneas con 1 crédito pasaban ambas y sólo se cobraba una.
+            disponibles = credits - self._reservas_vigentes(user_id)
+            if disponibles < required_cost:
+                return False, credits
+            self._reservar(user_id, required_cost)
+            return True, credits
         except Exception as e:
             return False, 0
 
@@ -2133,12 +2295,19 @@ class Database:
 
     async def deduct_credits(self, user_id, amount):
         """
-        Atomically deduct `amount` credits from user (if not premium or unlimited active).
-        Returns True on success.
+        Descuenta `amount` créditos de forma atómica (si no es premium/ilimitado).
+
+        Devuelve True si el usuario no paga (premium/ilimitado) o si el
+        descuento se aplicó. Antes se leía is_premium/unlimited_until en una
+        consulta y se descontaba en otra: entre ambas el estado podía cambiar
+        (revocación, vencimiento) y se descontaba a un premium o se dejaba
+        gratis a quien ya no lo era. Ahora la condición va en el mismo UPDATE.
         """
+        amount = int(amount or 0)
+        if amount < 0:
+            return False
         await self._ensure_connection()
         try:
-            # Check premium or active unlimited first
             cursor = self.conn.cursor(cursor_factory=RealDictCursor)
             cursor.execute(
                 "SELECT is_premium, unlimited_until FROM users WHERE id = %s",
@@ -2146,14 +2315,14 @@ class Database:
             )
             u = cursor.fetchone()
             cursor.close()
-            if u and u['is_premium']:
-                return True  # Permanent premium: no deduction
-            if u and u.get('unlimited_until') and u['unlimited_until'] > datetime.utcnow():
-                return True  # Active timed unlimited: no deduction
+            if not u:
+                return False
             cursor = self.conn.cursor()
             cursor.execute(
                 "UPDATE users SET credits = credits - %s, last_premium_search = CURRENT_TIMESTAMP "
-                "WHERE id = %s AND credits >= %s",
+                "WHERE id = %s AND credits >= %s "
+                "AND COALESCE(is_premium, FALSE) = FALSE "
+                "AND (unlimited_until IS NULL OR unlimited_until <= CURRENT_TIMESTAMP)",
                 (amount, user_id, amount)
             )
             ok = cursor.rowcount > 0
@@ -2164,7 +2333,30 @@ class Database:
                 )
             self.conn.commit()
             cursor.close()
-            return ok
+            if ok:
+                # La consulta ya se cobró: se suelta su reserva.
+                self._consumir_reserva(user_id, amount)
+                return True
+            # No se descontó: es gratis solo si sigue siendo premium/ilimitado
+            # (o si no le alcanzan los créditos, en cuyo caso falla).
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT COALESCE(is_premium, FALSE) AS is_premium, unlimited_until, credits "
+                "FROM users WHERE id = %s",
+                (user_id,)
+            )
+            ahora = cursor.fetchone()
+            cursor.close()
+            if not ahora:
+                return False
+            ilimitado = bool(ahora['is_premium']) or (
+                ahora.get('unlimited_until') is not None
+                and ahora['unlimited_until'] > datetime.utcnow()
+            )
+            if ilimitado:
+                # No paga: su reserva tampoco debe seguir descontando saldo.
+                self._consumir_reserva(user_id, amount)
+            return ilimitado
         except Exception as e:
             print(f"Error deduct_credits: {e}")
             return False
@@ -2355,17 +2547,42 @@ class Database:
                     purchase.get('is_premium_plan')
                     or (purchase.get('unlimited_days') and purchase['unlimited_days'] > 0)
                 )
+                # `credit_log.admin_email` debe ser el ADMIN que aprobó (no el
+                # usuario revisado), para que la auditoría no atribuya la
+                # concesión al correo del propio usuario.
                 cursor.execute("SELECT email FROM users WHERE id = %s", (admin_id,))
-                admin_row = cursor.fetchone()
-                admin_email = admin_row['email'] if admin_row else f"admin:{admin_id}"
+                admin_fila = cursor.fetchone()
+                admin_email = admin_fila['email'] if admin_fila else f"admin:{admin_id}"
 
                 if es_ilimitado:
-                    days = purchase.get('unlimited_days') or 30
+                    # OJO: `purchase.get('unlimited_days') or 30` convertía un
+                    # 0 en 30 días. El respaldo de 30 sólo vale para compras
+                    # antiguas que no guardaron duración (NULL).
+                    days = purchase.get('unlimited_days')
+                    if days is None:
+                        days = 30
+                    # `unlimited_until` puede ser una fecha YA VENCIDA (el
+                    # aprobador no la limpia al vencer). La fórmula anterior
+                    # partía de COALESCE(unlimited_until, now), así que con
+                    # `days <= 0` el resultado quedaba en el pasado: is_premium
+                    # seguía TRUE con fecha vencida y el usuario entraba por la
+                    # rama de "Premium permanente" sin fecha de fin.
+                    # Ahora la base es SIEMPRE ahora (o el vencimiento si aún es
+                    # futuro) y la API exige días positivos.
+                    try:
+                        days = int(days)
+                    except (TypeError, ValueError):
+                        self.conn.rollback()
+                        return False, "Días ilimitados inválidos", None
+                    if days <= 0 or days > 3650:
+                        self.conn.rollback()
+                        return False, "Días ilimitados inválidos", None
                     cursor.execute("""
                         UPDATE users
                         SET is_premium = TRUE,
                             unlimited_until = GREATEST(
-                                COALESCE(unlimited_until, CURRENT_TIMESTAMP),
+                                CASE WHEN unlimited_until > CURRENT_TIMESTAMP
+                                     THEN unlimited_until ELSE CURRENT_TIMESTAMP END,
                                 CURRENT_TIMESTAMP
                             ) + INTERVAL '1 day' * %s,
                             unlimited_started_at = COALESCE(unlimited_started_at, CURRENT_TIMESTAMP)
@@ -2375,21 +2592,33 @@ class Database:
                     cantidad_log = 0
                 else:
                     credits = int(purchase.get('credits_to_assign') or 0)
+                    if credits <= 0:
+                        self.conn.rollback()
+                        return False, "El paquete no acredita créditos", None
+                    if credits > MAX_CREDIT_GRANT:
+                        self.conn.rollback()
+                        return False, "El paquete supera el máximo de créditos por compra", None
                     cursor.execute(
-                        "UPDATE users SET credits = credits + %s WHERE id = %s",
-                        (credits, user_id)
+                        "UPDATE users SET credits = credits + %s "
+                        "WHERE id = %s AND credits + %s <= %s",
+                        (credits, user_id, credits, MAX_CREDIT_BALANCE)
                     )
+                    if cursor.rowcount != 1:
+                        self.conn.rollback()
+                        return False, "El saldo del usuario supera el máximo permitido", None
                     motivo_log = f"Compra aprobada: {purchase['plan_label']}"
                     cantidad_log = credits
 
                 if purchase.get('plan_key') == 'cr_promo_1sol':
                     cursor.execute("UPDATE users SET has_bought_promo = TRUE WHERE id = %s", (user_id,))
 
-                if cantidad_log:
-                    cursor.execute("""
-                        INSERT INTO credit_log (user_id, amount, reason, admin_email)
-                        VALUES (%s, %s, %s, %s)
-                    """, (user_id, cantidad_log, motivo_log, admin_email))
+                # El log se escribe SIEMPRE: también para planes ilimitados
+                # (antes `if cantidad_log` lo omitía cuando era 0, así que una
+                # aprobación de Premium quedaba sin rastro en credit_log).
+                cursor.execute("""
+                    INSERT INTO credit_log (user_id, amount, reason, admin_email)
+                    VALUES (%s, %s, %s, %s)
+                """, (user_id, cantidad_log, motivo_log, admin_email))
 
                 cursor.execute("""
                     UPDATE credit_purchases
@@ -2590,20 +2819,35 @@ class Database:
             print(f"Error get_unlimited_status: {e}")
             return {'active': False, 'unlimited_until': None, 'unlimited_started_at': None, 'days_remaining': 0}
     async def grant_unlimited_access(self, user_id, days):
-        """Admin: otorga acceso ilimitado por N días."""
+        """Admin: otorga acceso ilimitado por N días (N > 0).
+
+        Devuelve False si los días no son positivos o si el usuario no existe
+        (antes el UPDATE no filtraba nada y respondía True igualmente).
+        """
+        try:
+            days = int(days)
+        except (TypeError, ValueError):
+            return False
+        if days <= 0 or days > 3650:
+            return False
         await self._ensure_connection()
         try:
             cursor = self.conn.cursor()
             cursor.execute("""
                 UPDATE users
                 SET is_premium = TRUE,
-                    unlimited_until = GREATEST(COALESCE(unlimited_until, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP) + INTERVAL '1 day' * %s,
+                    unlimited_until = GREATEST(
+                        CASE WHEN unlimited_until > CURRENT_TIMESTAMP
+                             THEN unlimited_until ELSE CURRENT_TIMESTAMP END,
+                        CURRENT_TIMESTAMP
+                    ) + INTERVAL '1 day' * %s,
                     unlimited_started_at = COALESCE(unlimited_started_at, CURRENT_TIMESTAMP)
                 WHERE id = %s
             """, (days, user_id))
+            ok = cursor.rowcount == 1
             self.conn.commit()
             cursor.close()
-            return True
+            return ok
         except Exception as e:
             print(f"Error grant_unlimited_access: {e}")
             return False

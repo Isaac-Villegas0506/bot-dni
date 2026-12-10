@@ -4,6 +4,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel
 from typing import Optional
+import re
 import os
 from dotenv import load_dotenv
 from bot_client import BotClient, SinResultadosError
@@ -58,7 +59,15 @@ ALLOW_DEV_LOGIN = os.getenv("ALLOW_DEV_LOGIN", "false").lower() == "true"
 ALLOW_INSECURE_FIREBASE_FALLBACK = os.getenv("ALLOW_INSECURE_FIREBASE_FALLBACK", "false").lower() == "true"
 ENFORCE_TURNSTILE = os.getenv("ENFORCE_TURNSTILE", "true" if IS_PROD else "false").lower() == "true"
 
-app = FastAPI(title="Bot DNI API", version="1.0.0")
+# En producción no se publica el esquema interactivo: /docs y /openapi.json
+# enumeran todos los endpoints y esquemas de datos sin autenticación.
+app = FastAPI(
+    title="Bot DNI API",
+    version="1.0.0",
+    docs_url=None if IS_PROD else "/docs",
+    redoc_url=None if IS_PROD else "/redoc",
+    openapi_url=None if IS_PROD else "/openapi.json",
+)
 
 # --- Static Directories ---
 images_dir = Path(__file__).parent / "static" / "images"
@@ -90,7 +99,7 @@ class ProtectedStaticFiles(StaticFiles):
 app.mount("/api/static", ProtectedStaticFiles(directory=str(static_dir)), name="static_root")
 
 # --- Rate limiting por IP (ver middleware/rate_limit.py) ---
-from middleware.rate_limit import RateLimitMiddleware
+from middleware.rate_limit import RateLimitMiddleware, ip_del_cliente
 app.add_middleware(RateLimitMiddleware)
 
 # --- CORS ---
@@ -138,7 +147,7 @@ def parse_user_agent(ua_string: str):
     return {"device": device, "browser": browser, "os": os_name}
 
 async def api_log_search(request: Request, user_id, term, search_type):
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
     ua_str = request.headers.get("user-agent", "")
     ua_data = parse_user_agent(ua_str)
     try:
@@ -225,6 +234,11 @@ def check_banned_dni(dni: str):
 BANNED_NOMBRES = ["ISAAC VILLEGAS"]
 
 
+# Un nombre "de persona": letras (con tildes/ñ), espacios, guion y apóstrofo.
+# Bloquea `|` (separador de campos del comando del bot), `/`, `\`, `..`, dígitos.
+_RE_NOMBRE_PERSONA = re.compile(r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ' .\-]{1,60}$")
+
+
 def _normalizar_nombre(texto: str) -> str:
     """Mayúsculas, sin tildes y con espacios simples."""
     t = str(texto or "").upper()
@@ -298,6 +312,57 @@ async def _resolve_query_user(authorization: Optional[str]):
 app.add_middleware(QueryRecoveryMiddleware, db=db, resolve_user=_resolve_query_user)
 
 
+async def _resolver_vencimiento_ilimitado(user: dict) -> dict:
+    """Deja el plan ilimitado en un estado coherente, sin tocar saldos.
+
+    Regla única: si `unlimited_until` existe y ya pasó, el plan venció. En ese
+    caso se apaga `is_premium` (si no, quedaba TRUE para siempre y la rama
+    "Premium permanente" de `check_credits_for_option` lo trataba como
+    infinito) y se registra en `credit_log`.
+
+    Antes esto sólo corría en /api/auth/me y únicamente cuando is_premium ya
+    era FALSE, así que un plan vencido seguía dando acceso ilimitado en
+    cualquier otro endpoint.
+    """
+    unlimited_until_raw = user.get('unlimited_until')
+    if not unlimited_until_raw:
+        return user
+    from datetime import datetime as dt
+    try:
+        if isinstance(unlimited_until_raw, str):
+            unlimited_until = dt.fromisoformat(unlimited_until_raw.replace('Z', ''))
+        else:
+            unlimited_until = unlimited_until_raw
+        if unlimited_until.tzinfo is not None:
+            unlimited_until = unlimited_until.replace(tzinfo=None)
+    except (TypeError, ValueError):
+        logger.warning('unlimited_until con formato inválido para el usuario %s', user.get('id'))
+        return user
+    if unlimited_until > dt.utcnow():
+        return user
+
+    try:
+        await db._ensure_connection()
+        cur = db.conn.cursor()
+        cur.execute(
+            "UPDATE users SET is_premium = FALSE, unlimited_until = NULL, "
+            "unlimited_started_at = NULL WHERE id = %s",
+            (user['id'],)
+        )
+        cur.execute(
+            "INSERT INTO credit_log (user_id, amount, reason, admin_email) VALUES (%s, %s, %s, %s)",
+            (user['id'], 0, "Plan ilimitado vencido — acceso revocado", "sistema")
+        )
+        db.conn.commit()
+        cur.close()
+    except Exception as e:
+        logger.error(f"Error auto-revoking expired plan: {e}")
+    user['is_premium'] = False
+    user['unlimited_until'] = None
+    user['unlimited_started_at'] = None
+    return user
+
+
 async def get_current_user(token: str = Depends(oauth2_scheme)):
     user = await _get_user_from_token(token)
     if not user:
@@ -311,7 +376,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme)):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Tu cuenta ha sido suspendida.",
         )
-    return user
+    return await _resolver_vencimiento_ilimitado(user)
 
 async def get_optional_user(token: str = Depends(oauth2_scheme)):
     try:
@@ -322,7 +387,7 @@ async def get_optional_user(token: str = Depends(oauth2_scheme)):
 
     if not user or str(user.get("status", "")).lower() == "banned":
         return None
-    return user
+    return await _resolver_vencimiento_ilimitado(user)
 
 async def verify_turnstile(token: Optional[str]):
     secret = os.getenv("TURNSTILE_SECRET_KEY")
@@ -513,7 +578,7 @@ async def firebase_login(login_data: FirebaseLogin, request: Request):
     try:
         email = None
         decoded_token = None
-        client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else 'unknown').split(',')[0].strip()
+        client_ip = ip_del_cliente(request)
         
         # 1. Try Secure Verification (Firebase Admin SDK)
         try:
@@ -615,32 +680,9 @@ async def read_users_me(current_user: dict = Depends(get_current_user)):
     except Exception as e:
         logger.error(f"Error updating daily credits: {e}")
 
-    # Auto-revoke expired unlimited plan
-    try:
-        unlimited_until_raw = current_user.get('unlimited_until')
-        if unlimited_until_raw and not current_user.get('is_premium'):
-            from datetime import datetime as dt
-            if isinstance(unlimited_until_raw, str):
-                unlimited_until = dt.fromisoformat(unlimited_until_raw.replace('Z', ''))
-            else:
-                unlimited_until = unlimited_until_raw
-            if unlimited_until <= dt.utcnow():
-                await db._ensure_connection()
-                cur = db.conn.cursor()
-                cur.execute(
-                    "UPDATE users SET unlimited_until = NULL, unlimited_started_at = NULL WHERE id = %s",
-                    (current_user['id'],)
-                )
-                cur.execute(
-                    "INSERT INTO credit_log (user_id, amount, reason, admin_email) VALUES (%s, %s, %s, %s)",
-                    (current_user['id'], 0, "Plan ilimitado vencido — acceso revocado", "sistema")
-                )
-                db.conn.commit()
-                cur.close()
-                current_user['unlimited_until'] = None
-                current_user['unlimited_started_at'] = None
-    except Exception as e:
-        logger.error(f"Error auto-revoking expired plan: {e}")
+    # Auto-revoke expired unlimited plan: misma regla que get_current_user,
+    # así /me no puede mostrar un plan vencido como "activo para siempre".
+    current_user = await _resolver_vencimiento_ilimitado(current_user)
 
     current_user.pop('password_hash', None)
     return current_user
@@ -668,7 +710,7 @@ async def search_fiscalia(req: FiscaliaSearchRequest, request: Request, user: di
         raise HTTPException(400, "Tipo de consulta inválido")
         
     check_banned_dni(target)
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
 
     try:
         # For name search, replace spaces with |
@@ -701,8 +743,10 @@ async def search_fiscalia(req: FiscaliaSearchRequest, request: Request, user: di
         raise internal_server_error()
 
 # --- Admin Pydantic Models ---
+ESTADOS_USUARIO = ('active', 'banned', 'suspended')
+
 class UserStatusUpdate(BaseModel):
-    status: str # 'active', 'banned'
+    status: str # 'active', 'banned', 'suspended'
 
 class UserRoleUpdate(BaseModel):
     is_premium: bool
@@ -721,6 +765,7 @@ class BanIPRequest(BaseModel):
 
 class CreditUpdate(BaseModel):
     amount: int
+    reason: str = ''
 
 class BotCreate(BaseModel):
     username: str
@@ -732,6 +777,13 @@ class BotTypeUpdate(BaseModel):
 class CreditDeduct(BaseModel):
     amount: int
     reason: str = ''
+
+# Topes de crédito (deben coincidir con database.MAX_CREDIT_GRANT).
+MAX_CREDIT_GRANT = 100_000
+# Tope de días para una concesión manual de acceso ilimitado.
+MAX_UNLIMITED_DAYS = 3650
+# Tope del bono diario (opción `daily_reward` de credit_costs).
+MAX_DAILY_REWARD = 50
 
 class BanIPByUserRequest(BaseModel):
     reason: str = 'Admin ban'
@@ -767,29 +819,83 @@ async def get_users(
 
 @app.put("/api/admin/users/{user_id}/status")
 async def update_user_status(user_id: int, status_update: UserStatusUpdate, admin: dict = Depends(get_current_admin)):
-    success = await db.update_user_status(user_id, status_update.status)
+    # Validación de servidor: `status` iba directo al UPDATE, así que un valor
+    # arbitrario ("admin", "vip"...) dejaba la cuenta en un estado que el resto
+    # del código no contempla.
+    estado = (status_update.status or '').strip().lower()
+    if estado not in ESTADOS_USUARIO:
+        raise HTTPException(400, f"Estado no válido. Usa: {', '.join(ESTADOS_USUARIO)}")
+    if user_id == admin.get('id'):
+        raise HTTPException(403, "Un administrador no puede cambiar su propio estado")
+    success = await db.update_user_status(user_id, estado)
     if not success: raise HTTPException(500, "Error updating user")
+    await db.log_credit_change(user_id, 0, f"Estado de cuenta cambiado a «{estado}» por admin", admin.get('email', ''))
     return {"message": "User status updated"}
+
+def _prohibir_autobeneficio(user_id: int, admin: dict, que: str):
+    """Un admin no puede darse créditos/Premium/ilimitado a sí mismo.
+
+    Es el control de segregación de funciones que faltaba: con una única
+    cuenta admin comprometida (o con el propio dueño del panel) se podía
+    "regalar" saldo o Premium sin ninguna autorización externa, y el
+    credit_log quedaba atribuido a la misma cuenta que se beneficiaba.
+    """
+    if user_id == admin.get('id'):
+        raise HTTPException(
+            403,
+            f"Un administrador no puede {que} a su propia cuenta. "
+            "Pídeselo a otro administrador.",
+        )
+
 
 @app.put("/api/admin/users/{user_id}/premium")
 async def update_user_premium(user_id: int, role_update: UserRoleUpdate, admin: dict = Depends(get_current_admin)):
+    _prohibir_autobeneficio(user_id, admin, "otorgarse Premium")
     success = await db.toggle_premium(user_id, role_update.is_premium)
     if not success: raise HTTPException(500, "Error updating user")
+    # Toda concesión de Premium queda auditada: antes este endpoint cambiaba
+    # is_premium sin dejar ningún rastro en credit_log.
+    await db.log_credit_change(
+        user_id, 0,
+        "Premium otorgado por admin" if role_update.is_premium else "Premium retirado por admin",
+        admin.get('email', '')
+    )
     return {"message": "User premium status updated"}
 
 @app.post("/api/admin/users/{user_id}/credits")
 async def add_user_credits(user_id: int, credit_update: CreditUpdate, admin: dict = Depends(get_current_admin)):
+    # Validación de servidor: la cantidad debe ser positiva y acotada. Sin
+    # esto, un POST con amount=-500 vaciaba el saldo ("añadir" negativos) y el
+    # credit_log decía que se habían regalado 500.
+    if credit_update.amount is None or credit_update.amount <= 0:
+        raise HTTPException(400, "La cantidad debe ser un número positivo")
+    if credit_update.amount > MAX_CREDIT_GRANT:
+        raise HTTPException(400, f"La cantidad máxima por operación es {MAX_CREDIT_GRANT}")
+    _prohibir_autobeneficio(user_id, admin, "añadirse créditos")
     success = await db.add_credits(user_id, credit_update.amount)
-    if not success: raise HTTPException(500, "Error adding credits")
-    await db.log_credit_change(user_id, credit_update.amount, reason='Regalo admin', admin_email=admin.get('email', ''))
+    if not success:
+        raise HTTPException(400, "No se pudieron añadir los créditos: usuario inexistente o saldo fuera de rango")
+    await db.log_credit_change(user_id, credit_update.amount, reason=(credit_update.reason or 'Regalo admin').strip()[:200], admin_email=admin.get('email', ''))
     return {"message": "Credits added successfully"}
 
 @app.delete("/api/admin/users/{user_id}/credits")
 async def deduct_user_credits(user_id: int, body: CreditDeduct, admin: dict = Depends(get_current_admin)):
-    success = await db.remove_credits(user_id, body.amount)
-    if not success: raise HTTPException(500, "Error deducting credits")
-    await db.log_credit_change(user_id, -body.amount, reason=body.reason or 'Deducción admin', admin_email=admin.get('email', ''))
-    return {"message": "Credits deducted"}
+    if body.amount is None or body.amount <= 0:
+        raise HTTPException(400, "La cantidad debe ser un número positivo")
+    if body.amount > MAX_CREDIT_GRANT:
+        raise HTTPException(400, f"La cantidad máxima por operación es {MAX_CREDIT_GRANT}")
+    _prohibir_autobeneficio(user_id, admin, "descontarse créditos")
+    before = await db.get_user_by_id(user_id)
+    if not before:
+        raise HTTPException(404, "Usuario no encontrado")
+    saldo_final = await db.remove_credits(user_id, body.amount)
+    if saldo_final is None:
+        raise HTTPException(400, "No se pudieron descontar los créditos")
+    # Se registra el cambio EFECTIVO: antes se anotaba -amount aunque el saldo
+    # solo bajara hasta 0, dejando un credit_log que no cuadra con el saldo.
+    efectivo = min(int(before.get('credits') or 0), body.amount)
+    await db.log_credit_change(user_id, -efectivo, reason=(body.reason or 'Deducción admin').strip()[:200], admin_email=admin.get('email', ''))
+    return {"message": "Credits deducted", "credits": saldo_final}
 
 @app.get("/api/admin/users/{user_id}/detail")
 async def get_user_detail(user_id: int, admin: dict = Depends(get_current_admin)):
@@ -1036,9 +1142,17 @@ async def account_login_save(body: AccountLoginSave, admin: dict = Depends(get_c
 
 @app.post("/api/admin/users/{user_id}/unlimited")
 async def admin_grant_unlimited(user_id: int, body: dict, admin: dict = Depends(get_current_admin)):
-    """Admin: otorga acceso ilimitado por N días a un usuario."""
+    """Admin: otorga acceso ilimitado por N días a un usuario (1 <= N <= 3650)."""
     try:
         days = int(body.get('days', 1))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "Días debe ser un número válido")
+    if days <= 0 or days > MAX_UNLIMITED_DAYS:
+        raise HTTPException(400, f"Los días deben estar entre 1 y {MAX_UNLIMITED_DAYS}")
+    _prohibir_autobeneficio(user_id, admin, "activarse el plan ilimitado")
+    if not await db.get_user_by_id(user_id):
+        raise HTTPException(404, "Usuario no encontrado")
+    try:
         ok = await db.grant_unlimited_access(user_id, days)
         if not ok: raise HTTPException(500, "Error al otorgar acceso")
         
@@ -1046,8 +1160,8 @@ async def admin_grant_unlimited(user_id: int, body: dict, admin: dict = Depends(
         await db.log_credit_change(user_id, 0, f"Acceso ilimitado otorgado por {days} días", admin['email'])
         
         return {"ok": True}
-    except ValueError:
-        raise HTTPException(400, "Días debe ser un número válido")
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error grant_unlimited: {e}")
         raise internal_server_error()
@@ -1199,10 +1313,15 @@ async def get_all_promos(admin: dict = Depends(get_current_admin)):
 
 @app.post("/api/admin/promos/{req_id}/status")
 async def update_promo_status(req_id: int, body: PromoStatusUpdate, admin: dict = Depends(get_current_admin)):
+    if body.status not in ('approved', 'rejected'):
+        raise HTTPException(400, "Estado inválido")
+    # `update_promo_request_status` solo devuelve el user_id cuando la fila
+    # cambia de verdad: antes, volver a pulsar "Aprobar" sobre una solicitud ya
+    # aprobada regalaba otros 5 días ilimitados cada vez.
     user_id = await db.update_promo_request_status(req_id, body.status, admin['id'])
-    if not user_id: raise HTTPException(500, "Error al actualizar estado")
+    if not user_id: raise HTTPException(409, "La solicitud no existe o ya fue procesada")
     
-    if user_id and body.status == 'approved':
+    if body.status == 'approved':
         await db.grant_unlimited_access(user_id, 5)
         await db.log_credit_change(user_id, 0, "Bono 5 días ilimitados por Promo TikTok", admin.get('email', 'admin'))
 
@@ -1225,7 +1344,7 @@ async def generate_c4_blue_api(request: Request, dni_data: dict = Body(...), use
     dni = dni_data.get("dni")
     if not dni: raise HTTPException(status_code=400, detail="DNI requerido")
     check_banned_dni(dni)
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
     
     try:
         user_id = user['id']
@@ -1254,7 +1373,7 @@ async def generate_c4_inscripcion_api(request: Request, dni_data: dict = Body(..
     dni = dni_data.get("dni")
     if not dni: raise HTTPException(status_code=400, detail="DNI requerido")
     check_banned_dni(dni)
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
     
     try:
         if await db.try_give_daily_credit(user['id']):
@@ -1288,7 +1407,7 @@ async def generate_dnie_api(request: Request, dni_data: dict = Body(...), user: 
     dni = dni_data.get("dni")
     if not dni: raise HTTPException(status_code=400, detail="DNI requerido")
     check_banned_dni(dni)
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
     
     try:
         user_id = user['id']
@@ -1317,7 +1436,7 @@ async def generate_dni_azul_api(request: Request, dni_data: dict = Body(...), us
     dni = dni_data.get("dni")
     if not dni: raise HTTPException(status_code=400, detail="DNI requerido")
     check_banned_dni(dni)
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
     
     try:
         user_id = user['id']
@@ -1345,7 +1464,7 @@ async def generate_dni_amarillo_api(request: Request, dni_data: dict = Body(...)
     dni = dni_data.get("dni")
     if not dni: raise HTTPException(status_code=400, detail="DNI requerido")
     check_banned_dni(dni)
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
     
     try:
         user_id = user['id']
@@ -1424,15 +1543,23 @@ class CreditCostUpdate(BaseModel):
     cost: int
 
 @app.put("/api/admin/credits/costs/{option_id}")
-async def set_credit_cost(option_id: str, body: CreditCostUpdate, Authorization: Optional[str] = Header(None)):
+async def set_credit_cost(option_id: str, body: CreditCostUpdate, admin: dict = Depends(get_current_admin)):
     """Admin-only: update the credit cost for an option."""
-    if not Authorization: raise HTTPException(401, "Token requerido")
-    token = Authorization.replace("Bearer ", "")
-    user = await get_current_user(token)
-    if not user or user.get('role') != 'admin':
+    # Antes los permisos se comprobaban leyendo la cabecera a mano: funcionaba,
+    # pero saltaba la dependencia común (baneos, 401 homogéneo) y duplicaba
+    # la lógica de autorización en cada ruta.
+    if not admin or admin.get('role') != 'admin':
         raise HTTPException(403, "Solo administradores pueden cambiar los costos")
     if body.cost < 0:
         raise HTTPException(400, "El costo no puede ser negativo")
+    # Tope: un coste gigante bloquea todas las consultas de pago (el bono
+    # diario nunca alcanzaría) y uno 0 hace todas las consultas gratis.
+    if body.cost > MAX_CREDIT_GRANT:
+        raise HTTPException(400, f"El costo máximo es {MAX_CREDIT_GRANT}")
+    # El bono diario también se acota: es la vía por la que un usuario recibe
+    # créditos gratis sin compra.
+    if option_id == 'daily_reward' and body.cost > MAX_DAILY_REWARD:
+        raise HTTPException(400, f"El bono diario no puede superar {MAX_DAILY_REWARD} créditos")
     ok = await db.set_credit_cost(option_id, body.cost)
     if not ok:
         raise HTTPException(404, f"Opción '{option_id}' no encontrada")
@@ -1566,7 +1693,7 @@ async def search_delitos_api(request: Request, data: dict = Body(...), user: dic
     query_type = data.get("type")  # 'dni' | 'placa' | 'antper' | 'medidas'
     if not target or query_type not in ['dni', 'placa', 'antper', 'medidas', 'requisitorias']:
         raise HTTPException(status_code=400, detail="Target (dni/placa) y tipo requeridos")
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
 
     # El resto de consultas por DNI pasan el filtro de DNI bloqueados.
     # 'medidas' también, porque es una consulta por documento.
@@ -1687,7 +1814,7 @@ async def search_facial_api(
             logger.error(f"Error deleting temp image: {e}")
 
         # Descontar créditos
-        client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+        client_ip = ip_del_cliente(request)
         await db.deduct_credits(user_id, cost)
         await api_log_search(request, user_id, 'busqueda_facial', 'busqueda_facial')
         
@@ -1719,7 +1846,7 @@ async def get_familiares_texto(request: Request, body: DniRequest, Authorization
     token = Authorization.replace("Bearer ", "")
     user = await get_current_user(token)
     if not user: raise HTTPException(401, "Usuario inválido")
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
 
     user_id = user['id']
     cost = await db.get_cost_for_option('familiares_texto')
@@ -1761,7 +1888,7 @@ async def get_familiares_arbol_visual(request: Request, body: DniRequest, Author
     token = Authorization.replace("Bearer ", "")
     user = await get_current_user(token)
     if not user: raise HTTPException(401, "Usuario inválido")
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
 
     user_id = user['id']
     cost = await db.get_cost_for_option('familiares_arbol_visual')
@@ -1808,7 +1935,7 @@ async def get_numeros_por_dni(request: Request, body: DniRequest, Authorization:
     token = Authorization.replace("Bearer ", "")
     user = await get_current_user(token)
     if not user: raise HTTPException(401, "Usuario inválido")
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
 
     user_id = user['id']
     cost = await db.get_cost_for_option('numeros_dni')
@@ -1907,7 +2034,7 @@ async def get_info_linea(request: Request, body: PhoneRequest, Authorization: Op
     token = Authorization.replace("Bearer ", "")
     user = await get_current_user(token)
     if not user: raise HTTPException(401, "Usuario inválido")
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
 
     user_id = user['id']
     cost = await db.get_cost_for_option('info_linea')
@@ -1953,7 +2080,7 @@ async def get_verificador_operadora(request: Request, body: PhoneRequest, Author
     token = Authorization.replace("Bearer ", "")
     user = await get_current_user(token)
     if not user: raise HTTPException(401, "Usuario inválido")
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
 
     phone = body.phone
     if not phone or len(phone) != 9 or not phone.isdigit():
@@ -1987,7 +2114,7 @@ async def get_titular_numero(request: Request, body: PhoneRequest, Authorization
     token = Authorization.replace("Bearer ", "")
     user = await get_current_user(token)
     if not user: raise HTTPException(401, "Usuario inválido")
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
 
     user_id = user['id']
     cost = await db.get_cost_for_option('titular_numero')
@@ -2249,6 +2376,19 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
 
     if not nombres: raise HTTPException(400, "Nombre requerido")
 
+    # Validación de servidor: el nombre viaja al comando del bot (`/nmdb
+    # NOM|AP1|AP2`) y antes se usaba también como nombre de archivo. Un `|`
+    # añadía campos al comando y un `../` permitía escribir fuera de
+    # static/files. Se exige un nombre "de persona" y se acota la longitud.
+    for _parte in (nombres, ap_paterno, ap_materno):
+        if _parte and not _RE_NOMBRE_PERSONA.match(" ".join(_parte.split())):
+            raise HTTPException(400, detail=(
+                "El nombre sólo puede contener letras y espacios. "
+                "Ejemplo: JUAN PEREZ GARCIA."
+            ))
+    if len(nombres) + len(ap_paterno) + len(ap_materno) > 120:
+        raise HTTPException(400, detail="El nombre es demasiado largo.")
+
     # Bloqueo por nombre: ciertas personas no se pueden buscar.
     check_banned_nombre(nombres, ap_paterno, ap_materno)
     
@@ -2313,6 +2453,26 @@ async def create_purchase(
     plan = await db.get_credit_package_by_key(plan_key)
     if not plan or not plan.get('is_active'):
         raise HTTPException(400, "Plan inválido o inactivo")
+
+    # Validación de servidor del paquete: un paquete ilimitado sin días
+    # positivos (o con créditos absurdos) no puede entrar como pendiente y
+    # luego aprobarse. Sin esto, unlimited_days=0/-30 quedaba registrado y la
+    # aprobación convertía al usuario en "Premium permanente".
+    if plan.get('is_premium'):
+        dias = plan.get('unlimited_days')
+        try:
+            dias = int(dias) if dias is not None else 0
+        except (TypeError, ValueError):
+            dias = 0
+        if dias <= 0 or dias > MAX_UNLIMITED_DAYS:
+            raise HTTPException(400, "El paquete ilimitado no tiene una duración válida. Contacta a soporte.")
+    else:
+        try:
+            creditos_paquete = int(plan.get('credits') or 0)
+        except (TypeError, ValueError):
+            creditos_paquete = 0
+        if creditos_paquete <= 0 or creditos_paquete > MAX_CREDIT_GRANT:
+            raise HTTPException(400, "El paquete no tiene una cantidad de créditos válida. Contacta a soporte.")
 
     # El comprobante se guarda en Postgres, no en disco ni en un host
     # público. Render borra el disco entre despliegues y los recibos
@@ -2565,6 +2725,10 @@ async def approve_purchase(purchase_id: int, admin: dict = Depends(get_current_a
             raise HTTPException(404, msg)
         if "ya fue procesada" in msg.lower():
             raise HTTPException(409, "Esta solicitud ya fue aprobada o rechazada. Actualiza la lista.")
+        if msg.startswith(("Días ilimitados inválidos", "El paquete", "El saldo del usuario")):
+            # Datos del paquete incoherentes: no es un fallo del servidor, es
+            # una solicitud que no se puede aprobar tal cual.
+            raise HTTPException(422, msg)
         raise HTTPException(500, msg)
 
     # El aviso de aprobación es informativo: si el proveedor falla, la compra
@@ -2662,6 +2826,21 @@ class CreditPackageUpdateBody(BaseModel):
 @app.put("/api/admin/credit-packages/{package_id}")
 async def update_credit_package_info(package_id: int, body: CreditPackageUpdateBody, admin: dict = Depends(get_current_admin)):
     """Admin: actualiza la información o estado de un paquete de créditos."""
+    # Validación de servidor: los valores llegan del panel, pero el servidor no
+    # puede confiar en que el panel los valide. Antes se aceptaba price=0,
+    # credits negativos, unlimited_days=0 o importes negativos, y esos valores
+    # alimentaban la creación de compras (y su aprobación) sin más filtro.
+    if not (body.name or '').strip():
+        raise HTTPException(400, "El nombre del paquete es obligatorio")
+    if body.price_soles is None or body.price_soles < 0:
+        raise HTTPException(400, "El precio no puede ser negativo")
+    if body.credits is None or body.credits < 0 or body.credits > MAX_CREDIT_GRANT:
+        raise HTTPException(400, f"Los créditos deben estar entre 0 y {MAX_CREDIT_GRANT}")
+    if body.is_premium:
+        if body.unlimited_days is None or body.unlimited_days <= 0 or body.unlimited_days > MAX_UNLIMITED_DAYS:
+            raise HTTPException(400, f"Un paquete ilimitado necesita entre 1 y {MAX_UNLIMITED_DAYS} días")
+    elif body.is_active and body.credits <= 0:
+        raise HTTPException(400, "Un paquete activo debe acreditar créditos")
     ok = await db.update_credit_package(
         package_id, 
         body.name, 
@@ -2682,7 +2861,7 @@ async def generate_record_api(request: Request, body_data: dict = Body(...), use
     target = body_data.get("target")
     if not target: raise HTTPException(status_code=400, detail="Placa/DNI requerido")
     check_banned_dni(target)
-    client_ip = request.headers.get('X-Forwarded-For', request.client.host if request.client else '').split(',')[0].strip()
+    client_ip = ip_del_cliente(request)
     
     try:
         user_id = user['id']
@@ -4119,28 +4298,18 @@ async def get_banners():
     return banners
 
 @app.get("/api/admin/banners")
-async def get_admin_banners(Authorization: Optional[str] = Header(None)):
-    if not Authorization: raise HTTPException(401, "Token requerido")
-    token = Authorization.replace("Bearer ", "")
-    user = await get_current_user(token)
-    if not user or user.get("role") != "admin": raise HTTPException(403, "Acceso denegado")
-    
+async def get_admin_banners(admin: dict = Depends(get_current_admin)):
     banners = await db.get_all_banners()
     return banners
 
 @app.post("/api/admin/banners")
 async def create_banner(
-    Authorization: Optional[str] = Header(None),
+    admin: dict = Depends(get_current_admin),
     title: str = Form(""),
     target_url: str = Form(""),
     image_desktop: UploadFile = File(...),
     image_mobile: UploadFile = File(...)
 ):
-    if not Authorization: raise HTTPException(401, "Token requerido")
-    token = Authorization.replace("Bearer ", "")
-    user = await get_current_user(token)
-    if not user or user.get("role") != "admin": raise HTTPException(403, "Acceso denegado")
-    
     async def subir_a_imgbb(contenido: bytes, nombre: str) -> str | None:
         """Sube un archivo a ImgBB y devuelve la URL, o None si falla."""
         clave = os.getenv("IMGBB_API_KEY")
@@ -4223,13 +4392,8 @@ async def create_banner(
 async def update_banner(
     banner_id: int,
     request: Request,
-    Authorization: Optional[str] = Header(None)
+    admin: dict = Depends(get_current_admin),
 ):
-    if not Authorization: raise HTTPException(401, "Token requerido")
-    token = Authorization.replace("Bearer ", "")
-    user = await get_current_user(token)
-    if not user or user.get("role") != "admin": raise HTTPException(403, "Acceso denegado")
-    
     body = await request.json()
     is_active = body.get("is_active")
     display_order = body.get("display_order")
@@ -4242,13 +4406,8 @@ async def update_banner(
 @app.delete("/api/admin/banners/{banner_id}")
 async def delete_banner(
     banner_id: int,
-    Authorization: Optional[str] = Header(None)
+    admin: dict = Depends(get_current_admin),
 ):
-    if not Authorization: raise HTTPException(401, "Token requerido")
-    token = Authorization.replace("Bearer ", "")
-    user = await get_current_user(token)
-    if not user or user.get("role") != "admin": raise HTTPException(403, "Acceso denegado")
-    
     success = await db.delete_banner(banner_id)
     if not success:
         raise HTTPException(500, "Error eliminando el banner")
@@ -4262,7 +4421,7 @@ import email_campaign  # noqa: E402
 
 
 @app.post("/api/admin/email/campaign/start")
-async def start_email_campaign(request: Request, user: dict = Depends(get_current_user)):
+async def start_email_campaign(request: Request, admin: dict = Depends(get_current_admin)):
     """
     Arranca o reanuda una campaña.
 
@@ -4271,8 +4430,6 @@ async def start_email_campaign(request: Request, user: dict = Depends(get_curren
           "segmento": "todos"|"con_creditos"|"premium"|"sin_creditos",
           "pausa": 1.0, "campana": "nombre_opcional" }
     """
-    if not user or user.get("role") != "admin":
-        raise HTTPException(403, "Acceso denegado")
     try:
         body = await request.json()
     except Exception:
@@ -4286,10 +4443,8 @@ async def start_email_campaign(request: Request, user: dict = Depends(get_curren
 
 
 @app.post("/api/admin/email/campaign/test")
-async def test_email_campaign(request: Request, user: dict = Depends(get_current_user)):
+async def test_email_campaign(request: Request, admin: dict = Depends(get_current_admin)):
     """Envía un correo de prueba (uno solo) con la plantilla elegida."""
-    if not user or user.get("role") != "admin":
-        raise HTTPException(403, "Acceso denegado")
     try:
         body = await request.json()
     except Exception:
@@ -4305,14 +4460,10 @@ async def test_email_campaign(request: Request, user: dict = Depends(get_current
 
 
 @app.get("/api/admin/email/campaign/status")
-async def email_campaign_status(user: dict = Depends(get_current_user)):
-    if not user or user.get("role") != "admin":
-        raise HTTPException(403, "Acceso denegado")
+async def email_campaign_status(admin: dict = Depends(get_current_admin)):
     return email_campaign.estado_actual()
 
 
 @app.post("/api/admin/email/campaign/stop")
-async def stop_email_campaign(user: dict = Depends(get_current_user)):
-    if not user or user.get("role") != "admin":
-        raise HTTPException(403, "Acceso denegado")
+async def stop_email_campaign(admin: dict = Depends(get_current_admin)):
     return await email_campaign.detener()

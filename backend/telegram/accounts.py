@@ -256,26 +256,12 @@ class AccountManager:
         ids = self._sorted_ids((ROLE_PREMIUM, ROLE_BOTH))
         return self._clients[ids[0]] if ids else None
 
-    def pick_free(self) -> TelegramClient | None:
-        """
-        Reparte las consultas gratis entre las cuentas disponibles.
-
-        Round-robin en vez de `random.choice`: con dos cuentas y una caída,
-        el azar mandaba la mitad del tráfico a la cuenta muerta. Con rotación
-        y prioridad, la cuenta buena absorbe todo si la otra falla.
-        """
-        clients = self.free_clients()
-        if not clients:
-            return None
-        self._rr = (self._rr + 1) % len(clients)
-        return clients[self._rr]
-
-    def free_clients_or(self, fallback: TelegramClient | None) -> list[TelegramClient]:
-        """Lista para los bots gratis; si no hay cuentas configuradas, usa el fallback."""
-        clients = self.free_clients()
-        if clients:
-            return clients
-        return [fallback] if fallback else []
+    def label_of(self, client: TelegramClient | None) -> str | None:
+        """Nombre de la cuenta a la que pertenece un cliente (para logs)."""
+        for account_id, c in self._clients.items():
+            if c is client:
+                return self._meta[account_id]["label"]
+        return None
 
     def status(self) -> list[dict[str, Any]]:
         """Estado de las cuentas en memoria (sin session_string)."""

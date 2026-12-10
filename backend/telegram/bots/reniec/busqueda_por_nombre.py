@@ -1,11 +1,25 @@
 from __future__ import annotations
 import asyncio
+import hashlib
 import re
+import time
 from pathlib import Path
 from telegram.guards import check_antispam
 from config.bots import FREE_BOTS
 
 _WAIT_KWS = ["procesando", "wait", "recopilando", "buscando", "cargando", "analizando", "espere", "moment"]
+
+# Un nombre sólo puede tener letras (con acentos/ñ), espacios, guion y apóstrofo.
+# Nada de `|` (separa campos del comando del bot), `/`, `\` ni `..`.
+_RE_PARTE_NOMBRE = re.compile(r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ' .\-]{1,60}$")
+
+
+def _limpiar_parte(valor: str) -> str:
+    """Devuelve la parte del nombre saneada o "" si no es un nombre válido."""
+    texto = " ".join((valor or "").split())
+    if texto and _RE_PARTE_NOMBRE.match(texto):
+        return texto
+    return ""
 
 def _parse_sirius_re(text: str) -> list[dict]:
     """Parser de resultados de búsqueda por nombre."""
@@ -60,9 +74,18 @@ async def busqueda_por_nombre(
     if not clients:
         raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
 
-    n = nombres.strip().replace(" ", ",")
-    p = paterno.strip().replace(" ", "+")
-    m = materno.strip().replace(" ", "+")
+    # Los nombres llegan del usuario: si se interpolan tal cual, un `|` añade
+    # campos al comando del bot y un `../` se propaga al nombre del fichero
+    # descargado (ver clean_name más abajo). Se limpian aquí y también en la
+    # API; el nombre del archivo pasa a ser un hash.
+    n = _limpiar_parte(nombres)
+    p = _limpiar_parte(paterno)
+    m = _limpiar_parte(materno)
+    if not n:
+        raise Exception("INVALID_FORMAT: El nombre no es válido.")
+    n = n.replace(" ", ",")
+    p = p.replace(" ", "+")
+    m = m.replace(" ", "+")
     query = f"/nmdb {n}|{p}|{m}"
 
     last_error = None
@@ -122,10 +145,17 @@ async def busqueda_por_nombre(
                     if msg.document:
                         files_dir = static_base_dir / "files"
                         files_dir.mkdir(parents=True, exist_ok=True)
-                        clean_name = f"NM-{n}-{p}.txt".replace("+", "_")
-                        abs_path = files_dir / clean_name
+                        # Nombre no adivinable: el resultado contiene datos
+                        # personales y /api/files se sirve sin autenticación,
+                        # así que un nombre predecible (NM-NOMBRE-APELLIDO.txt)
+                        # permitía descargar la búsqueda de otra persona.
+                        huella = hashlib.sha256(
+                            f"{n}|{p}|{m}|{time.time_ns()}".encode("utf-8")
+                        ).hexdigest()[:32]
+                        clean_name = f"NM-{huella}.txt"
+                        abs_path = files_dir / Path(clean_name).name
                         await msg.download_media(file=abs_path)
-                        file_path_rel = f"files/{clean_name}"
+                        file_path_rel = f"files/{abs_path.name}"
 
                     if text:
                         mc = re.search(r"RESULTADOS[^\d]+(\d+)", text, re.IGNORECASE)
