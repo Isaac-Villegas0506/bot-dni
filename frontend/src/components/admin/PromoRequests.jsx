@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getApiUrl } from '../../utils/api';
 import { ERRORES_RED } from '../../utils/mensajes';
+import OtpPrompt from './OtpPrompt';
 
 export default function PromoRequests() {
     const [requests, setRequests] = useState([]);
@@ -12,6 +13,7 @@ export default function PromoRequests() {
     
     // Modal state
     const [confirmModal, setConfirmModal] = useState({ isOpen: false, reqId: null, status: null });
+    const [pidiendoOtp, setPidiendoOtp] = useState(false);
 
     useEffect(() => {
         fetchRequests();
@@ -33,9 +35,8 @@ export default function PromoRequests() {
         }
     };
 
-    const executeUpdateStatus = async () => {
+    const executeUpdateStatus = async (codigo) => {
         const { reqId, status } = confirmModal;
-        setConfirmModal({ isOpen: false, reqId: null, status: null });
         setUpdating(reqId);
         try {
             const token = localStorage.getItem('token');
@@ -45,20 +46,45 @@ export default function PromoRequests() {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${token}`
                 },
-                body: JSON.stringify({ status })
+                body: JSON.stringify({ status, otp: codigo })
             });
             const data = await res.json();
             if (res.ok) {
+                setConfirmModal({ isOpen: false, reqId: null, status: null });
                 toast.success(data.message || 'Estado actualizado');
                 fetchRequests();
-            } else {
-                toast.error(data.detail || 'Error al actualizar');
+                return { ok: true };
             }
+            // 401/429: se deja el modal abierto para reintentar el código.
+            if (res.status === 401 || res.status === 428 || res.status === 429) {
+                return { error: data.detail || 'Código inválido.' };
+            }
+            setConfirmModal({ isOpen: false, reqId: null, status: null });
+            toast.error(data.detail || 'Error al actualizar');
+            return { error: data.detail || 'Error al actualizar' };
         } catch {
+            setConfirmModal({ isOpen: false, reqId: null, status: null });
             toast.error(ERRORES_RED.sinConexion);
+            return { error: ERRORES_RED.sinConexion };
         } finally {
             setUpdating(null);
         }
+    };
+
+    // Aprobar una promo otorga 5 días ilimitados: exige el código OTP.
+    // Rechazar no entrega nada, así que se confirma con el modal de siempre.
+    const confirmarAccion = () => {
+        if (confirmModal.status === 'approved') {
+            setPidiendoOtp(true);
+            return;
+        }
+        executeUpdateStatus(undefined);
+    };
+
+    const confirmarConCodigo = async (codigo) => {
+        const res = await executeUpdateStatus(codigo);
+        if (res?.ok) setPidiendoOtp(false);
+        return res;
     };
 
     const filteredRequests = requests.filter(r => r.status === activeTab);
@@ -202,7 +228,7 @@ export default function PromoRequests() {
                                     Cancelar
                                 </button>
                                 <button
-                                    onClick={executeUpdateStatus}
+                                    onClick={confirmarAccion}
                                     className={`flex-1 px-4 py-2.5 rounded-xl font-bold text-white shadow-md transition active:scale-95 ${
                                         confirmModal.status === 'approved' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-red-600 hover:bg-red-700'
                                     }`}
@@ -214,6 +240,16 @@ export default function PromoRequests() {
                     </div>
                 )}
             </AnimatePresence>
+
+            <OtpPrompt
+                abierto={pidiendoOtp}
+                titulo="Aprobar esta promo otorga 5 días ilimitados. Confirma con tu código."
+                onCancelar={() => {
+                    setPidiendoOtp(false);
+                    setConfirmModal({ isOpen: false, reqId: null, status: null });
+                }}
+                onVerificar={confirmarConCodigo}
+            />
         </div>
     );
 }

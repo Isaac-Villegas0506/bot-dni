@@ -5,6 +5,7 @@ import { formatLimaDate, formatLimaTime } from './utils';
 import ConfirmationModal from './ConfirmationModal';
 import { getApiUrl } from '../../utils/api';
 import { ERRORES_RED } from '../../utils/mensajes';
+import OtpPrompt from './OtpPrompt';
 
 const HIST_CATEGORIES_PANEL = [
     { id: null, label: 'Todos', icon: 'apps' },
@@ -98,8 +99,10 @@ function ManageCreditsModal({ user, onClose, onUpdate }) {
     const [reason, setReason] = useState('');
     const [days, setDays] = useState(1);
     const [saving, setSaving] = useState(false);
+    // Operación pendiente de confirmar con el código OTP.
+    const [pendiente, setPendiente] = useState(null);
 
-    const handleAction = async (type) => {
+    const handleAction = async (type, codigo) => {
         setSaving(true);
         const token = localStorage.getItem('token');
         try {
@@ -107,27 +110,56 @@ function ManageCreditsModal({ user, onClose, onUpdate }) {
             if (type === 'add_credits') {
                 url = `/api/admin/users/${user.id}/credits`;
                 method = 'POST';
-                body = { amount: parseInt(amount) };
+                body = { amount: parseInt(amount), otp: codigo };
             } else if (type === 'remove_credits') {
                 url = `/api/admin/users/${user.id}/credits`;
                 method = 'DELETE';
-                body = { amount: parseInt(amount), reason: reason || 'Deducción admin' };
+                body = { amount: parseInt(amount), reason: reason || 'Deducción admin', otp: codigo };
             } else if (type === 'grant_unlimited') {
                 url = `/api/admin/users/${user.id}/unlimited`;
                 method = 'POST';
-                body = { days: parseInt(days) };
+                body = { days: parseInt(days), otp: codigo };
             } else if (type === 'revoke_unlimited') {
                 url = `/api/admin/users/${user.id}/unlimited/revoke`;
                 method = 'POST';
+                // Este endpoint recibe el código por query string.
+                url = `${url}?otp=${encodeURIComponent(codigo || '')}`;
             }
-            const res = await fetch(url, {
+            const res = await fetch(getApiUrl(url), {
                 method,
                 headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: body ? JSON.stringify(body) : undefined
+                body: method !== 'GET' && body ? JSON.stringify(body) : undefined
             });
-            if (res.ok) { onUpdate(); onClose(); }
-            else { const data = await res.json(); alert(data.detail || 'No pudimos guardar los cambios. Intenta nuevamente.'); }
-        } catch { alert('No pudimos conectar con el servidor. Revisa tu conexión e intenta nuevamente.'); } finally { setSaving(false); }
+            if (res.ok) { onUpdate(); onClose(); return { ok: true }; }
+            const data = await res.json().catch(() => ({}));
+            // 428 = OTP sin configurar, 429 = bloqueado, 401 = código inválido.
+            if (res.status === 428) {
+                return { error: data.detail || 'Configura el segundo factor en la pestaña Seguridad.' };
+            }
+            if (res.status === 429) {
+                return { error: data.detail || 'Demasiados intentos. Espera unos minutos.' };
+            }
+            return { error: data.detail || 'No pudimos guardar los cambios. Intenta nuevamente.' };
+        } catch {
+            return { error: 'No pudimos conectar con el servidor. Revisa tu conexión e intenta nuevamente.' };
+        } finally { setSaving(false); }
+    };
+
+    // Toda operación sobre créditos o membresía pide el código antes de
+    // ejecutarse: el backend lo exige igualmente, esto solo evita el viaje.
+    const pedirCodigo = (type) => setPendiente(type);
+
+    const confirmarConCodigo = async (codigo) => {
+        const res = await handleAction(pendiente, codigo);
+        if (res?.ok) setPendiente(null);
+        return res;
+    };
+
+    const TITULOS_PENDIENTE = {
+        add_credits: `Añadir ${amount} créditos a ${user.email || 'este usuario'}`,
+        remove_credits: `Quitar ${amount} créditos a ${user.email || 'este usuario'}`,
+        grant_unlimited: `Dar acceso ilimitado por ${days} días`,
+        revoke_unlimited: 'Quitar el acceso ilimitado',
     };
 
     return (
@@ -161,8 +193,8 @@ function ManageCreditsModal({ user, onClose, onUpdate }) {
                                 <input type="text" placeholder="Ej: Recarga manual..." value={reason} onChange={e => setReason(e.target.value)} className="w-full px-4 py-3 bg-slate-50 dark:bg-slate-800 border-none rounded-xl text-sm dark:text-white" />
                             </div>
                             <div className="grid grid-cols-2 gap-3 pt-2">
-                                <button onClick={() => handleAction('remove_credits')} disabled={saving} className="py-3 rounded-xl font-bold text-sm bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400">Quitar</button>
-                                <button onClick={() => handleAction('add_credits')} disabled={saving} className="py-3 rounded-xl font-bold text-sm bg-slate-900 text-white shadow-lg shadow-slate-900/10">Añadir</button>
+                                <button onClick={() => pedirCodigo('remove_credits')} disabled={saving} className="py-3 rounded-xl font-bold text-sm bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400">Quitar</button>
+                                <button onClick={() => pedirCodigo('add_credits')} disabled={saving} className="py-3 rounded-xl font-bold text-sm bg-slate-900 text-white shadow-lg shadow-slate-900/10">Añadir</button>
                             </div>
                         </div>
                     ) : (
@@ -185,13 +217,20 @@ function ManageCreditsModal({ user, onClose, onUpdate }) {
                                 </div>
                             </div>
                             <div className="grid grid-cols-2 gap-3 pt-2">
-                                <button onClick={() => handleAction('revoke_unlimited')} disabled={saving || !user.is_premium} className="py-3 rounded-xl font-bold text-sm bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 disabled:opacity-30">Quitar Acceso</button>
-                                <button onClick={() => handleAction('grant_unlimited')} disabled={saving} className="py-3 rounded-xl font-bold text-sm bg-indigo-600 text-white shadow-lg shadow-indigo-500/30">Dar Acceso</button>
+                                <button onClick={() => pedirCodigo('revoke_unlimited')} disabled={saving || !user.is_premium} className="py-3 rounded-xl font-bold text-sm bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 disabled:opacity-30">Quitar Acceso</button>
+                                <button onClick={() => pedirCodigo('grant_unlimited')} disabled={saving} className="py-3 rounded-xl font-bold text-sm bg-indigo-600 text-white shadow-lg shadow-indigo-500/30">Dar Acceso</button>
                             </div>
                         </div>
                     )}
                 </div>
             </motion.div>
+            <OtpPrompt
+                abierto={Boolean(pendiente)}
+                titulo={TITULOS_PENDIENTE[pendiente] || 'Confirma la operación'}
+                detalle="Por seguridad, mover créditos o membresías exige tu código de 6 dígitos."
+                onCancelar={() => setPendiente(null)}
+                onVerificar={confirmarConCodigo}
+            />
         </div>
     );
 }

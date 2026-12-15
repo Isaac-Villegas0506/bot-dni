@@ -24,12 +24,25 @@ export function AuthProvider({ children }) {
     const pendingActionRef = useRef(null);
 
     const logout = useCallback((options = {}) => {
+        // El servidor es la autoridad: se revoca el token ANTES (o además) de
+        // borrarlo del navegador. Si la red falla, la sesión local se cierra
+        // igualmente; el token caducará solo y el backend lo rechazará si se
+        // revocó por otra vía ("cerrar todas las sesiones").
+        const actual = localStorage.getItem('token');
+        if (actual) {
+            fetch(getApiUrl('/api/auth/logout'), {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${actual}` },
+                // `keepalive` permite completar la petición al navegar fuera.
+                keepalive: true,
+            }).catch(() => { /* sin red: se limpia local igualmente */ });
+        }
         setUser(null);
         setIsLoggedIn(false);
         setToken(null);
         localStorage.removeItem('token');
         localStorage.removeItem('user');
- if (options.redirect !== false) navigate('/');
+        if (options.redirect !== false) navigate('/');
     }, [navigate]);
 
     // On mount: validate stored token

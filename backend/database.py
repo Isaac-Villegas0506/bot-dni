@@ -8,6 +8,10 @@ from datetime import datetime, timedelta
 import pytz
 from time_utils import iso, iso_lista
 
+# Cifrado de los secretos que viven en la tabla (Telegram, etc.). Import
+# perezoso desde un módulo que no importa `database`, así que no hay ciclo.
+from security import secrets as security_secrets
+
 # Configuración de zona horaria
 LIMA_TZ = pytz.timezone('America/Lima')
 
@@ -603,6 +607,96 @@ class Database:
             )
             """)
 
+            # ── Seguridad administrativa ──────────────────────────────────
+            # Bitácora inmutable: sólo INSERT. No hay UPDATE ni DELETE en el
+            # código, así que ni el propietario puede reescribirla desde la app.
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS admin_audit_log (
+                id BIGSERIAL PRIMARY KEY,
+                actor_user_id INT NULL,
+                actor_email VARCHAR(255),
+                accion VARCHAR(64) NOT NULL,
+                resultado VARCHAR(32) NOT NULL,
+                objetivo_user_id INT NULL,
+                objetivo_email VARCHAR(255),
+                detalle JSONB,
+                ip VARCHAR(64),
+                user_agent TEXT,
+                request_id VARCHAR(64),
+                creado_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """)
+            cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_admin_audit_accion
+                ON admin_audit_log (accion, creado_at DESC)
+            """)
+            cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_admin_audit_actor
+                ON admin_audit_log (actor_email, creado_at DESC)
+            """)
+
+            # Sesiones revocables: una fila por token emitido (jti).
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS admin_sessions (
+                id BIGSERIAL PRIMARY KEY,
+                jti VARCHAR(64) NOT NULL UNIQUE,
+                user_id INT NOT NULL,
+                email VARCHAR(255) NOT NULL,
+                creada_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                expira_at TIMESTAMPTZ NOT NULL,
+                ip VARCHAR(64),
+                user_agent TEXT,
+                es_admin BOOLEAN NOT NULL DEFAULT FALSE,
+                ultima_vez TIMESTAMPTZ,
+                revocada_at TIMESTAMPTZ NULL,
+                revocada_por VARCHAR(255) NULL,
+                motivo VARCHAR(120) NULL
+            )
+            """)
+            cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_admin_sessions_user
+                ON admin_sessions (user_id, revocada_at)
+            """)
+
+            # Corte de tokens por correo: invalida lo emitido antes de un
+            # instante, incluso tokens que nunca llegaron a anotarse. `corte`
+            # es epoch en segundos (doble precisión), tal como lo leen y
+            # escriben las consultas.
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS token_cutoffs (
+                email VARCHAR(255) PRIMARY KEY,
+                corte DOUBLE PRECISION NOT NULL,
+                actualizado_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """)
+
+            # Secreto TOTP cifrado por administrador.
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS admin_totp (
+                user_id INT PRIMARY KEY,
+                secret_cifrado TEXT NOT NULL,
+                activo BOOLEAN NOT NULL DEFAULT FALSE,
+                ultimo_paso BIGINT NULL,
+                activado_at TIMESTAMPTZ NULL,
+                actualizado_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """)
+
+            # Códigos de recuperación: sólo se guarda su huella SHA-256.
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS admin_recovery_codes (
+                id BIGSERIAL PRIMARY KEY,
+                user_id INT NOT NULL,
+                huella VARCHAR(128) NOT NULL,
+                usado_at TIMESTAMPTZ NULL,
+                creado_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """)
+            cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_admin_recovery_user
+                ON admin_recovery_codes (user_id, usado_at)
+            """)
+
             self.conn.commit()
             cursor.close()
             print("Connected to PostgreSQL and tables initialized.")
@@ -643,6 +737,47 @@ class Database:
         except Exception as e:
             print(f"Error get_all_settings: {e}")
             return {}
+
+    async def update_user_role(self, user_id, role):
+        """
+        Cambia el rol de una cuenta.
+
+        Sólo se acepta uno de los roles conocidos: `role` viaja desde el panel
+        y un valor arbitrario dejaría cuentas en estados que el resto del
+        código no contempla.
+        """
+        if role not in ('user', 'admin'):
+            return False
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                "UPDATE users SET role = %s WHERE id = %s", (role, int(user_id))
+            )
+            afectadas = cursor.rowcount
+            self.conn.commit()
+            return afectadas == 1
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error update_user_role: {e}")
+            return False
+        finally:
+            cursor.close()
+
+    async def get_setting(self, key):
+        """Valor actual de una clave de configuración (None si no existe)."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT setting_value FROM system_settings WHERE setting_key = %s", (key,)
+            )
+            fila = cursor.fetchone()
+            cursor.close()
+            return fila['setting_value'] if fila else None
+        except Exception as e:
+            print(f"Error get_setting: {e}")
+            return None
 
     async def update_setting(self, key, value):
         await self._ensure_connection()
@@ -1909,6 +2044,18 @@ class Database:
                     r['last_checked'] = iso(r['last_checked'])
                 if hasattr(r.get('created_at'), 'strftime'):
                     r['created_at'] = iso(r['created_at'])
+                # Los secretos se guardan cifrados (AES-256-GCM). Aquí se
+                # descifran sólo para quien de verdad va a usarlos (los
+                # clientes de Telethon). Los registros antiguos en claro se
+                # siguen leyendo tal cual, así la migración no corta servicio.
+                if include_secrets:
+                    try:
+                        r['session_string'] = security_secrets.descifrar(r.get('session_string'))
+                        r['api_hash'] = security_secrets.descifrar(r.get('api_hash'))
+                    except security_secrets.ErrorCifrado as exc:
+                        print(f"[SEGURIDAD] cuenta Telegram id={r.get('id')} ilegible: {exc}")
+                        r['session_string'] = None
+                        r['api_hash'] = None
             return rows
         except Exception as e:
             print(f"Error get_telegram_accounts: {e}")
@@ -1926,6 +2073,10 @@ class Database:
         """Inserta una cuenta y la devuelve completa (con session_string)."""
         await self._ensure_connection()
         try:
+            # Cifrado ANTES de escribir: un `session_string` en claro es una
+            # sesión de Telegram usable sin contraseña ni 2FA.
+            api_hash_cifrado = security_secrets.cifrar(api_hash)
+            sesion_cifrada = security_secrets.cifrar(session_string)
             cursor = self.conn.cursor(cursor_factory=RealDictCursor)
             cursor.execute(
                 "INSERT INTO telegram_accounts "
@@ -1933,11 +2084,16 @@ class Database:
                 "VALUES (%s, %s, %s, %s, %s, TRUE, %s) "
                 "RETURNING id, label, api_id, api_hash, session_string, role, "
                 "enabled, priority",
-                (label, int(api_id), api_hash, session_string, role, int(priority)),
+                (label, int(api_id), api_hash_cifrado, sesion_cifrada, role, int(priority)),
             )
             row = cursor.fetchone()
             self.conn.commit()
             cursor.close()
+            if row:
+                # Al llamador se le devuelve lo que envió (útil para conectar
+                # el cliente de inmediato); en la BD queda cifrado.
+                row['session_string'] = session_string
+                row['api_hash'] = api_hash
             return row
         except Exception as e:
             print(f"Error create_telegram_account: {e}")
@@ -2080,6 +2236,462 @@ class Database:
         except Exception as e:
             print(f"Error remove_credits: {e}")
             return None
+
+    # ═══════════════════════════════════════════════════════════════════════
+    # SEGURIDAD ADMINISTRATIVA
+    # Bitácora, sesiones revocables y segundo factor (TOTP).
+    # Todo lo de este bloque es aditivo: no modifica los métodos anteriores.
+    # ═══════════════════════════════════════════════════════════════════════
+
+    async def registrar_evento_auditoria(self, accion, resultado, actor_user_id=None,
+                                         actor_email=None, objetivo_user_id=None,
+                                         objetivo_email=None, detalle=None, ip=None,
+                                         user_agent=None, request_id=None):
+        """Inserta una fila en `admin_audit_log` (sólo INSERT: es inmutable)."""
+        await self._ensure_connection()
+        import json
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                """
+                INSERT INTO admin_audit_log
+                    (actor_user_id, actor_email, accion, resultado, objetivo_user_id,
+                     objetivo_email, detalle, ip, user_agent, request_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (actor_user_id, actor_email, accion, resultado, objetivo_user_id,
+                 objetivo_email, json.dumps(detalle) if detalle else None,
+                 ip, user_agent, request_id),
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error registrar_evento_auditoria: {e}")
+            return False
+        finally:
+            cursor.close()
+
+    async def get_auditoria(self, limit=100, offset=0, accion=None, actor_email=None):
+        """Lee la bitácora, lo más reciente primero."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            condiciones = []
+            parametros = []
+            if accion:
+                condiciones.append("accion = %s")
+                parametros.append(accion)
+            if actor_email:
+                condiciones.append("actor_email = %s")
+                parametros.append(actor_email)
+            where = f"WHERE {' AND '.join(condiciones)}" if condiciones else ""
+            parametros.extend([int(limit), int(offset)])
+            cursor.execute(
+                f"""
+                SELECT id, creado_at, actor_user_id, actor_email, accion, resultado,
+                       objetivo_user_id, objetivo_email, detalle, ip, user_agent, request_id
+                FROM admin_audit_log
+                {where}
+                ORDER BY creado_at DESC
+                LIMIT %s OFFSET %s
+                """,
+                tuple(parametros),
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            for fila in filas:
+                if isinstance(fila.get("creado_at"), datetime):
+                    fila["creado_at"] = fila["creado_at"].isoformat()
+            return filas
+        except Exception as e:
+            print(f"Error get_auditoria: {e}")
+            return []
+
+    async def contar_auditoria(self, accion=None, desde=None):
+        """Cuenta eventos (para indicadores del panel)."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            condiciones, parametros = [], []
+            if accion:
+                condiciones.append("accion = %s")
+                parametros.append(accion)
+            if desde:
+                condiciones.append("creado_at >= %s")
+                parametros.append(desde)
+            where = f"WHERE {' AND '.join(condiciones)}" if condiciones else ""
+            cursor.execute(f"SELECT COUNT(*) AS total FROM admin_audit_log {where}", tuple(parametros))
+            total = cursor.fetchone()["total"]
+            cursor.close()
+            return int(total)
+        except Exception as e:
+            print(f"Error contar_auditoria: {e}")
+            return 0
+
+    async def crear_sesion(self, jti, user_id, email, expira_at, ip=None,
+                            user_agent=None, es_admin=False):
+        """Anota una sesión emitida para poder revocarla después."""
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                """
+                INSERT INTO admin_sessions (jti, user_id, email, expira_at, ip, user_agent)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (jti) DO NOTHING
+                """,
+                (jti, user_id, email, expira_at, ip, user_agent),
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error crear_sesion: {e}")
+            return False
+        finally:
+            cursor.close()
+
+    async def sesion_esta_revocada(self, jti):
+        """True si la sesión está revocada o no existe (fail-closed)."""
+        await self._ensure_connection()
+        cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+        try:
+            cursor.execute(
+                "SELECT revocada_at FROM admin_sessions WHERE jti = %s", (jti,)
+            )
+            fila = cursor.fetchone()
+            cursor.close()
+            # Sin fila: sesión desconocida. Se trata como revocada para que un
+            # token emitido antes de este cambio no quede fuera de control.
+            if not fila:
+                return True
+            return fila["revocada_at"] is not None
+        except Exception as e:
+            cursor.close()
+            print(f"Error sesion_esta_revocada: {e}")
+            return True
+
+    async def revocar_sesion(self, jti, revocada_por=None, motivo="logout"):
+        """Revoca una sesión concreta."""
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                """
+                UPDATE admin_sessions
+                   SET revocada_at = NOW(), revocada_por = %s, motivo = %s
+                 WHERE jti = %s AND revocada_at IS NULL
+                """,
+                (revocada_por, motivo[:100], jti),
+            )
+            afectadas = cursor.rowcount
+            self.conn.commit()
+            return afectadas > 0
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error revocar_sesion: {e}")
+            return False
+        finally:
+            cursor.close()
+
+    async def revocar_sesiones_usuario(self, user_id, revocada_por=None, motivo="cierre_manual"):
+        """Cierra todas las sesiones de un usuario. Devuelve cuántas cerró."""
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                """
+                UPDATE admin_sessions
+                   SET revocada_at = NOW(), revocada_por = %s, motivo = %s
+                 WHERE user_id = %s AND revocada_at IS NULL
+                """,
+                (revocada_por, motivo[:100], int(user_id)),
+            )
+            afectadas = cursor.rowcount
+            self.conn.commit()
+            return afectadas
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error revocar_sesiones_usuario: {e}")
+            return 0
+        finally:
+            cursor.close()
+
+    async def fijar_corte_tokens(self, email, instante):
+        """
+        Marca que todo token emitido ANTES de `instante` deja de valer.
+
+        Se guarda en una tabla aparte (no en `users`) para no tocar la fila del
+        usuario: revocar sesiones no es modificar su cuenta.
+        """
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                """
+                INSERT INTO token_cutoffs (email, corte, actualizado_at)
+                VALUES (%s, %s, NOW())
+                ON CONFLICT (email) DO UPDATE
+                   SET corte = GREATEST(token_cutoffs.corte, EXCLUDED.corte),
+                       actualizado_at = NOW()
+                """,
+                (email, float(instante)),
+            )
+            self.conn.commit()
+            return 1
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error fijar_corte_tokens: {e}")
+            return 0
+        finally:
+            cursor.close()
+
+    async def obtener_corte_tokens(self, email):
+        """Devuelve el instante de corte (epoch) o None si nunca se fijó."""
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute("SELECT corte FROM token_cutoffs WHERE email = %s", (email,))
+            fila = cursor.fetchone()
+            return float(fila[0]) if fila else None
+        except Exception as e:
+            print(f"Error obtener_corte_tokens: {e}")
+            return None
+        finally:
+            cursor.close()
+
+    async def revocar_sesiones_administrativas(self, revocada_por=None):
+        """Cierra todas las sesiones de cuentas con rol admin."""
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                """
+                UPDATE admin_sessions s
+                   SET revocada_at = NOW(), revocada_por = %s, motivo = 'invalidacion_global'
+                  FROM users u
+                 WHERE u.id = s.user_id
+                   AND u.role = 'admin'
+                   AND s.revocada_at IS NULL
+                """,
+                (revocada_por,),
+            )
+            afectadas = cursor.rowcount
+            self.conn.commit()
+            return afectadas
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error revocar_sesiones_administrativas: {e}")
+            return 0
+        finally:
+            cursor.close()
+
+    async def listar_sesiones(self, solo_activas=True, limit=200):
+        """Sesiones registradas, con la marca de si siguen vivas."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            filtro = "WHERE revocada_at IS NULL AND expira_at > NOW()" if solo_activas else ""
+            cursor.execute(
+                f"""
+                SELECT s.id, s.jti, s.user_id, s.email, s.creada_at, s.expira_at,
+                       s.ultima_vez, s.revocada_at, s.revocada_por, s.motivo,
+                       s.ip, s.user_agent, u.role
+                  FROM admin_sessions s
+                  LEFT JOIN users u ON u.id = s.user_id
+                  {filtro}
+                 ORDER BY s.creada_at DESC
+                 LIMIT %s
+                """,
+                (int(limit),),
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            for fila in filas:
+                for campo in ("creada_at", "expira_at", "ultima_vez", "revocada_at"):
+                    if isinstance(fila.get(campo), datetime):
+                        fila[campo] = fila[campo].isoformat()
+            return filas
+        except Exception as e:
+            print(f"Error listar_sesiones: {e}")
+            return []
+
+    async def limpiar_sesiones_caducadas(self, dias=7):
+        """Housekeeping: borra sesiones caducadas hace más de `dias`."""
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                "DELETE FROM admin_sessions WHERE expira_at < NOW() - (%s || ' days')::interval",
+                (str(int(dias)),),
+            )
+            afectadas = cursor.rowcount
+            self.conn.commit()
+            return afectadas
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error limpiar_sesiones_caducadas: {e}")
+            return 0
+        finally:
+            cursor.close()
+
+    async def guardar_totp(self, user_id, secret_cifrado, activo=False):
+        """Guarda (o reemplaza) el secreto TOTP cifrado de un administrador."""
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                """
+                INSERT INTO admin_totp (user_id, secret_cifrado, activo, activado_at)
+                VALUES (%s, %s, %s, CASE WHEN %s THEN NOW() ELSE NULL END)
+                ON CONFLICT (user_id) DO UPDATE
+                    SET secret_cifrado = EXCLUDED.secret_cifrado,
+                        activo = EXCLUDED.activo,
+                        activado_at = CASE WHEN EXCLUDED.activo THEN NOW() ELSE NULL END
+                """,
+                (int(user_id), secret_cifrado, bool(activo), bool(activo)),
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error guardar_totp: {e}")
+            return False
+        finally:
+            cursor.close()
+
+    async def obtener_totp(self, user_id):
+        """Fila TOTP del administrador, o None si nunca la configuró."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT user_id, secret_cifrado, activo, ultimo_paso, activado_at "
+                "FROM admin_totp WHERE user_id = %s",
+                (int(user_id),),
+            )
+            fila = cursor.fetchone()
+            cursor.close()
+            if fila and isinstance(fila.get("activado_at"), datetime):
+                fila["activado_at"] = fila["activado_at"].isoformat()
+            return fila
+        except Exception as e:
+            print(f"Error obtener_totp: {e}")
+            return None
+
+    async def marcar_paso_totp(self, user_id, paso):
+        """
+        Registra el último paso aceptado. Devuelve False si el paso ya se usó.
+
+        Es la pieza anti-reutilización: el UPDATE sólo tiene efecto si el paso
+        nuevo es mayor que el guardado, así que dos peticiones simultáneas con
+        el mismo código no pueden ambas tener éxito.
+        """
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                """
+                UPDATE admin_totp
+                   SET ultimo_paso = %s
+                 WHERE user_id = %s
+                   AND (ultimo_paso IS NULL OR ultimo_paso < %s)
+                """,
+                (int(paso), int(user_id), int(paso)),
+            )
+            afectadas = cursor.rowcount
+            self.conn.commit()
+            return afectadas == 1
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error marcar_paso_totp: {e}")
+            return False
+        finally:
+            cursor.close()
+
+    async def desactivar_totp(self, user_id):
+        """Desactiva el segundo factor de un administrador."""
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                "UPDATE admin_totp SET activo = FALSE WHERE user_id = %s", (int(user_id),)
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error desactivar_totp: {e}")
+            return False
+        finally:
+            cursor.close()
+
+    async def guardar_codigos_recuperacion(self, user_id, huellas):
+        """Reemplaza los códigos de recuperación de un administrador."""
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute("DELETE FROM admin_recovery_codes WHERE user_id = %s", (int(user_id),))
+            for huella in huellas:
+                cursor.execute(
+                    "INSERT INTO admin_recovery_codes (user_id, huella) VALUES (%s, %s)",
+                    (int(user_id), huella),
+                )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error guardar_codigos_recuperacion: {e}")
+            return False
+        finally:
+            cursor.close()
+
+    async def consumir_codigo_recuperacion(self, user_id, huella):
+        """
+        Marca un código de recuperación como usado.
+
+        El UPDATE filtra por `usado_at IS NULL`, así que es atómico: un mismo
+        código no puede canjearse dos veces aunque lleguen dos peticiones a la
+        vez.
+        """
+        await self._ensure_connection()
+        cursor = self.conn.cursor()
+        try:
+            cursor.execute(
+                """
+                UPDATE admin_recovery_codes
+                   SET usado_at = NOW()
+                 WHERE user_id = %s AND huella = %s AND usado_at IS NULL
+                """,
+                (int(user_id), huella),
+            )
+            afectadas = cursor.rowcount
+            self.conn.commit()
+            return afectadas == 1
+        except Exception as e:
+            self.conn.rollback()
+            print(f"Error consumir_codigo_recuperacion: {e}")
+            return False
+        finally:
+            cursor.close()
+
+    async def contar_codigos_recuperacion(self, user_id):
+        """Cuántos códigos de recuperación quedan sin usar."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT COUNT(*) AS total FROM admin_recovery_codes "
+                "WHERE user_id = %s AND usado_at IS NULL",
+                (int(user_id),),
+            )
+            total = cursor.fetchone()["total"]
+            cursor.close()
+            return int(total)
+        except Exception as e:
+            print(f"Error contar_codigos_recuperacion: {e}")
+            return 0
 
     # ─── IP Control Methods ────────────────────────────────────────────────────
 

@@ -385,15 +385,40 @@ export default function SettingsManagement() {
                             <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Fuerza el borrado de PDFs, imágenes y TXTs generados para liberar espacio.</p>
                         </button>
 
-                        <div className="p-4 md:p-5 rounded-xl md:rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-100 dark:border-slate-800 opacity-60 cursor-not-allowed">
+                        <button
+                            onClick={async () => {
+                                if (confirm("Se cerrarán TODAS tus sesiones activas, incluida esta. Tendrás que volver a iniciar sesión. ¿Continuar?")) {
+                                    try {
+                                        const token = localStorage.getItem('token');
+                                        const res = await fetch(getApiUrl('/api/admin/security/sessions/revoke-all'), {
+                                            method: 'POST',
+                                            headers: { 'Authorization': `Bearer ${token}` }
+                                        });
+                                        const data = await res.json();
+                                        if (res.ok) {
+                                            toast.success(data.message || "Sesiones cerradas en el servidor.");
+                                            // La sesión actual quedó revocada: se limpia la copia local.
+                                            localStorage.removeItem('token');
+                                            localStorage.removeItem('user');
+                                            window.location.href = '/';
+                                        } else {
+                                            toast.error(data.detail || "No se pudieron cerrar las sesiones.");
+                                        }
+                                    } catch {
+                                        toast.error(ERRORES_RED.sinConexion);
+                                    }
+                                }
+                            }}
+                            className="w-full p-4 md:p-5 rounded-xl md:rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-300 hover:shadow-md transition text-left group"
+                        >
                             <div className="flex items-center gap-3 md:gap-4 mb-2">
-                                <div className="w-10 h-10 rounded-xl md:rounded-xl bg-white dark:bg-slate-900 flex items-center justify-center text-slate-400">
+                                <div className="w-10 h-10 rounded-xl md:rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-900 dark:text-white shadow-sm group-hover:scale-110 transition-transform">
                                     <span className="material-icons-round">settings_backup_restore</span>
                                 </div>
-                                <h4 className="font-semibold text-xs text-slate-500">Reiniciar Sesiones</h4>
+                                <h4 className="font-semibold text-xs text-slate-800 dark:text-white">Cerrar todas mis sesiones</h4>
                             </div>
-                            <p className="text-[11px] text-slate-400 font-medium">Cierra todas las sesiones activas en el sistema excepto la tuya. (Próximamente)</p>
-                        </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Revoca en el servidor todas tus sesiones abiertas, incluida la actual. Un token copiado deja de valer.</p>
+                        </button>
                     </div>
                 </div>
 

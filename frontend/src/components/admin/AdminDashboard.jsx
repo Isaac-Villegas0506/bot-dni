@@ -23,6 +23,7 @@ const CreditRequests         = lazy(() => import('./CreditRequests'));
 const PromoRequests          = lazy(() => import('./PromoRequests'));
 const SettingsManagement     = lazy(() => import('./SettingsManagement'));
 const BannersManagement      = lazy(() => import('./BannersManagement'));
+const SecurityPanel          = lazy(() => import('./SecurityPanel'));
 
 // Placeholder mientras llega el chunk de la sección
 function SectionSkeleton() {
@@ -44,7 +45,10 @@ const NAV_GROUPS = [
     {
         title: "Principal",
         items: [
-            { id: 'dashboard', icon: 'dashboard', label: 'Dashboard', mobileLabel: 'Home' }
+            { id: 'dashboard', icon: 'dashboard', label: 'Dashboard', mobileLabel: 'Home' },
+            // Seguridad va arriba a propósito: es lo primero que debe revisar
+            // el propietario al entrar (OTP, sesiones, alertas, bitácora).
+            { id: 'security', icon: 'shield', label: 'Seguridad', mobileLabel: 'Seguridad' }
         ]
     },
     {
@@ -175,6 +179,7 @@ const activeTab = tabParam === 'compras' ? 'purchases' : tabParam;
             case 'promos':        return <PromoRequests />;
             case 'banners':       return <BannersManagement />;
             case 'settings':      return <SettingsManagement />;
+            case 'security':      return <SecurityPanel />;
             default:              return <DashboardHome stats={stats} />;
         }
     };
