@@ -120,14 +120,12 @@ async def _consultar_en(bot: str, active_client, query: str, static_base_dir: Pa
             if msg.document:
                 files_dir = static_base_dir / "files"
                 files_dir.mkdir(parents=True, exist_ok=True)
-                # Nombre no adivinable: el resultado contiene datos
-                # personales y /api/files se sirve sin autenticación,
-                # así que un nombre predecible (NM-NOMBRE-APELLIDO.txt)
-                # permitía descargar la búsqueda de otra persona.
+                # Nombre impredecible: el resultado contiene datos personales
+                # y /api/files nunca debe servir nada legible en el nombre.
                 huella = hashlib.sha256(
                     f"{query}|{time.time_ns()}".encode("utf-8")
                 ).hexdigest()[:32]
-                clean_name = f"NM-{huella}.txt"
+                clean_name = f"{huella}.txt"
                 abs_path = files_dir / Path(clean_name).name
                 await msg.download_media(file=abs_path)
                 file_path_rel = f"files/{abs_path.name}"

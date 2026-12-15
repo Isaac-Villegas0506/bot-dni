@@ -43,7 +43,10 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
-IS_PROD = ENVIRONMENT == "production"
+# Render expone RENDER=true en todos los servicios. Se usa como red de
+# seguridad: si ENVIRONMENT queda sin definir, "producción" sigue siendo
+# producción y los atajos de desarrollo permanecen cerrados.
+IS_PROD = ENVIRONMENT == "production" or os.getenv("RENDER", "").strip().lower() == "true"
 
 def _parse_allowed_origins() -> list[str]:
     raw = os.getenv("ALLOWED_ORIGINS", "")
@@ -73,28 +76,143 @@ app = FastAPI(
 # --- Static Directories ---
 images_dir = Path(__file__).parent / "static" / "images"
 images_dir.mkdir(parents=True, exist_ok=True)
-app.mount("/api/images", StaticFiles(directory=str(images_dir)), name="images")
 
 files_dir = Path(__file__).parent / "static" / "files"
 files_dir.mkdir(parents=True, exist_ok=True)
-app.mount("/api/files", StaticFiles(directory=str(files_dir)), name="files_local")
+
+
+def _sin_dni(resto: str) -> str:
+    """Quita el DNI del nombre SOLO si va como palabra completa.
+
+    (`re.sub` con `^...$` no quitaba nada: los anclajes se evalúan contra la
+    cadena entera, así que "19701579_hash" seguía pareciendo legible.)
+    """
+    trozos = [t for t in resto.split("_") if not (len(t) == 8 and t.isdigit())]
+    return "_".join(trozos).strip("_-")
+
+
+# Nombres que genera el propio sistema: FILE_uuid.jpg, CE_FOTO_1_uuid.jpg,
+# DNIF_FOTO_2_uuid.jpg... El contenido se entrega por los endpoints de consulta.
+_NOMBRE_EFIMERO = re.compile(
+    r"^(?:FILE|CE_FOTO_\d|DNIF_FOTO_\d|DNIV_FOTO_\d)$", re.IGNORECASE
+)
+_NOMBRE_EFIMERO_GENERICO = re.compile(r"^(?:file|tmp|temp|upload|blob)$", re.IGNORECASE)
+_DNI_SUELTO = re.compile(r"^\d{8}$")
+_UUID = re.compile(r"^[0-9a-f]{16,}$", re.IGNORECASE)
+_LETRAS = re.compile(r"[^\W\d_]{3,}")
+# Raíz del nombre. Se usa fullmatch sobre `resto`, así que "sigae", "acta",
+# "customers" o "credenciales" NO pueden pasar por aquí.
+_RAIZ = re.compile(r"^[A-Za-z0-9\-]{1,64}$")
+# Etiqueta del sistema + hash ("banner_<md5>png", "FILE_<uuid>"): la URL no se
+# puede adivinar y la etiqueta no es el nombre de una persona.
+_ETIQUETA_HASH = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,16}_[0-9a-f]{16,}[A-Za-z]{0,5}$")
+# Nombre opaco: solo letras/dígitos, 16+ caracteres y con algún dígito.
+# Deja fuera "credenciales" (sin dígitos) y "sigae"/"acta" (cortos).
+_OPACO = re.compile(r"^[A-Za-z0-9]{16,}$")
+# Banner de compra público: "banner_" + hash, con o sin punto antes de la
+# extensión (la subida añadía la extensión al nombre: "...182png").
+_BANNER = re.compile(r"^banner_[0-9a-f]{16,}\.?(?:png|jpe?g|webp|avif|gif)$", re.IGNORECASE)
+# Recursos genéricos de la web (logos, banners, guías). Se comparan siempre en
+# minúsculas contra el nombre SIN extensión ni uuid.
+_RECURSOS_PUBLICOS = frozenset(
+    {
+        "placeholder", "banner", "ads", "avatar", "logo", "og-image", "favicon",
+        "apple-touch-icon", "pwa-192x192", "pwa-512x512", "pwa-maskable-512x512",
+        "qr", "reniec", "primera-imagen-incorrecta", "segunda-imagen-incorrecta",
+        "tercera-imagen-correcta",
+    }
+)
+
+
+def _url_estatica_permitida(nombre_archivo: str) -> bool:
+    """
+    ¿Se puede entregar este archivo por su URL pública?
+
+    Motivo: `/api/files` y `/api/images` eran StaticFiles sin autenticación, y
+    el bot guarda los archivos con el nombre del titular o con su DNI. Es decir:
+    una foto de DNI, un certificado o un comprobante quedaban públicos y
+    permanentes para cualquiera que tuviera el enlace. Solo se sirve lo que no
+    identifica a una persona:
+
+      1. Nunca un DNI suelto ("72827121.jpg"): se enumera a fuerza bruta.
+      2. Sí los recursos genéricos de la web (logos, banners, guías).
+      3. Sí los nombres efímeros del sistema (FILE_..., CE_FOTO_1_...).
+      4. Sí «etiqueta + hash» ("banner_<md5>png"): el hash hace la URL
+         impredecible y la etiqueta es del sistema, no de una persona.
+      5. Si al quitar el uuid final y el DNI quedan 3+ letras seguidas
+         ("JORGE_LUIS_BORGES", "Consumos_SUNAT", "premium") -> 404. Son datos
+         personales aunque la URL lleve uuid.
+      6. Resto: nombre opaco (hash, número + hash, DNI de otro país...) -> se
+         sirve, porque no contiene ningún dato identificativo.
+    """
+    nombre = nombre_archivo.replace("\\", "/")
+    tallo = Path(nombre).stem
+    if _DNI_SUELTO.fullmatch(tallo):
+        return False
+    partes = tallo.split("_")
+    tiene_uuid = len(partes) > 1 and bool(_UUID.fullmatch(partes[-1]))
+    resto = "_".join(partes[:-1]) if tiene_uuid else tallo
+    resto = _sin_dni(resto)
+    if not resto:
+        return True
+    if _NOMBRE_EFIMERO.fullmatch(resto) or _NOMBRE_EFIMERO_GENERICO.fullmatch(resto):
+        return True
+    if resto.lower() in _RECURSOS_PUBLICOS:
+        return True
+    if _ETIQUETA_HASH.fullmatch(tallo):
+        return True
+    if _LETRAS.search(resto):
+        return False
+    # Nombre opaco: solo letras/dígitos, sin espacios ni puntos.
+    return bool(_RAIZ.fullmatch(resto) or (_OPACO.fullmatch(resto) and any(c.isdigit() for c in resto)))
+
+
+class _EstaticosProtegidos(StaticFiles):
+    """
+    StaticFiles con dos puertas cerradas:
+
+    * `receipts/`: los comprobantes de compra solo salen por
+      /api/admin/purchases/{id}/receipt (los banners sí son públicos).
+    * Cualquier archivo cuyo nombre sea identificable: se responde 404 para no
+      confirmar siquiera que existe.
+
+    Toda la decisión vive en `_revisar`, y `lookup_path` es el único punto de
+    salida (tanto `get_response` como el 304 condicional pasan por ahí).
+    """
+
+    def _revisar(self, path: str) -> None:
+        normalized = path.replace('\\', '/')
+        if normalized == 'receipts' or normalized.startswith('receipts/'):
+            # Los banners son públicos; los comprobantes de compra no. Se
+            # reconoce el banner porque sigue el formato que genera la subida
+            # ("banner_<hash>.png"), así un comprobante llamado "banner_5150.png"
+            # no se hace público solo por el prefijo.
+            if not _BANNER.fullmatch(Path(normalized).name):
+                raise HTTPException(status_code=404, detail='Not found')
+        if not _url_estatica_permitida(normalized):
+            raise HTTPException(status_code=404, detail='Not found')
+
+    async def get_response(self, path, scope):
+        self._revisar(path)
+        return await super().get_response(path, scope)
+
+    def lookup_path(self, path, *args, **kwargs):
+        # `get_response` vuelve a consultar lookup_path: aquí se corta también.
+        self._revisar(path)
+        return super().lookup_path(path, *args, **kwargs)
+
+
+# Los tres mounts comparten la misma protección (antes /api/files y
+# /api/images eran StaticFiles a pelo).
+app.mount("/api/images", _EstaticosProtegidos(directory=str(images_dir)), name="images")
+app.mount("/api/files", _EstaticosProtegidos(directory=str(files_dir)), name="files_local")
 
 # --- Mount parent static folder as /api/static ---
 static_dir = Path(__file__).parent / "static"
-class ProtectedStaticFiles(StaticFiles):
-    """Sirve estáticos públicos sin exponer comprobantes de compra.
 
-    Los banners usan el prefijo banner_ dentro de static/receipts por
-    compatibilidad. Cualquier otro archivo de esa carpeta es privado y
-    solo se entrega por /api/admin/purchases/{id}/receipt.
-    """
 
-    async def get_response(self, path, scope):
-        normalized = path.replace('\\', '/')
-        if normalized == 'receipts' or normalized.startswith('receipts/'):
-            if not Path(normalized).name.startswith('banner_'):
-                raise HTTPException(status_code=404, detail='Not found')
-        return await super().get_response(path, scope)
+class ProtectedStaticFiles(_EstaticosProtegidos):
+    """Sirve estáticos públicos sin exponer comprobantes ni datos personales."""
 
 
 app.mount("/api/static", ProtectedStaticFiles(directory=str(static_dir)), name="static_root")
@@ -293,12 +411,26 @@ async def _get_user_from_token(token: Optional[str]):
 
     payload = decode_access_token(token)
     if not payload:
+        # Un token caducado se distingue de uno inválido para que el frontend
+        # pueda cerrar la sesión en lugar de dejar al usuario en un limbo.
+        if decode_access_token(token, verify_expiration=False):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Sesión expirada. Vuelve a iniciar sesión.",
+                headers={**AUTH_ERROR_HEADERS, "X-Session-Expired": "1"},
+            )
         return None
     user_email = payload.get("sub")
     if not user_email:
         return None
 
-    return await db.get_user_by_email(user_email)
+    user = await db.get_user_by_email(user_email)
+    if user:
+        # El rol (y con él el acceso al panel) se decide SIEMPRE con el rol
+        # actual de la BD: un JWT firmado cuando la cuenta era admin deja de
+        # servir en el momento en que se le retira el rol.
+        user["_token_role"] = payload.get("role")
+    return user
 
 async def _resolve_query_user(authorization: Optional[str]):
     """Resuelve el dueño de una operación recuperable a partir del Bearer."""
@@ -377,18 +509,26 @@ async def get_current_user(token: str = Depends(oauth2_scheme)):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Tu cuenta ha sido suspendida.",
         )
-    return await _resolver_vencimiento_ilimitado(user)
+    user = await _resolver_vencimiento_ilimitado(user)
+    user.pop('_token_role', None)
+    user.pop('password_hash', None)
+    return user
 
 async def get_optional_user(token: str = Depends(oauth2_scheme)):
     try:
         user = await _get_user_from_token(token)
+    except HTTPException:
+        # Token caducado en un endpoint opcional: se trata como anónimo.
+        return None
     except Exception:
         logger.warning("No se pudo resolver usuario opcional", exc_info=True)
         return None
 
     if not user or str(user.get("status", "")).lower() == "banned":
         return None
-    return await _resolver_vencimiento_ilimitado(user)
+    user = await _resolver_vencimiento_ilimitado(user)
+    user.pop('_token_role', None)
+    return user
 
 async def verify_turnstile(token: Optional[str]):
     secret = os.getenv("TURNSTILE_SECRET_KEY")
@@ -602,9 +742,12 @@ async def firebase_login(login_data: FirebaseLogin, request: Request):
         except Exception as e:
              logger.warning(f"Firebase Admin verify failed (using fallback): {e}")
 
-        # 2. Fallback inseguro sólo si está explícitamente habilitado
+        # 2. Fallback inseguro sólo si está explícitamente habilitado y NUNCA
+        #    en producción: `get_unverified_claims` acepta cualquier JWT con el
+        #    email que quieras (incluido el del admin), así que una variable de
+        #    entorno mal puesta abría el panel por completo.
         if not decoded_token:
-             if not ALLOW_INSECURE_FIREBASE_FALLBACK:
+             if not ALLOW_INSECURE_FIREBASE_FALLBACK or IS_PROD:
                  raise HTTPException(401, "No se pudo verificar el token Firebase de forma segura.")
              from jose import jwt as jose_jwt
              try:
@@ -668,14 +811,19 @@ class DevLogin(BaseModel):
 
 @app.post("/api/auth/dev-login")
 async def dev_login(login: DevLogin):
-    if not ALLOW_DEV_LOGIN:
+    # Nunca en producción: emitía un Bearer válido para CUALQUIER email sin
+    # contraseña ni verificación. Bastaba una variable mal puesta para tener
+    # acceso total; aquí se cierra en código.
+    if not ALLOW_DEV_LOGIN or IS_PROD:
         raise HTTPException(404, "Not found")
     user = await db.get_user_by_email(login.email)
     if not user:
         # Create dummy admin if not exists?
         # For now assume user exists
         raise HTTPException(404, "User not found")
-    
+
+    user.pop('password_hash', None)
+    logger.warning(f"[SEGURIDAD] dev-login usado por {login.email}: solo para desarrollo local.")
     access_token = create_access_token(data={"sub": user['email']})
     return {"access_token": access_token, "token_type": "bearer", "user": user}
 
@@ -2339,15 +2487,34 @@ async def get_titular_numero(request: Request, body: PhoneRequest, Authorization
         raise internal_server_error()
 
 
+def _visibilidad_fotos() -> str:
+    """
+    Dónde vive la foto del titular. Por defecto, solo en el servidor.
+
+    Antes cada consulta subía la foto del DNI del titular a ImgBB (hosting
+    público, sin caducidad ni borrado: `key` + `image` y a correr). ImgBB no
+    tiene endpoint oficial de borrado, así que cada foto publicada se queda
+    para siempre y es accesible para cualquiera que tenga el enlace, incluso
+    si el DNI es de un tercero que nunca dio su consentimiento.
+
+    Valores de `DNI_FOTO_VISIBILIDAD`:
+      - `servidor` (por defecto): se sirve la copia efímera del propio
+        servidor y no se publica nada en terceros.
+      - `imgbb`    : comportamiento histórico, solo si se asume el riesgo.
+    """
+    return os.getenv("DNI_FOTO_VISIBILIDAD", "servidor").strip().lower()
+
+
 async def _cachear_foto_permanente(dni: str, ruta: Path) -> None:
     """
-    Sube la foto a ImgBB y guarda la URL permanente en caché, en segundo plano.
+    Deja constancia (o publica, según configuración) de la foto del titular.
 
-    Antes esto ocurría dentro del endpoint, antes de responder: añadía hasta
-    30 s de espera aunque los datos ya estuvieran listos. Ahora el usuario
-    recibe la ficha al instante con la ruta local y la siguiente consulta ya
-    trae la URL permanente (que sobrevive a los reinicios de Render).
+    Ya no publica la imagen en un servicio de terceros por defecto: la
+    consulta entrega la copia efímera de este servidor y la caché guarda la
+    ruta local, que es la que el endpoint resuelve en cada petición.
     """
+    if _visibilidad_fotos() != "imgbb":
+        return
     try:
         url = await image_hosting.subir_imagen(ruta)
         if not url:
@@ -2355,7 +2522,7 @@ async def _cachear_foto_permanente(dni: str, ruta: Path) -> None:
         cached = await db.get_dni(dni) or {}
         cached['imagen_url'] = url
         await db.save_dni(dni, cached)
-        logger.info(f"[IMG] Foto de {dni} guardada en ImgBB")
+        logger.warning(f"[IMG] Foto de {dni} publicada en ImgBB (DNI_FOTO_VISIBILIDAD=imgbb)")
     except Exception as e:
         logger.warning(f"[IMG] No se pudo cachear la foto de {dni}: {e}")
 
@@ -2382,13 +2549,15 @@ async def _refrescar_foto_dni(dni: str) -> None:
         if not ruta.exists():
             return
 
+        if _visibilidad_fotos() != "imgbb":
+            return
         url = await image_hosting.subir_imagen(ruta)
         if url:
             # Se actualiza la caché con la URL permanente.
             cached = await db.get_dni(dni) or {}
             cached['imagen_url'] = url
             await db.save_dni(dni, cached)
-            logger.info(f"[CACHE] Foto de {dni} guardada en ImgBB")
+            logger.warning(f"[CACHE] Foto de {dni} publicada en ImgBB (DNI_FOTO_VISIBILIDAD=imgbb)")
     except Exception as e:
         logger.warning(f"[CACHE] No se pudo refrescar la foto de {dni}: {e}")
 
@@ -2477,6 +2646,12 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
             img_ref = cached.get('imagen_url') or ''
             # Una URL absoluta (ImgBB) es permanente: no hay nada que comprobar.
             if img_ref.startswith('http'):
+                # Foto publicada en ImgBB por versiones anteriores.
+                if _visibilidad_fotos() != "imgbb":
+                    # Ya no debe depender de un tercero: se quita la
+                    # referencia y se intenta recuperar la del bot.
+                    cached.pop('imagen_url', None)
+                    asyncio.create_task(_refrescar_foto_dni(dni))
                 return cached
             img_file = Path(__file__).parent / "static" / img_ref.replace('/api/static/', '')
             if not img_ref or not img_file.exists():
