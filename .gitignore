@@ -14,10 +14,20 @@ frontend/dist/
 .eslintcache
 
 # Variables de entorno (¡MUY IMPORTANTE!)
+# Cualquier .env en cualquier carpeta, no solo las tres de antes: un
+# `frontend/.env` o un `backend/config/.env` con secretos se subía al repo.
 .env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
 backend/.env
 frontend/.env.local
 backend/serviceAccountKey.json
+**/serviceAccountKey.json
+*.pem
+*.p12
+*.key
 
 # Sensitive local quarantine / generated private artifacts
 _quarantine_sensitive/
@@ -57,10 +67,10 @@ Thumbs.db
 .gemini/
 anon.session
 anon.session-journal
-backend/static/files/*.pdf
-backend/static/files/
 backend/*.session
 backend/*.session-journal
+backend/static/files/*.pdf
+backend/static/files/
 
 # Config local de Perch (no es del proyecto)
 .perch/

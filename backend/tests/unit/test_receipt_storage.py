@@ -30,12 +30,16 @@ PNG_1X1 = base64.b64decode(
 def test_static_receipts_are_not_public(tmp_path):
     receipts = tmp_path / "receipts"
     receipts.mkdir()
+    # El banner sigue un formato concreto ("banner_" + hash) para que el
+    # prefijo "banner_" no haga público un comprobante cualquiera.
+    (receipts / "banner_0efe0e27fcda429dbb98d920a72de182.png").write_bytes(PNG_1X1)
     (receipts / "banner_publico.png").write_bytes(PNG_1X1)
     (receipts / "comprobante_privado.png").write_bytes(PNG_1X1)
     app = Starlette(routes=[Mount("/static", app=main.ProtectedStaticFiles(directory=str(tmp_path)))])
     client = TestClient(app)
 
-    assert client.get("/static/receipts/banner_publico.png").status_code == 200
+    assert client.get("/static/receipts/banner_0efe0e27fcda429dbb98d920a72de182.png").status_code == 200
+    assert client.get("/static/receipts/banner_publico.png").status_code == 404
     assert client.get("/static/receipts/comprobante_privado.png").status_code == 404
 
 
