@@ -40,6 +40,8 @@ backend/static/docs/
 backend/static/images/
 backend/static/receipts/*
 !backend/static/receipts/placeholder.jpg
+# Documentos del colegio: NUNCA al repositorio (se guardan fuera del proyecto).
+# Dentro de la carpeta solo viven las imagenes de guia que usa la web.
 frontend/public/guidelines/*
 !frontend/public/guidelines/primera-imagen-incorrecta.png
 !frontend/public/guidelines/segunda-imagen-incorrecta.png
