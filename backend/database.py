@@ -594,9 +594,9 @@ class Database:
             cursor.execute("""
             CREATE TABLE IF NOT EXISTS telegram_accounts (
                 id SERIAL PRIMARY KEY,
-                label VARCHAR(80) NOT NULL,
+                label VARCHAR(160) NOT NULL,
                 api_id BIGINT NOT NULL,
-                api_hash VARCHAR(80) NOT NULL,
+                api_hash TEXT NOT NULL,
                 session_string TEXT NOT NULL,
                 role VARCHAR(20) NOT NULL DEFAULT 'free',
                 enabled BOOLEAN NOT NULL DEFAULT TRUE,
@@ -606,6 +606,19 @@ class Database:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
             """)
+            # `api_hash` se guarda cifrado (AES-256-GCM) desde el endurecimiento
+            # de seguridad: 32 caracteres en claro pasan a 83 con el prefijo v1:.
+            # El esquema original era VARCHAR(80), así que TODA alta nueva fallaba
+            # con "value too long for type character varying(80)" al hacer
+            # INSERT, aunque Telegram ya hubiera verificado el código.
+            # Se migra aquí, en cada arranque, para que Render y cualquier
+            # instalación existente queden al día sin pasos manuales.
+            cursor.execute(
+                "ALTER TABLE telegram_accounts ALTER COLUMN api_hash TYPE TEXT"
+            )
+            cursor.execute(
+                "ALTER TABLE telegram_accounts ALTER COLUMN label TYPE VARCHAR(160)"
+            )
 
             # ── Seguridad administrativa ──────────────────────────────────
             # Bitácora inmutable: sólo INSERT. No hay UPDATE ni DELETE en el
