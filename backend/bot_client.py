@@ -75,7 +75,7 @@ class BotClient:
         self.bot_pool = None  # Set externally by main.py
 
         # Bot PREMIUM (BitxData). Configurable por entorno.
-        self.premium_bot = os.getenv("BITX_BOT_USERNAME", "@Bitxdatabot")
+        self.premium_bot = os.getenv("BITX_BOT_USERNAME", "@InfOrDAtaa1_BoT")
 
         # Cliente secundario para balanceo de carga
         session_string2 = os.getenv("TELEGRAM_SESSION_STRING_2")

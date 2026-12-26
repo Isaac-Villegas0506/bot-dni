@@ -51,7 +51,7 @@ FREE_BOTS: list[str] = [
 # RENIEC full, C4, DNI virtuales, familiares, telefonía, denuncias, facial
 # y el reporte Seeker. La configuración de comandos está en
 # telegram/bitx_client.py (BOT_COMMANDS_BITX).
-PREMIUM_BOT: str = "@Bitxdatabot"
+PREMIUM_BOT: str = "@InfOrDAtaa1_BoT"
 
 # ── Bot de búsqueda por nombre ────────────────────────────────────────────────
 NAME_SEARCH_BOT: str = "@SeleneSearch_Bot"

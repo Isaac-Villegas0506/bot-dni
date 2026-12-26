@@ -32,6 +32,9 @@ services:
       # ── Bot objetivo ──
       - key: TARGET_BOT_USERNAME
         value: "@Sitexdata_bot"
+      # Bot premium real. Si falta, bot_client.py usa @InfOrDAtaa1_BoT.
+      - key: BITX_BOT_USERNAME
+        value: "@InfOrDAtaa1_BoT"
       # ── Base de datos (Supabase/Postgres) ──
       - key: DATABASE_URL
         sync: false
