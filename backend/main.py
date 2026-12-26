@@ -2892,7 +2892,7 @@ async def get_verificador_operadora(request: Request, body: PhoneRequest, Author
 
 @app.post("/api/telefono/titular")
 async def get_titular_numero(request: Request, body: PhoneRequest, Authorization: Optional[str] = Header(None)):
-    """Consulta el titular de un número telefónico usando /cel en el grupo premium."""
+    """Consulta el titular de un número usando el bot premium (/telp)."""
     if not Authorization: raise HTTPException(401, "Token requerido")
     token = Authorization.replace("Bearer ", "")
     user = await get_current_user(token)
@@ -2915,7 +2915,10 @@ async def get_titular_numero(request: Request, body: PhoneRequest, Authorization
         raise HTTPException(400, "Número de celular inválido (debe tener 9 dígitos)")
 
     try:
-        result = await bot_client.query_cel(phone)
+        # La card «Consulta Titular del Número» está marcada como PREMIUM.
+        # Antes llamaba a query_cel (pool gratuito) y fallaba; /telp del bot
+        # premium sí devuelve la línea y su titular.
+        result = await bot_client.query_telp(phone)
         await db.deduct_credits(user_id, cost)
         await api_log_search(request, user_id, phone, 'telefono_titular')
         return {
@@ -3746,6 +3749,10 @@ async def _consulta_vehiculo(
     placa = _normalizar_placa(body_data.get("target") or body_data.get("placa") or "")
     if not placa:
         raise HTTPException(status_code=400, detail="Placa requerida")
+    # /tiveg exige el guion obligatorio (ABC-123). Las demás consultas
+    # aceptan la placa sin guion (P2G636), así que solo se normaliza aquí.
+    if opcion == "tiveg" and len(placa) == 6 and placa.isalnum():
+        placa = _normalizar_placa_guion(placa)
     if not _PLACA_RE.match(placa):
         raise HTTPException(
             status_code=400,

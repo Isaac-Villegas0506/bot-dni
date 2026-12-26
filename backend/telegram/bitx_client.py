@@ -60,7 +60,8 @@ BOT_COMMANDS: dict[str, dict] = {
     "fonos":            {"cmd": "/fonos", "timeout": 60,  "label": "LINEAS POR DNI"},
     "telp":             {"cmd": "/telp",  "timeout": 60,  "label": "TITULAR DE LINEA"},
     # Seeker / metadata
-    "seekerpdf":        {"cmd": "/seekerpdf", "timeout": 210, "label": "SEEKER PDF"},
+    # Verificado en /cmds el 2026-12-26: el comando vigente es /Seekerpdf.
+    "seekerpdf":        {"cmd": "/Seekerpdf", "timeout": 210, "label": "SEEKER PDF"},
     "seeker_texto":     {"cmd": "/seeker",    "timeout": 180, "label": "SEEKER TEXTO"},
     # Denuncias
     "denuncias":        {"cmd": "/denuncias",    "timeout": 120, "label": "DENUNCIAS DNI"},
@@ -98,7 +99,8 @@ BOT_COMMANDS: dict[str, dict] = {
     # Vehículos
     "vehiculo_placa":   {"cmd": "/implaca",    "timeout": 150, "label": "SUNARP VEHICULAR"},
     "soat":             {"cmd": "/soatpdf",    "timeout": 180, "label": "CERTIFICADO SOAT"},
-    "revitec":          {"cmd": "/revitecpdf", "timeout": 210, "label": "REVISION TECNICA"},
+    # Verificado en /cmds el 2026-12-26: /revitec (antes /revitecpdf).
+    "revitec":          {"cmd": "/revitec", "timeout": 210, "label": "REVISION TECNICA"},
     "tiveg":            {"cmd": "/tiveg",      "timeout": 180, "label": "TIVE VEHICULAR"},
     # Pagos reales (vouchers de pago). El bot responde con una imagen HD del
     # voucher, así que se deja margen: el anti-spam de 3 s y la generación del

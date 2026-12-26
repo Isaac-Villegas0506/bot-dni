@@ -338,10 +338,6 @@ function parseTelpResponse(rawText) {
 //  • PLAN/TIPO ➣ CONTROL / RV PLAN ADICIONAL S/39.9 II
 //  • F. VIGENCIA ➣ 31/05/2024 00:00:00
 //  • CORREO ➣ —
-function parseCelResponse(rawText) {
-  return parseTelpUnified(rawText);
-}
-
 
 
 // ErrorModal removed in favor of standardized AlertModal
@@ -939,9 +935,14 @@ function VerificadorResult({ data, onBack }) {
   );
 }
 
-// ─── TitularResult — same design as InfoLineaResult (violet theme) ────────────
-function TitularResult({ phone, rawText, onBack }) {
-  const entries = parseCelResponse(rawText);
+  // ─── TitularResult — same design as InfoLineaResult (violet theme) ────────────
+  function TitularResult({ phone, rawText, onBack }) {
+    // El card usa el bot premium (/telp); su formato es el mismo que consume
+    // InfoLineaResult. Se añade `telefono` porque la tabla nombre usa ese campo.
+    const entries = parseTelpResponse(rawText).map((e) => ({
+      ...e,
+      telefono: e.telefono || e.numero,
+    }));
   const total = entries.length;
   const [hasDownloaded, setHasDownloaded] = useState(false);
   const [showExitModal, setShowExitModal] = useState(false);
