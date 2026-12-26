@@ -28,6 +28,7 @@ from telegram.exceptions import SinResultadosError   # noqa: F401 — usado por 
 
 # ── Cliente PREMIUM (BitxData) ─────────────────────────────────────────────
 from telegram.bitx_client import run_command as _bitx_run
+from telegram.bitx_client import probe_command as _bitx_probe
 
 # ── Gestor de cuentas (multi-sesión) ──────────────────────────────────────
 from telegram.accounts import account_manager
@@ -190,6 +191,19 @@ class BotClient:
             file_path=file_path,
         )
         return result.to_dict()
+
+    async def probe_premium(self, texto: str, duration: float = 60.0) -> dict:
+        """Herramienta de diagnóstico: envía un comando y devuelve la respuesta cruda."""
+        await self._ensure_connection()
+        premium = self._premium_client("probe")
+        if premium is None:
+            raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas premium.")
+        return await _bitx_probe(
+            premium,
+            texto,
+            bot_username=self.premium_bot,
+            duration=duration,
+        )
 
     # ── Métodos GRATIS (pool de bots) ────────────────────────────────────
 

@@ -566,3 +566,71 @@ async def run_command(
                 print(f"   ⚠️  no se pudo leer {nombre}: {e}")
 
         return result
+
+
+async def probe_command(
+    client,
+    text: str,
+    *,
+    bot_username: str,
+    duration: float = 60.0,
+) -> dict:
+    """
+    Envía un comando al bot y devuelve TODOS los mensajes recibidos durante
+    `duration` segundos, sin parsear ni descargar archivos.
+
+    Herramienta administrativa de diagnóstico: sirve para ver qué responde
+    /cmds y descubrir si un comando cambió de nombre. No altera cuentas,
+    créditos ni respuestas de usuario.
+    """
+    async with _BITX_LOCK:
+        sent = await client.send_message(bot_username, text)
+        inicio = asyncio.get_event_loop().time()
+        mensajes: list[dict] = []
+        vistos: set[tuple] = set()
+
+        while asyncio.get_event_loop().time() - inicio < duration:
+            async for msg in client.iter_messages(
+                bot_username, limit=50, min_id=sent.id, reverse=True
+            ):
+                botones = []
+                for fila in (msg.buttons or []):
+                    for boton in fila:
+                        datos = getattr(boton, "data", None)
+                        if isinstance(datos, bytes):
+                            datos = datos.decode("utf-8", "replace")
+                        botones.append(
+                            {
+                                "texto": getattr(boton, "text", None),
+                                "data": datos,
+                                "url": getattr(boton, "url", None),
+                            }
+                        )
+                archivo = getattr(msg, "file", None)
+                entrada = {
+                    "id": msg.id,
+                    "fecha": msg.date.isoformat() if msg.date else None,
+                    "editado": msg.edit_date.isoformat() if getattr(msg, "edit_date", None) else None,
+                    "texto": msg.text or "",
+                    "tipo": (
+                        "foto" if msg.photo else
+                        "documento" if msg.document else
+                        "texto"
+                    ),
+                    "archivo": getattr(archivo, "name", None),
+                    "mime": getattr(archivo, "mime_type", None),
+                    "tamano": getattr(archivo, "size", None),
+                    "botones": botones,
+                }
+                clave = (msg.id, entrada["texto"], str(botones))
+                if clave in vistos:
+                    continue
+                vistos.add(clave)
+                mensajes.append(entrada)
+            await asyncio.sleep(POLL_INTERVAL)
+
+        return {
+            "sent_id": sent.id,
+            "duration": duration,
+            "mensajes": mensajes,
+        }

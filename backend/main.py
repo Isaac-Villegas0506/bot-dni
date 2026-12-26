@@ -1545,6 +1545,35 @@ _PRUEBAS_BOT: dict[str, float] = {}
 _PRUEBA_BOT_MIN_SEGUNDOS = 10
 
 
+@app.post("/api/admin/bitx/probe")
+async def bitx_probe(body: dict = Body(...), admin: dict = Depends(get_current_admin)):
+    """
+    Diagnóstico administrativo: envía un comando al bot premium y devuelve
+    todos los mensajes crudos recibidos durante `duration` segundos.
+    No descarga archivos ni ejecuta el parser de producción.
+    """
+    texto = str(body.get("text") or "").strip()
+    if not texto.startswith("/"):
+        raise HTTPException(400, "El texto debe ser un comando que empiece por '/'.")
+    if len(texto) > 300:
+        raise HTTPException(400, "El comando es demasiado largo.")
+    try:
+        duration = float(body.get("duration") or 60)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "La duración debe ser un número de segundos.")
+    if not 5 <= duration <= 120:
+        raise HTTPException(400, "La duración debe estar entre 5 y 120 segundos.")
+    try:
+        return await bot_client.probe_premium(texto, duration)
+    except HTTPException:
+        raise
+    except SinResultadosError as e:
+        raise HTTPException(404, str(e))
+    except Exception as e:
+        logger.error("Error en probe premium: %s", e, exc_info=True)
+        raise HTTPException(500, str(e))
+
+
 @app.post("/api/admin/bots/{username}/test")
 async def test_bot(username: str, body: BotTestRequest, request: Request,
                    admin: dict = Depends(get_current_admin)):
