@@ -129,7 +129,7 @@ function parseTelpUnified(rawText) {
   const lines = rawText.split('\n').map(l => stripMd(l).replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu, '').trim()).filter(Boolean);
 
   const extract = (line, keyword = '') => {
-    const m = line.match(/[➔▶➣➺]\s*(.+)$/);
+    const m = line.match(/[➔▶➣➺➮]\s*(.+)$/);
     if (m) return m[1].trim();
     const m2 = line.match(/:\s*(.+)$/);
     if (m2) return m2[1].trim();
@@ -242,9 +242,20 @@ function parseTelpUnified(rawText) {
   return entries;
 }
 
-function parseTelxResponse(rawText) {
-  return parseTelpUnified(rawText);
-}
+  function parseTelxResponse(rawText) {
+    return parseTelpUnified(rawText);
+  }
+
+  /**
+   * El bot /telp puede responder en dos formatos: "REPORTE DE LÍNEA"
+   * (teléfono, titular, documento) o bloques "CONSULTA:". Se intenta primero
+   * el parser unificado y se cae al de bloques solo si no encuentra filas.
+   */
+  function parseTelefonoLinea(rawText) {
+    const unificadas = parseTelpUnified(rawText);
+    const filas = unificadas.length ? unificadas : parseTelpResponse(rawText);
+    return filas.map((e) => ({ ...e, telefono: e.telefono || e.numero }));
+  }
 
 // ─── Group entries by operator ────────────────────────────────────────────────
 function groupByOperator(entries) {
@@ -283,7 +294,7 @@ function parseTelpResponse(rawText) {
   const blocks = rawText.split(/(?=CONSULTA:)/i).filter(b => b.trim());
 
   const extract = (line) => {
-    const m = line.match(/➣\s*(.+)$/);
+    const m = line.match(/[➣➮]\s*(.+)$/);
     if (m) return m[1].trim();
     const m2 = line.match(/:\s*(.+)$/);
     return m2 ? m2[1].trim() : '';
@@ -549,8 +560,8 @@ function Field({ label, value, icon }) {
 }
 
 // ─── InfoLineaResult — same design as NumerosResult ────────────────────────
-function InfoLineaResult({ phone, rawText, onBack }) {
-  const entries = parseTelpResponse(rawText);
+  function InfoLineaResult({ phone, rawText, onBack }) {
+    const entries = parseTelefonoLinea(rawText);
   // Reuse groupByOperator (groups by .operador field)
   const groupEntries = entries.map(e => ({ ...e, telefono: e.numero })); // alias for groupByOperator
   const groups = groupByOperator(groupEntries).map(g => ({
@@ -937,12 +948,9 @@ function VerificadorResult({ data, onBack }) {
 
   // ─── TitularResult — same design as InfoLineaResult (violet theme) ────────────
   function TitularResult({ phone, rawText, onBack }) {
-    // El card usa el bot premium (/telp); su formato es el mismo que consume
-    // InfoLineaResult. Se añade `telefono` porque la tabla nombre usa ese campo.
-    const entries = parseTelpResponse(rawText).map((e) => ({
-      ...e,
-      telefono: e.telefono || e.numero,
-    }));
+    // El card usa el bot premium (/telp); parseTelefonoLinea entiende tanto
+    // "REPORTE DE LÍNEA" como los bloques "CONSULTA:".
+    const entries = parseTelefonoLinea(rawText);
   const total = entries.length;
   const [hasDownloaded, setHasDownloaded] = useState(false);
   const [showExitModal, setShowExitModal] = useState(false);
