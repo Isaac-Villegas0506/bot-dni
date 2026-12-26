@@ -568,6 +568,39 @@ async def run_command(
         return result
 
 
+def _brief_message(msg) -> dict:
+    """Resumen JSON de un mensaje del bot, con botones y datos de archivo."""
+    botones = []
+    for fila in (msg.buttons or []):
+        for boton in fila:
+            datos = getattr(boton, "data", None)
+            if isinstance(datos, bytes):
+                datos = datos.decode("utf-8", "replace")
+            botones.append(
+                {
+                    "texto": getattr(boton, "text", None),
+                    "data": datos,
+                    "url": getattr(boton, "url", None),
+                }
+            )
+    archivo = getattr(msg, "file", None)
+    return {
+        "id": msg.id,
+        "fecha": msg.date.isoformat() if msg.date else None,
+        "editado": msg.edit_date.isoformat() if getattr(msg, "edit_date", None) else None,
+        "texto": msg.text or "",
+        "tipo": (
+            "foto" if msg.photo else
+            "documento" if msg.document else
+            "texto"
+        ),
+        "archivo": getattr(archivo, "name", None),
+        "mime": getattr(archivo, "mime_type", None),
+        "tamano": getattr(archivo, "size", None),
+        "botones": botones,
+    }
+
+
 async def probe_command(
     client,
     text: str,
@@ -593,35 +626,8 @@ async def probe_command(
             async for msg in client.iter_messages(
                 bot_username, limit=50, min_id=sent.id, reverse=True
             ):
-                botones = []
-                for fila in (msg.buttons or []):
-                    for boton in fila:
-                        datos = getattr(boton, "data", None)
-                        if isinstance(datos, bytes):
-                            datos = datos.decode("utf-8", "replace")
-                        botones.append(
-                            {
-                                "texto": getattr(boton, "text", None),
-                                "data": datos,
-                                "url": getattr(boton, "url", None),
-                            }
-                        )
-                archivo = getattr(msg, "file", None)
-                entrada = {
-                    "id": msg.id,
-                    "fecha": msg.date.isoformat() if msg.date else None,
-                    "editado": msg.edit_date.isoformat() if getattr(msg, "edit_date", None) else None,
-                    "texto": msg.text or "",
-                    "tipo": (
-                        "foto" if msg.photo else
-                        "documento" if msg.document else
-                        "texto"
-                    ),
-                    "archivo": getattr(archivo, "name", None),
-                    "mime": getattr(archivo, "mime_type", None),
-                    "tamano": getattr(archivo, "size", None),
-                    "botones": botones,
-                }
+                entrada = _brief_message(msg)
+                botones = entrada["botones"]
                 clave = (msg.id, entrada["texto"], str(botones))
                 if clave in vistos:
                     continue
@@ -631,6 +637,81 @@ async def probe_command(
 
         return {
             "sent_id": sent.id,
+            "duration": duration,
+            "mensajes": mensajes,
+        }
+
+
+async def probe_callback(
+    client,
+    *,
+    bot_username: str,
+    click_data: str | None = None,
+    click_text: str | None = None,
+    duration: float = 60.0,
+) -> dict:
+    """
+    Pulsa un botón inline de un mensaje reciente del bot y devuelve los
+    mensajes nuevos o editados durante `duration` segundos.
+
+    Se usa para navegar el menú de /cmds sin ejecutar consultas de usuario.
+    """
+    if not click_data and not click_text:
+        raise ValueError("Falta click_data o click_text.")
+    async with _BITX_LOCK:
+        objetivo = None
+        async for msg in client.iter_messages(bot_username, limit=50):
+            if not msg.buttons:
+                continue
+            for fila in msg.buttons:
+                for boton in fila:
+                    datos = getattr(boton, "data", None)
+                    if isinstance(datos, bytes):
+                        datos = datos.decode("utf-8", "replace")
+                    coincide = (
+                        (click_data is not None and datos == click_data)
+                        or (click_text is not None and getattr(boton, "text", None) == click_text)
+                    )
+                    if coincide:
+                        objetivo = msg
+                        break
+                if objetivo:
+                    break
+            if objetivo:
+                break
+        if objetivo is None:
+            raise ValueError("No se encontró el botón indicado en los mensajes recientes del bot.")
+
+        base: dict[int, tuple] = {}
+        async for msg in client.iter_messages(bot_username, limit=30):
+            brief = _brief_message(msg)
+            base[msg.id] = (brief["texto"], str(brief["botones"]))
+
+        if click_data is not None:
+            await objetivo.click(data=click_data)
+        else:
+            await objetivo.click(text=click_text)
+
+        inicio = asyncio.get_event_loop().time()
+        mensajes: list[dict] = []
+        vistos: set[tuple] = set()
+        while asyncio.get_event_loop().time() - inicio < duration:
+            async for msg in client.iter_messages(bot_username, limit=30):
+                brief = _brief_message(msg)
+                estado = (brief["texto"], str(brief["botones"]))
+                if base.get(msg.id) == estado:
+                    continue
+                clave = (msg.id, estado)
+                if clave in vistos:
+                    continue
+                vistos.add(clave)
+                mensajes.append(brief)
+            await asyncio.sleep(POLL_INTERVAL)
+
+        return {
+            "click_data": click_data,
+            "click_text": click_text,
+            "target_id": objetivo.id,
             "duration": duration,
             "mensajes": mensajes,
         }

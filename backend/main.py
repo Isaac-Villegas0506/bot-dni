@@ -1553,7 +1553,17 @@ async def bitx_probe(body: dict = Body(...), admin: dict = Depends(get_current_a
     No descarga archivos ni ejecuta el parser de producción.
     """
     texto = str(body.get("text") or "").strip()
-    if not texto.startswith("/"):
+    click_data = body.get("click_data")
+    click_text = body.get("click_text")
+    if click_data is not None:
+        click_data = str(click_data)
+    if click_text is not None:
+        click_text = str(click_text)
+    if not texto and not click_data and not click_text:
+        raise HTTPException(400, "Indica un comando o un botón a pulsar.")
+    if texto and (click_data or click_text):
+        raise HTTPException(400, "Usa un comando o un botón, no ambos a la vez.")
+    if texto and not texto.startswith("/"):
         raise HTTPException(400, "El texto debe ser un comando que empiece por '/'.")
     if len(texto) > 300:
         raise HTTPException(400, "El comando es demasiado largo.")
@@ -1564,7 +1574,13 @@ async def bitx_probe(body: dict = Body(...), admin: dict = Depends(get_current_a
     if not 5 <= duration <= 120:
         raise HTTPException(400, "La duración debe estar entre 5 y 120 segundos.")
     try:
-        return await bot_client.probe_premium(texto, duration)
+        if texto:
+            return await bot_client.probe_premium(texto, duration)
+        return await bot_client.probe_premium_callback(
+            click_data=click_data,
+            click_text=click_text,
+            duration=duration,
+        )
     except HTTPException:
         raise
     except SinResultadosError as e:
