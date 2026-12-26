@@ -335,6 +335,7 @@ class AccountManager:
                 "api_id": int(api_id),
                 "api_hash": str(api_hash),
                 "phone_code_hash": sent.phone_code_hash,
+                "needs_password": False,
             }
             return {"ok": True, "login_token": token}
         except Exception as e:
@@ -358,13 +359,17 @@ class AccountManager:
 
         client: TelegramClient = pending["client"]
         try:
-            try:
-                await client.sign_in(
-                    phone=pending["phone"],
-                    code=code,
-                    phone_code_hash=pending["phone_code_hash"],
-                )
-            except SessionPasswordNeededError:
+            # El intento anterior pudo cerrar la conexión (el código incorrecto
+            # o la petición de contraseña 2FA pasan por el finally). Reconectar
+            # conserva la sesión y permite reintentar con la contraseña sin
+            # pedir un código nuevo.
+            if not client.is_connected():
+                await client.connect()
+            if pending.get("needs_password"):
+                # El código ya fue aceptado en un intento anterior; el cliente
+                # está esperando únicamente la contraseña 2FA. Reenviar el
+                # código aquí haría que Telegram respondiera
+                # PhoneCodeInvalidError porque ya quedó consumido.
                 if not password:
                     return {
                         "ok": False,
@@ -372,6 +377,22 @@ class AccountManager:
                         "error": "La cuenta tiene verificación en dos pasos. Escribe la contraseña.",
                     }
                 await client.sign_in(password=password)
+            else:
+                try:
+                    await client.sign_in(
+                        phone=pending["phone"],
+                        code=code,
+                        phone_code_hash=pending["phone_code_hash"],
+                    )
+                except SessionPasswordNeededError:
+                    pending["needs_password"] = True
+                    if not password:
+                        return {
+                            "ok": False,
+                            "needs_password": True,
+                            "error": "La cuenta tiene verificación en dos pasos. Escribe la contraseña.",
+                        }
+                    await client.sign_in(password=password)
 
             if not await client.is_user_authorized():
                 return {"ok": False, "error": "Telegram no autorizó la sesión"}
