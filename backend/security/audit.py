@@ -58,6 +58,24 @@ class Accion:
     CREDITOS_OTORGADOS = "creditos_otorgados"
     CREDITOS_RETIRADOS = "creditos_retirados"
     SALDO_AJUSTADO = "saldo_ajustado"
+    USUARIO_BANEADO = "usuario_baneado"
+    USUARIO_DESBANEADO = "usuario_desbaneado"
+    IP_BANEADA = "ip_baneada"
+    IP_DESBANEADA = "ip_desbaneada"
+    AUTO_BAN = "auto_ban"
+    TEST_DNI_USED = "test_dni_used"
+    TEST_DNI_AGREGADO = "test_dni_agregado"
+    TEST_DNI_ELIMINADO = "test_dni_eliminado"
+    TEST_DNI_PROTECCION_ACTIVADA = "test_dni_proteccion_activada"
+    TEST_DNI_PROTECCION_DESACTIVADA = "test_dni_proteccion_desactivada"
+    CUENTA_PRUEBA_AUTORIZADA = "cuenta_prueba_autorizada"
+    CUENTA_PRUEBA_RETIRADA = "cuenta_prueba_retirada"
+    COMPRA_APROBADA = "compra_aprobada"
+    COMPRA_RECHAZADA = "compra_rechazada"
+    PROMO_RECHAZADA = "promo_rechazada"
+    ADMIN_OPERACION = "operacion_administrativa"
+    ARCHIVOS_LIMPIADOS = "archivos_limpiados"
+    CAMPANA_EMAIL = "campana_email"
     PREMIUM_CAMBIADO = "premium_cambiado"
     ILIMITADO_OTORGADO = "ilimitado_otorgado"
     ILIMITADO_REVOCADO = "ilimitado_revocado"
@@ -101,6 +119,12 @@ def id_peticion(request=None) -> str:
     """
     if request is not None:
         try:
+            # El middleware asigna un id estable por petición para correlacionar
+            # la auditoría de ruta con la auditoría genérica de respaldo.
+            estado = getattr(request, "state", None)
+            asignado = getattr(estado, "request_id", None) if estado is not None else None
+            if asignado:
+                return str(asignado)[:64]
             cabecera = request.headers.get("x-request-id")
             if cabecera:
                 return str(cabecera)[:64]
@@ -137,6 +161,33 @@ def _datos_peticion(request) -> tuple[str | None, str | None]:
     return (str(ip)[:45] if ip else None), agente
 
 
+def enmascarar_dni(dni) -> str:
+    """Enmascara un DNI para alertas/auditoría: 72****76 (nunca completo)."""
+    limpio = "".join(ch for ch in str(dni or "") if ch.isdigit())
+    if len(limpio) == 8:
+        return f"{limpio[:2]}****{limpio[-2:]}"
+    if len(limpio) > 4:
+        return f"{limpio[:2]}****{limpio[-2:]}"
+    return "***"
+
+
+def _sanear_valor(clave: str, valor):
+    """Aplica enmascarado a DNI que puedan llegar en campos genéricos."""
+    if isinstance(valor, str):
+        clave_lower = str(clave).lower()
+        digitos = "".join(ch for ch in valor if ch.isdigit())
+        if (clave_lower in ("dni", "documento", "search_term", "termino", "target")
+                and len(digitos) == 8 and len(valor.strip()) == 8):
+            return enmascarar_dni(digitos)
+        if "*" in valor:
+            return sanitize_str(valor)
+    return valor
+
+
+def sanitize_str(valor: str) -> str:
+    return str(valor)[:500]
+
+
 def sanear_detalle(detalle: dict | None) -> dict | None:
     """
     Elimina del detalle cualquier clave sensible y recorta cadenas largas.
@@ -151,6 +202,7 @@ def sanear_detalle(detalle: dict | None) -> dict | None:
         if str(clave).strip().lower() in _CLAVES_PROHIBIDAS:
             limpio[str(clave)] = "[oculto]"
             continue
+        valor = _sanear_valor(str(clave), valor)
         if isinstance(valor, str) and len(valor) > _MAX_DETALLE_CADENA:
             limpio[clave] = valor[:_MAX_DETALLE_CADENA] + "…"
         elif isinstance(valor, (str, int, float, bool)) or valor is None:
@@ -162,6 +214,11 @@ def sanear_detalle(detalle: dict | None) -> dict | None:
         else:
             limpio[clave] = str(valor)[:120]
     return limpio
+
+
+def datos_peticion(request) -> tuple[str | None, str | None]:
+    """(IP, User-Agent) de forma pública para los métodos transaccionales."""
+    return _datos_peticion(request)
 
 
 def requiere_bitacora() -> bool:

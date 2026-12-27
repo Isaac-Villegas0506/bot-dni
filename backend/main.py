@@ -2,6 +2,7 @@ from fastapi import FastAPI, HTTPException, Depends, status, Form, Body, Query, 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from typing import Optional
 import re
@@ -27,6 +28,10 @@ import image_convert
 import unlimited_expiry
 from email_outbox import process_email_outbox, email_outbox_worker
 from query_recovery import QueryRecoveryMiddleware, respuesta_desde_fila
+from middleware.query_history import QueryHistoryMiddleware, set_query_meta
+from middleware.admin_audit import AdminAuditMiddleware
+import alerts
+import abuse_detection
 from telegram.gastos_parser import parse_consumos_pdf, parse_historial_txt
 
 # ─── Endurecimiento administrativo ────────────────────────────────────────
@@ -78,6 +83,23 @@ app = FastAPI(
     redoc_url=None if IS_PROD else "/redoc",
     openapi_url=None if IS_PROD else "/openapi.json",
 )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    """Registra el fallo y avisa por WhatsApp sin bloquear ni filtrar detalles."""
+    logger.exception("[SISTEMA] error no controlado en %s %s", request.method, request.url.path)
+    try:
+        await alerts.emit(db, "SYSTEM_ERROR", {
+            "service": "backend",
+            "where": f"{request.method} {request.url.path}",
+            "error_code": type(exc).__name__,
+            "reason": "Excepción no controlada en el backend",
+            "result": "HTTP 500",
+        }, event_id=f"unhandled_{audit.id_peticion(request)}")
+    except Exception:
+        logger.error("[ALERTAS] no se pudo emitir SYSTEM_ERROR")
+    return JSONResponse(status_code=500, content={"detail": "Error interno del servidor."})
 
 # --- Static Directories ---
 images_dir = Path(__file__).parent / "static" / "images"
@@ -284,6 +306,7 @@ async def root():
 bot_client = BotClient()
 db = Database()
 _email_worker_task = None
+_alert_worker_task = None
 
 def parse_user_agent(ua_string: str):
     if not ua_string: return {"device": "Desconocido", "browser": "Desconocido", "os": "Desconocido"}
@@ -306,12 +329,21 @@ def parse_user_agent(ua_string: str):
     return {"device": device, "browser": browser, "os": os_name}
 
 async def api_log_search(request: Request, user_id, term, search_type):
+    """Aporta metadatos al middleware; el middleware es quien guarda la fila.
+
+    Se conserva la firma antigua para no tocar decenas de endpoints. Si se
+    llama fuera de una petición de consulta (tests o tareas internas), se
+    guarda directamente como antes.
+    """
+    if set_query_meta(user_id=user_id, term=term, search_type=search_type):
+        return
     client_ip = ip_del_cliente(request)
     ua_str = request.headers.get("user-agent", "")
     ua_data = parse_user_agent(ua_str)
     try:
         await db.log_search(user_id, term, search_type, client_ip, ua_data["device"], ua_data["browser"], ua_data["os"], ua_str)
-    except Exception: pass
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[HISTORIAL] no se pudo guardar directamente: %s", exc)
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/auth/token", auto_error=False)
 AUTH_ERROR_HEADERS = {"WWW-Authenticate": "Bearer"}
@@ -513,6 +545,8 @@ async def _resolve_query_user(authorization: Optional[str]):
 
 
 app.add_middleware(QueryRecoveryMiddleware, db=db, resolve_user=_resolve_query_user)
+app.add_middleware(QueryHistoryMiddleware, db=db, resolve_user=_resolve_query_user)
+app.add_middleware(AdminAuditMiddleware, db=db, resolve_user=_resolve_query_user)
 
 
 async def _resolver_vencimiento_ilimitado(user: dict) -> dict:
@@ -754,16 +788,23 @@ async def startup_event():
 
     # Iniciar tarea de limpieza en background
     asyncio.create_task(cleanup_loop())
-    global _email_worker_task
+    global _email_worker_task, _alert_worker_task
     _email_worker_task = asyncio.create_task(email_outbox_worker(db))
+    _alert_worker_task = asyncio.create_task(alerts.alert_outbox_worker(db))
 
 @app.on_event("shutdown")
 async def shutdown_event():
-    global _email_worker_task
+    global _email_worker_task, _alert_worker_task
     if _email_worker_task:
         _email_worker_task.cancel()
         try:
             await _email_worker_task
+        except asyncio.CancelledError:
+            pass
+    if _alert_worker_task:
+        _alert_worker_task.cancel()
+        try:
+            await _alert_worker_task
         except asyncio.CancelledError:
             pass
     await bot_client.stop()
@@ -878,12 +919,19 @@ async def firebase_login(login_data: FirebaseLogin, request: Request):
         if user['status'] == 'banned':
              raise HTTPException(403, "Tu cuenta ha sido suspendida.")
 
-        access_token = create_access_token(data={"sub": user['email']})
+        es_admin_login = (
+            str(user.get('role')) == 'admin'
+            and admin_auth.es_correo_autorizado(user.get('email'))
+        )
+        access_token = create_access_token(
+            data={"sub": user['email']},
+            expires_delta=(timedelta(hours=sesiones_seguras.HORAS_SESION_ADMIN) if es_admin_login else None),
+        )
         # La sesión se anota en el servidor: es lo que permite revocarla luego
         # (logout real, "cerrar todas las sesiones", revocación individual).
         payload = decode_access_token(access_token, verify_expiration=False) or {}
         await sesiones_seguras.abrir_sesion(db, payload, access_token, request,
-                                           es_admin=user.get('role') == 'admin')
+                                           es_admin=es_admin_login)
         # Un login nuevo invalida lo emitido ANTES para ese correo: si alguien
         # se había copiado el token, deja de valer en cuanto el dueño vuelve a
         # entrar. El corte se toma un segundo ANTES de firmar el token y se
@@ -901,8 +949,32 @@ async def firebase_login(login_data: FirebaseLogin, request: Request):
                 db, audit.Accion.LOGIN_OK, audit.Resultado.OK,
                 actor=user, request=request,
                 detalle={"rol": user.get('role'),
-                         "autorizado": admin_auth.es_correo_autorizado(user.get('email'))},
+                         "autorizado": admin_auth.es_correo_autorizado(user.get('email')),
+                         "sesion": str(payload.get('jti') or '')[:24],
+                         "es_admin": es_admin_login},
             )
+        if es_admin_login:
+            await alerts.emit(db, "ADMIN_LOGIN", {
+                "user_id": user.get('id'), "user_email": user.get('email'),
+                "ip": ip_del_cliente(request),
+                "result": "Inicio de sesión administrativo correcto",
+                "detail": f"Sesión {str(payload.get('jti') or '')[:12]}… · dispositivo: {request.headers.get('user-agent', '')[:120]}",
+            }, event_id=f"admin_login_{payload.get('jti') or uuid.uuid4().hex}")
+            ip_anterior = (existing or {}).get('last_ip')
+            if ip_anterior and client_ip and ip_anterior != client_ip:
+                await alerts.emit(db, "SUSPICIOUS_LOGIN", {
+                    "user_id": user.get('id'), "user_email": user.get('email'),
+                    "ip": client_ip,
+                    "reason": f"Inicio de sesión administrativo desde una IP distinta a la última conocida ({ip_anterior})",
+                    "result": "Sesión iniciada; revisar si fue el propietario",
+                    "detail": f"Dispositivo: {request.headers.get('user-agent', '')[:120]}",
+                }, event_id=f"admin_new_ip_{payload.get('jti') or uuid.uuid4().hex}")
+        if is_new_user:
+            await alerts.emit(db, "NEW_USER", {
+                "user_id": user.get('id'), "user_email": user.get('email'),
+                "plan": "Cuenta gratuita", "credits": user.get('credits'),
+                "result": "Usuario registrado",
+            }, event_id=f"new_user_{user.get('id')}")
         return {"access_token": access_token, "token_type": "bearer", "user": user}
 
     except HTTPException as he:
@@ -922,6 +994,12 @@ async def firebase_login(login_data: FirebaseLogin, request: Request):
                         actor={"email": email}, request=request,
                         detalle={"motivo": str(he.detail)[:200]},
                     )
+                    await alerts.emit(db, "SUSPICIOUS_LOGIN", {
+                        "user_email": email,
+                        "ip": ip_del_cliente(request),
+                        "reason": "Intento fallido de inicio de sesión administrativo",
+                        "result": f"Rechazado: {str(he.detail)[:120]}",
+                    }, event_id=f"suspicious_login_{audit.id_peticion(request)}")
         except Exception:
             logger.error("[AUDITORIA] no se pudo anotar login fallido", exc_info=True)
         raise he
@@ -934,6 +1012,12 @@ async def firebase_login(login_data: FirebaseLogin, request: Request):
                     actor={"email": email}, request=request,
                     detalle={"motivo": "error_interno"},
                 )
+                await alerts.emit(db, "SUSPICIOUS_LOGIN", {
+                    "user_email": email,
+                    "ip": ip_del_cliente(request),
+                    "reason": "Error interno durante inicio de sesión administrativo",
+                    "result": "Fallido",
+                }, event_id=f"suspicious_login_{audit.id_peticion(request)}")
         except Exception:
             logger.error("[AUDITORIA] no se pudo anotar login fallido", exc_info=True)
         raise HTTPException(401, "No se pudo autenticar el usuario.")
@@ -1006,7 +1090,7 @@ async def read_users_me(current_user: dict = Depends(get_current_user)):
     return current_user
 
 # --- Admin Dependencies ---
-async def get_current_admin(current_user: dict = Depends(get_current_user)):
+async def get_current_admin(request: Request, current_user: dict = Depends(get_current_user)):
     """
     Autoriza una petición administrativa. Tres condiciones, todas en servidor.
 
@@ -1022,6 +1106,15 @@ async def get_current_admin(current_user: dict = Depends(get_current_user)):
         raise HTTPException(401, "No autenticado")
 
     motivo = admin_auth.motivo_denegacion_administrador(current_user)
+    # Segunda barrera en PostgreSQL: el rol admin sólo es válido si el correo
+    # está en la lista blanca persistente. Aunque alguien consiguiera poner
+    # role='admin' por SQL, sin esta fila no obtiene panel.
+    if motivo is None:
+        try:
+            if not await db.es_admin_autorizado(current_user.get('email')):
+                motivo = "correo_fuera_lista_bd"
+        except Exception:
+            motivo = "no_se_pudo_verificar_autorizacion"
     if motivo is not None:
         # Se registra el intento: es justo la clase de evento que permitió
         # detectar el incidente original, sólo que ahora deja rastro.
@@ -1029,8 +1122,22 @@ async def get_current_admin(current_user: dict = Depends(get_current_user)):
             await audit.registrar(
                 db, audit.Accion.ACCESO_DENEGADO, audit.Resultado.DENEGADO,
                 actor={"id": current_user.get("id"), "email": current_user.get("email")},
-                detalle={"motivo": motivo, "ruta": "admin"},
+                detalle={
+                    "motivo": motivo,
+                    "ruta": re.sub(r"(?<!\d)(\d{8})(?!\d)",
+                                   lambda m: f"{m.group(1)[:2]}****{m.group(1)[-2:]}",
+                                   request.url.path if request is not None else "admin"),
+                },
+                request=request,
             )
+            await alerts.emit(db, "SUSPICIOUS_LOGIN", {
+                "user_id": current_user.get("id"),
+                "user_email": current_user.get("email"),
+                "ip": ip_del_cliente(request) if request is not None else None,
+                "reason": f"Acceso denegado a ruta administrativa ({motivo})",
+                "result": "Denegado",
+                "detail": f"{request.method} {request.url.path}" if request is not None else None,
+            }, event_id=f"suspicious_admin_{audit.id_peticion(request)}")
         except Exception:
             pass
         if motivo == "rol_insuficiente":
@@ -1053,6 +1160,37 @@ def _exigir_propietario(usuario: dict):
         raise HTTPException(403, "Sólo el propietario principal puede realizar esta operación.")
 
 
+def _ctx_auditoria(request) -> dict:
+    """Contexto común para las operaciones transaccionales."""
+    ip, ua = audit.datos_peticion(request)
+    return {
+        "request_id": audit.id_peticion(request),
+        "ip": ip,
+        "user_agent": ua,
+    }
+
+
+def _fecha_filtro(valor, fin: bool = False):
+    """Interpreta fechas del panel; una fecha sin hora se toma en hora de Perú."""
+    if not valor:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        texto = str(valor).strip()
+        lima = ZoneInfo("America/Lima")
+        if len(texto) == 10:
+            desde = datetime.strptime(texto, "%Y-%m-%d").replace(tzinfo=lima)
+            if fin:
+                desde = desde + timedelta(days=1) - timedelta(microseconds=1)
+            return desde.astimezone(timezone.utc)
+        fecha = datetime.fromisoformat(texto.replace("Z", "+00:00"))
+        if fecha.tzinfo is None:
+            fecha = fecha.replace(tzinfo=lima)
+        return fecha.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
 async def _verificar_totp_obligatorio(admin: dict, codigo: str | None, request: Request,
                                        proposito: str) -> None:
     """
@@ -1069,7 +1207,8 @@ async def _verificar_totp_obligatorio(admin: dict, codigo: str | None, request: 
     """
     identificador = f"admin:{admin.get('id')}"
 
-    bloqueo = totp_seguro.segundos_bloqueado(identificador)
+    estado_bloqueo = await db.obtener_bloqueo_totp(admin.get('id'))
+    bloqueo = int(estado_bloqueo.get('bloqueado') or 0)
     if bloqueo > 0:
         await audit.registrar(
             db, audit.Accion.OTP_BLOQUEADO, audit.Resultado.BLOQUEADO,
@@ -1105,10 +1244,14 @@ async def _verificar_totp_obligatorio(admin: dict, codigo: str | None, request: 
 
     paso = totp_seguro.verificar_codigo(secreto, codigo, fila.get('ultimo_paso'))
     if paso is None:
-        bloqueo = totp_seguro.registrar_fallo(identificador)
+        fallo = await db.registrar_fallo_totp(admin.get('id'))
+        bloqueo = int(fallo.get('bloqueado') or 0)
         await audit.registrar(
             db, audit.Accion.OTP_FALLIDO, audit.Resultado.FALLIDO,
-            actor=admin, detalle={"proposito": proposito, "bloqueo_segundos": bloqueo},
+            actor=admin, detalle={
+                "proposito": proposito, "bloqueo_segundos": bloqueo,
+                "intentos_fallidos": fallo.get('intentos', 0),
+            },
             request=request,
         )
         if bloqueo:
@@ -1128,7 +1271,7 @@ async def _verificar_totp_obligatorio(admin: dict, codigo: str | None, request: 
         )
         raise HTTPException(401, "Ese código ya se utilizó. Espera al siguiente.")
 
-    totp_seguro.limpiar_intentos(identificador)
+    await db.limpiar_intentos_totp(admin.get('id'))
     await audit.registrar(
         db, audit.Accion.OTP_VERIFICADO, audit.Resultado.OK,
         actor=admin, detalle={"proposito": proposito}, request=request,
@@ -1178,6 +1321,8 @@ async def search_fiscalia(req: FiscaliaSearchRequest, request: Request, user: di
 
     except SinResultadosError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error Fiscalia API: {e}")
         raise internal_server_error()
@@ -1187,9 +1332,13 @@ ESTADOS_USUARIO = ('active', 'banned', 'suspended')
 
 class UserStatusUpdate(BaseModel):
     status: str # 'active', 'banned', 'suspended'
+    reason: str = ''
+    otp: Optional[str] = None
 
 class UserRoleUpdate(BaseModel):
     is_premium: bool
+    reason: str = ''
+    otp: Optional[str] = None
 
 class AnnouncementCreate(BaseModel):
     title: str
@@ -1202,6 +1351,7 @@ class AnnouncementStatusUpdate(BaseModel):
 class BanIPRequest(BaseModel):
     ip_address: str
     reason: str
+    otp: Optional[str] = None
 
 class CreditUpdate(BaseModel):
     amount: int
@@ -1245,6 +1395,7 @@ MAX_DAILY_REWARD = 50
 class BanIPByUserRequest(BaseModel):
     reason: str = 'Admin ban'
     also_ban_account: bool = False
+    otp: Optional[str] = None
 
 # --- Admin Routes ---
 
@@ -1293,24 +1444,33 @@ async def update_user_status(user_id: int, status_update: UserStatusUpdate, requ
         raise HTTPException(403, "La cuenta propietaria no puede cambiar su propio estado.")
     if bloqueo is not None:
         raise HTTPException(403, "La cuenta del propietario está protegida: no puede modificarse desde aquí.")
-    success = await db.update_user_status(user_id, estado)
-    if not success: raise HTTPException(500, "Error updating user")
-    await db.log_credit_change(user_id, 0, f"Estado de cuenta cambiado a «{estado}» por admin", admin.get('email', ''))
-    # Cada transición tiene su propia acción: antes "desbloquear" y "activar"
-    # caían en el mismo cajón, y no se distinguía una suspensión de un baneo.
+    if not objetivo:
+        raise HTTPException(404, "Usuario no encontrado")
+    # La operación (baneo/desbaneo/suspensión) exige OTP antes de tocar la BD.
+    await _verificar_totp_obligatorio(admin, status_update.otp, request, "cambio_estado_usuario")
+    antes = (objetivo or {}).get('status') or 'active'
     if estado == 'active':
-        accion = audit.Accion.CUENTA_ACTIVADA
+        accion = (audit.Accion.USUARIO_DESBANEADO
+                  if antes in ('banned', 'suspended') else audit.Accion.CUENTA_ACTIVADA)
     elif estado == 'suspended':
         accion = audit.Accion.USUARIO_BLOQUEADO
     else:
-        accion = audit.Accion.CUENTA_DESACTIVADA
-    if not await audit.registrar(
-        db, accion, audit.Resultado.OK,
-        actor=admin, objetivo=objetivo, request=request,
-        detalle={"estado_anterior": (objetivo or {}).get('status'), "estado_nuevo": estado},
-    ) and audit.requiere_bitacora():
-        logger.error("[AUDITORIA] cambio de estado sin bitácora: user_id=%s", user_id)
-    return {"message": "User status updated"}
+        accion = audit.Accion.USUARIO_BANEADO
+    motivo = (status_update.reason or f"Cambio de estado a «{estado}» desde el panel").strip()[:200]
+    res = await db.admin_cambiar_estado(
+        admin, user_id, estado, motivo, accion=accion,
+        otp_proposito="cambio_estado_usuario", **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(int(res.get('status') or 400), res.get('error') or "No se pudo cambiar el estado")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "user_id": user_id, "user_email": res.get('email'),
+        "change": f"Estado de cuenta: {res.get('antes')} → {res.get('despues')}",
+        "reason": motivo, "result": "Aplicado",
+        "detail": f"Realizado por {admin.get('email')}",
+    }, event_id=f"admin_status_{audit.id_peticion(request)}")
+    return {"message": "User status updated", "status": res.get('despues'),
+            "before": res.get('antes'), "after": res.get('despues')}
 
 def _prohibir_autobeneficio(user_id: int, admin: dict, que: str):
     """Un admin no puede darse créditos/Premium/ilimitado a sí mismo.
@@ -1333,22 +1493,29 @@ async def update_user_premium(user_id: int, role_update: UserRoleUpdate, request
                               admin: dict = Depends(get_current_admin)):
     _prohibir_autobeneficio(user_id, admin, "otorgarse Premium")
     objetivo = await db.get_user_by_id(user_id)
-    success = await db.toggle_premium(user_id, role_update.is_premium)
-    if not success: raise HTTPException(500, "Error updating user")
-    # Toda concesión de Premium queda auditada: antes este endpoint cambiaba
-    # is_premium sin dejar ningún rastro en credit_log.
-    await db.log_credit_change(
-        user_id, 0,
-        "Premium otorgado por admin" if role_update.is_premium else "Premium retirado por admin",
-        admin.get('email', '')
+    if not objetivo:
+        raise HTTPException(404, "Usuario no encontrado")
+    bloqueo = admin_auth.proteger_propietario(objetivo, admin)
+    if bloqueo is not None:
+        raise HTTPException(403, "La cuenta del propietario está protegida.")
+    await _verificar_totp_obligatorio(admin, role_update.otp, request, "premium_cambiado")
+    motivo = (role_update.reason or (
+        "Premium otorgado por admin" if role_update.is_premium else "Premium retirado por admin"
+    )).strip()[:200]
+    res = await db.admin_cambiar_premium(
+        admin, user_id, role_update.is_premium, motivo,
+        otp_proposito="premium_cambiado", **_ctx_auditoria(request),
     )
-    if not await audit.registrar(
-        db, audit.Accion.PREMIUM_CAMBIADO, audit.Resultado.OK,
-        actor=admin, objetivo=objetivo, request=request,
-        detalle={"is_premium": bool(role_update.is_premium)},
-    ) and audit.requiere_bitacora():
-        logger.error("[AUDITORIA] cambio de premium sin bitácora: user_id=%s", user_id)
-    return {"message": "User premium status updated"}
+    if not res.get('ok'):
+        raise HTTPException(int(res.get('status') or 400), res.get('error') or "No se pudo cambiar la membresía")
+    await alerts.emit(db, "CREDIT_CHANGE", {
+        "user_id": user_id, "user_email": res.get('email'),
+        "credits_before": None, "credits_delta": 0, "credits_after": None,
+        "reason": motivo,
+        "result": "Premium activado" if res.get('despues') else "Premium retirado",
+        "detail": f"Membresía anterior: {'Premium' if res.get('antes') else 'Estándar'}",
+    }, event_id=f"premium_{audit.id_peticion(request)}")
+    return {"message": "User premium status updated", "is_premium": res.get('despues')}
 
 @app.post("/api/admin/users/{user_id}/credits")
 async def add_user_credits(user_id: int, credit_update: CreditUpdate, request: Request,
@@ -1363,21 +1530,23 @@ async def add_user_credits(user_id: int, credit_update: CreditUpdate, request: R
     _prohibir_autobeneficio(user_id, admin, "añadirse créditos")
     # Segundo factor ANTES de tocar el saldo. Si esto falla, no se escribe nada.
     await _verificar_totp_obligatorio(admin, credit_update.otp, request, "creditos_otorgados")
-    objetivo = await db.get_user_by_id(user_id)
-    success = await db.add_credits(user_id, credit_update.amount)
-    if not success:
-        raise HTTPException(400, "No se pudieron añadir los créditos: usuario inexistente o saldo fuera de rango")
     motivo = (credit_update.reason or 'Regalo admin').strip()[:200]
-    await db.log_credit_change(user_id, credit_update.amount, reason=motivo, admin_email=admin.get('email', ''))
-    # Bitácora administrativa: antes sólo quedaba en credit_log, que no dice
-    # quién lo autorizó con 2FA ni desde qué IP.
-    if not await audit.registrar(
-        db, audit.Accion.CREDITOS_OTORGADOS, audit.Resultado.OK,
-        actor=admin, objetivo=objetivo, request=request,
-        detalle={"cantidad": credit_update.amount, "motivo": motivo},
-    ) and audit.requiere_bitacora():
-        logger.error("[AUDITORIA] créditos otorgados sin bitácora: user_id=%s", user_id)
-    return {"message": "Credits added successfully"}
+    res = await db.admin_ajustar_creditos(
+        admin, user_id, credit_update.amount, motivo,
+        accion=audit.Accion.CREDITOS_OTORGADOS, otp_proposito="creditos_otorgados",
+        **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(int(res.get('status') or 400), res.get('error') or "No se pudieron añadir los créditos")
+    await alerts.emit(db, "CREDIT_CHANGE", {
+        "user_id": user_id, "user_email": res.get('email'),
+        "credits_before": res.get('antes'), "credits_delta": res.get('efectivo'),
+        "credits_after": res.get('despues'), "reason": motivo,
+        "result": "Créditos añadidos",
+        "detail": f"Autorizado por {admin.get('email')}",
+    }, event_id=f"credits_add_{audit.id_peticion(request)}")
+    return {"message": "Credits added successfully", "before": res.get('antes'),
+            "after": res.get('despues'), "credits": res.get('despues')}
 
 @app.delete("/api/admin/users/{user_id}/credits")
 async def deduct_user_credits(user_id: int, body: CreditDeduct, request: Request,
@@ -1388,24 +1557,23 @@ async def deduct_user_credits(user_id: int, body: CreditDeduct, request: Request
         raise HTTPException(400, f"La cantidad máxima por operación es {MAX_CREDIT_GRANT}")
     _prohibir_autobeneficio(user_id, admin, "descontarse créditos")
     await _verificar_totp_obligatorio(admin, body.otp, request, "creditos_retirados")
-    before = await db.get_user_by_id(user_id)
-    if not before:
-        raise HTTPException(404, "Usuario no encontrado")
-    saldo_final = await db.remove_credits(user_id, body.amount)
-    if saldo_final is None:
-        raise HTTPException(400, "No se pudieron descontar los créditos")
-    # Se registra el cambio EFECTIVO: antes se anotaba -amount aunque el saldo
-    # solo bajara hasta 0, dejando un credit_log que no cuadra con el saldo.
-    efectivo = min(int(before.get('credits') or 0), body.amount)
     motivo = (body.reason or 'Deducción admin').strip()[:200]
-    await db.log_credit_change(user_id, -efectivo, reason=motivo, admin_email=admin.get('email', ''))
-    if not await audit.registrar(
-        db, audit.Accion.CREDITOS_RETIRADOS, audit.Resultado.OK,
-        actor=admin, objetivo=before, request=request,
-        detalle={"cantidad": efectivo, "motivo": motivo, "saldo_final": saldo_final},
-    ) and audit.requiere_bitacora():
-        logger.error("[AUDITORIA] créditos retirados sin bitácora: user_id=%s", user_id)
-    return {"message": "Credits deducted", "credits": saldo_final}
+    res = await db.admin_ajustar_creditos(
+        admin, user_id, -body.amount, motivo,
+        accion=audit.Accion.CREDITOS_RETIRADOS, otp_proposito="creditos_retirados",
+        **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(int(res.get('status') or 400), res.get('error') or "No se pudieron descontar los créditos")
+    await alerts.emit(db, "CREDIT_CHANGE", {
+        "user_id": user_id, "user_email": res.get('email'),
+        "credits_before": res.get('antes'), "credits_delta": res.get('efectivo'),
+        "credits_after": res.get('despues'), "reason": motivo,
+        "result": "Créditos descontados",
+        "detail": f"Autorizado por {admin.get('email')}",
+    }, event_id=f"credits_remove_{audit.id_peticion(request)}")
+    return {"message": "Credits deducted", "credits": res.get('despues'),
+            "before": res.get('antes'), "after": res.get('despues')}
 
 @app.get("/api/admin/users/{user_id}/detail")
 async def get_user_detail(user_id: int, admin: dict = Depends(get_current_admin)):
@@ -1418,21 +1586,72 @@ async def get_user_history_admin(user_id: int, limit: int = 100, search_type: st
     return await db.get_user_history(user_id, limit, search_type)
 
 @app.post("/api/admin/users/{user_id}/ban-ip")
-async def ban_user_ip(user_id: int, body: BanIPByUserRequest, admin: dict = Depends(get_current_admin)):
-    ok, ip_or_err = await db.ban_ip_for_user(user_id, body.reason)
-    if not ok: raise HTTPException(400, ip_or_err)
-    if body.also_ban_account:
-        await db.update_user_status(user_id, 'banned')
-    return {"message": f"IP {ip_or_err} baneada correctamente", "ip": ip_or_err}
+async def ban_user_ip(user_id: int, body: BanIPByUserRequest, request: Request,
+                      admin: dict = Depends(get_current_admin)):
+    objetivo = await db.get_user_by_id(user_id)
+    if not objetivo:
+        raise HTTPException(404, "Usuario no encontrado")
+    if admin_auth.proteger_propietario(objetivo, admin) is not None:
+        raise HTTPException(403, "La cuenta del propietario está protegida.")
+    await _verificar_totp_obligatorio(admin, body.otp, request, "baneo_ip_usuario")
+    res = await db.admin_banear_ip(
+        admin, "", body.reason, tambien_cuenta_id=user_id,
+        otp_proposito="baneo_ip_usuario", **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(int(res.get('status') or 400), res.get('error') or "No se pudo banear la IP")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "user_id": user_id, "user_email": res.get('email') or objetivo.get('email'),
+        "change": "IP baneada" + (" y cuenta baneada" if res.get('cuenta_baneada') else ""),
+        "reason": (body.reason or "Admin ban")[:200],
+        "result": "Aplicado", "detail": f"IP: {res.get('ip')}",
+    }, event_id=f"admin_ban_ip_{audit.id_peticion(request)}")
+    return {"message": f"IP {res.get('ip')} baneada correctamente", "ip": res.get('ip'),
+            "cuenta_baneada": res.get('cuenta_baneada')}
 
 # --- Global State ---
 MAINTENANCE_MODE = False
 
 @app.post("/api/admin/ban_ip")
-async def ban_ip(ban_req: BanIPRequest, admin: dict = Depends(get_current_admin)):
-    success = await db.ban_ip(ban_req.ip_address, ban_req.reason)
-    if not success: raise HTTPException(500, "Error banning IP")
-    return {"message": "IP banned"}
+async def ban_ip(ban_req: BanIPRequest, request: Request, admin: dict = Depends(get_current_admin)):
+    await _verificar_totp_obligatorio(admin, ban_req.otp, request, "baneo_ip")
+    res = await db.admin_banear_ip(
+        admin, ban_req.ip_address, ban_req.reason,
+        otp_proposito="baneo_ip", **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(int(res.get('status') or 500), res.get('error') or "Error banning IP")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": "IP baneada", "reason": (ban_req.reason or 'Admin ban')[:200],
+        "result": "Aplicado", "detail": f"IP: {res.get('ip')}",
+    }, event_id=f"admin_ban_ip_{audit.id_peticion(request)}")
+    return {"message": "IP banned", "ip": res.get('ip')}
+
+
+@app.get("/api/admin/security/ips")
+async def admin_listar_ips_baneadas(admin: dict = Depends(get_current_admin)):
+    return {"items": await db.listar_ips_baneadas()}
+
+
+class UnbanIPBody(BaseModel):
+    otp: Optional[str] = None
+    reason: str = ''
+
+
+@app.delete("/api/admin/security/ips/{ban_id}")
+async def admin_desbanear_ip(ban_id: int, body: UnbanIPBody, request: Request,
+                             admin: dict = Depends(get_current_admin)):
+    await _verificar_totp_obligatorio(admin, body.otp, request, "desbaneo_ip")
+    res = await db.admin_desbanear_ip(
+        admin, ban_id, otp_proposito="desbaneo_ip", **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(int(res.get('status') or 400), res.get('error') or "No se pudo desbanear la IP")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": "IP desbaneada", "reason": (body.reason or 'Desbaneo desde el panel')[:200],
+        "result": "Aplicado", "detail": f"IP: {res.get('ip')}",
+    }, event_id=f"admin_unban_ip_{audit.id_peticion(request)}")
+    return {"ok": True, "ip": res.get('ip')}
 
 def _nombre_bot(username: str) -> str:
     """Normaliza un username de bot: sin '@' (el pool los guarda con '@')."""
@@ -1947,25 +2166,21 @@ async def admin_grant_unlimited(user_id: int, body: dict, request: Request,
     # El plan ilimitado da acceso sin consumir créditos: altera el saldo igual
     # que un regalo de créditos y por eso exige el mismo segundo factor.
     await _verificar_totp_obligatorio(admin, body.get('otp'), request, "ilimitado_otorgado")
-    try:
-        ok = await db.grant_unlimited_access(user_id, days)
-        if not ok: raise HTTPException(500, "Error al otorgar acceso")
-        
-        # Log the action
-        await db.log_credit_change(user_id, 0, f"Acceso ilimitado otorgado por {days} días", admin['email'])
-        if not await audit.registrar(
-            db, audit.Accion.ILIMITADO_OTORGADO, audit.Resultado.OK,
-            actor=admin, objetivo=objetivo, request=request,
-            detalle={"dias": days},
-        ) and audit.requiere_bitacora():
-            logger.error("[AUDITORIA] ilimitado otorgado sin bitácora: user_id=%s", user_id)
-        
-        return {"ok": True}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error grant_unlimited: {e}")
-        raise internal_server_error()
+    motivo = (body.get('reason') or f"Acceso ilimitado otorgado por {days} días").strip()[:200]
+    res = await db.admin_otorgar_ilimitado(
+        admin, user_id, days, motivo, origen="admin",
+        otp_proposito="ilimitado_otorgado", **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(int(res.get('status') or 400), res.get('error') or "Error al otorgar acceso")
+    await alerts.emit(db, "CREDIT_CHANGE", {
+        "user_id": user_id, "user_email": res.get('email'),
+        "credits_before": None, "credits_delta": 0, "credits_after": None,
+        "reason": motivo,
+        "result": f"Acceso ilimitado otorgado por {days} días",
+        "detail": f"Vence: {res.get('unlimited_until')}",
+    }, event_id=f"unlimited_grant_{audit.id_peticion(request)}")
+    return {"ok": True, "unlimited_until": res.get('unlimited_until'), "days": days}
 
 @app.post("/api/admin/users/{user_id}/unlimited/revoke")
 async def admin_revoke_unlimited(user_id: int, request: Request,
@@ -1973,25 +2188,19 @@ async def admin_revoke_unlimited(user_id: int, request: Request,
     """Admin: revoca el acceso ilimitado a un usuario."""
     # Retirar el plan ilimitado también mueve el saldo disponible del usuario.
     await _verificar_totp_obligatorio(admin, request.query_params.get('otp'), request, "ilimitado_revocado")
-    objetivo = await db.get_user_by_id(user_id)
-    try:
-        ok = await db.revoke_unlimited_access(user_id)
-        if not ok: raise HTTPException(500, "Error al revocar acceso")
-        
-        # Log the action
-        await db.log_credit_change(user_id, 0, "Acceso ilimitado revocado por admin", admin['email'])
-        if not await audit.registrar(
-            db, audit.Accion.ILIMITADO_REVOCADO, audit.Resultado.OK,
-            actor=admin, objetivo=objetivo, request=request,
-        ) and audit.requiere_bitacora():
-            logger.error("[AUDITORIA] ilimitado revocado sin bitácora: user_id=%s", user_id)
-        
-        return {"ok": True}
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error revoke_unlimited: {e}")
-        raise internal_server_error()
+    motivo = "Acceso ilimitado revocado por admin"
+    res = await db.admin_revocar_ilimitado(
+        admin, user_id, motivo, otp_proposito="ilimitado_revocado",
+        **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(int(res.get('status') or 400), res.get('error') or "Error al revocar acceso")
+    await alerts.emit(db, "CREDIT_CHANGE", {
+        "user_id": user_id, "user_email": res.get('email'),
+        "credits_before": None, "credits_delta": 0, "credits_after": None,
+        "reason": motivo, "result": "Acceso ilimitado revocado",
+    }, event_id=f"unlimited_revoke_{audit.id_peticion(request)}")
+    return {"ok": True}
 
 @app.delete("/api/admin/clean-files")
 async def admin_clean_files(admin: dict = Depends(get_current_admin)):
@@ -2002,8 +2211,39 @@ async def admin_clean_files(admin: dict = Depends(get_current_admin)):
         logger.error(f"Error en limpieza manual: {e}")
         raise HTTPException(500, detail="Error limpiando archivos")
 @app.get("/api/admin/history")
-async def get_all_history(limit: int = 300, offset: int = 0, search_type: str = None, admin: dict = Depends(get_current_admin)):
-    return await db.get_all_history(limit, offset, search_type)
+async def get_all_history(
+    limit: int = 50,
+    offset: int = 0,
+    search_type: Optional[str] = None,
+    status: Optional[str] = None,
+    q: Optional[str] = None,
+    provider: Optional[str] = None,
+    search_types: Optional[str] = None,
+    tipo_usuario: Optional[str] = None,
+    desde: Optional[str] = None,
+    hasta: Optional[str] = None,
+    user_id: Optional[int] = None,
+    admin: dict = Depends(get_current_admin),
+):
+    limit = max(1, min(int(limit or 50), 200))
+    offset = max(0, int(offset or 0))
+    desde_dt = _fecha_filtro(desde, fin=False)
+    hasta_dt = _fecha_filtro(hasta, fin=True)
+    lista_tipos = [t.strip() for t in (search_types or "").split(",") if t.strip()]
+    tipo_usuario = (tipo_usuario or "").strip().lower() or None
+    if tipo_usuario not in (None, "registered", "guest"):
+        tipo_usuario = None
+    items = await db.get_all_history(
+        limit, offset, search_type, status=status, q=q, provider=provider,
+        desde=desde_dt, hasta=hasta_dt, user_id=user_id,
+        search_types=lista_tipos or None, tipo_usuario=tipo_usuario,
+    )
+    total = await db.contar_all_history(
+        search_type=search_type, status=status, q=q, provider=provider,
+        desde=desde_dt, hasta=hasta_dt, user_id=user_id,
+        search_types=lista_tipos or None, tipo_usuario=tipo_usuario,
+    )
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 @app.get("/api/admin/announcements")
 async def get_all_announcements_admin(admin: dict = Depends(get_current_admin)):
@@ -2031,6 +2271,7 @@ async def delete_announcement(id: int, admin: dict = Depends(get_current_admin))
 
 class MaintenanceUpdate(BaseModel):
     enabled: bool
+    otp: Optional[str] = None
 
 @app.get("/api/admin/maintenance")
 async def get_maintenance_status(admin: dict = Depends(get_current_admin)):
@@ -2040,6 +2281,7 @@ async def get_maintenance_status(admin: dict = Depends(get_current_admin)):
 async def set_maintenance_mode(update: MaintenanceUpdate, request: Request,
                                admin: dict = Depends(get_current_admin)):
     global MAINTENANCE_MODE
+    await _verificar_totp_obligatorio(admin, update.otp, request, "modo_mantenimiento")
     anterior = MAINTENANCE_MODE
     MAINTENANCE_MODE = update.enabled
     if not await audit.registrar(
@@ -2048,6 +2290,11 @@ async def set_maintenance_mode(update: MaintenanceUpdate, request: Request,
         detalle={"clave": "maintenance_mode", "anterior": anterior, "nuevo": update.enabled},
     ) and audit.requiere_bitacora():
         logger.error("[AUDITORIA] modo mantenimiento sin bitácora")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": "Modo mantenimiento",
+        "reason": f"{'Activado' if update.enabled else 'Desactivado'} desde el panel",
+        "result": "Aplicado", "detail": f"Antes: {anterior} · Ahora: {update.enabled}",
+    }, event_id=f"maintenance_{audit.id_peticion(request)}")
     return {"enabled": MAINTENANCE_MODE, "message": f"Maintenance mode {'enabled' if MAINTENANCE_MODE else 'disabled'}"}
 
 @app.get("/api/system/status")
@@ -2058,6 +2305,7 @@ async def get_system_status():
 
 class SettingUpdate(BaseModel):
     value: bool
+    otp: Optional[str] = None
 
 @app.get("/api/settings")
 async def get_system_settings():
@@ -2070,16 +2318,20 @@ async def get_admin_settings(admin: dict = Depends(get_current_admin)):
 @app.put("/api/admin/settings/{key}")
 async def update_system_setting(key: str, update: SettingUpdate, request: Request,
                                  admin: dict = Depends(get_current_admin)):
-    anterior = await db.get_setting(key)
-    success = await db.update_setting(key, update.value)
-    if not success: raise HTTPException(500, "Error updating setting")
-    if not await audit.registrar(
-        db, audit.Accion.CONFIG_CAMBIADA, audit.Resultado.OK,
-        actor=admin, request=request,
-        detalle={"clave": key, "anterior": anterior, "nuevo": update.value},
-    ) and audit.requiere_bitacora():
-        logger.error("[AUDITORIA] cambio de configuracion sin bitácora: %s", key)
-    return {"message": "Setting updated"}
+    await _verificar_totp_obligatorio(admin, update.otp, request, "cambio_configuracion")
+    res = await db.admin_update_setting(
+        admin, key, update.value, otp_proposito="cambio_configuracion",
+        **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(int(res.get('status') or 500), res.get('error') or "Error updating setting")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": f"Configuración: {key}",
+        "reason": "Cambio de funcionalidad/seguridad desde el panel",
+        "result": f"{res.get('anterior')} → {res.get('nuevo')}",
+        "detail": f"Realizado por {admin.get('email')}",
+    }, event_id=f"setting_{key}_{audit.id_peticion(request)}")
+    return {"message": "Setting updated", "anterior": res.get('anterior'), "nuevo": res.get('nuevo')}
 
 
 # --- User Routes ---
@@ -2148,22 +2400,21 @@ async def update_promo_status(req_id: int, body: PromoStatusUpdate, request: Req
     # por tanto exige el mismo segundo factor que un regalo de créditos.
     if body.status == 'approved':
         await _verificar_totp_obligatorio(admin, body.otp, request, "promo_aprobada")
-    # `update_promo_request_status` solo devuelve el user_id cuando la fila
-    # cambia de verdad: antes, volver a pulsar "Aprobar" sobre una solicitud ya
-    # aprobada regalaba otros 5 días ilimitados cada vez.
-    user_id = await db.update_promo_request_status(req_id, body.status, admin['id'])
-    if not user_id: raise HTTPException(409, "La solicitud no existe o ya fue procesada")
-    
+    res = await db.admin_resolver_promo(
+        admin, req_id, body.status,
+        otp_proposito="promo_aprobada" if body.status == 'approved' else None,
+        **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(int(res.get('status') or 409), res.get('error') or "No se pudo procesar la promo")
     if body.status == 'approved':
-        await db.grant_unlimited_access(user_id, 5)
-        await db.log_credit_change(user_id, 0, "Bono 5 días ilimitados por Promo TikTok", admin.get('email', 'admin'))
-        if not await audit.registrar(
-            db, audit.Accion.ILIMITADO_OTORGADO, audit.Resultado.OK,
-            actor=admin, objetivo={"id": user_id}, request=request,
-            detalle={"dias": 5, "origen": "promo_tiktok", "req_id": req_id},
-        ) and audit.requiere_bitacora():
-            logger.error("[AUDITORIA] promo aprobada sin bitácora: req_id=%s", req_id)
-
+        await alerts.emit(db, "CREDIT_CHANGE", {
+            "user_id": res.get('user_id'), "user_email": res.get('email'),
+            "credits_before": None, "credits_delta": 0, "credits_after": None,
+            "reason": "Bono 5 días ilimitados por Promo TikTok",
+            "result": "Promo aprobada",
+            "detail": f"Solicitud #{req_id}; vence: {res.get('unlimited_until')}",
+        }, event_id=f"promo_approved_{req_id}")
     return {"ok": True, "message": f"Solicitud marcada como {body.status}"}
 
 @app.get("/api/promos/history")
@@ -2203,6 +2454,8 @@ async def generate_c4_blue_api(request: Request, dni_data: dict = Body(...), use
         }
     except SinResultadosError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error C4 Blue API: {e}")
         raise internal_server_error()
@@ -2237,6 +2490,8 @@ async def generate_c4_inscripcion_api(request: Request, dni_data: dict = Body(..
         }
     except SinResultadosError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error C4 Inscripcion API: {e}")
         raise internal_server_error()
@@ -2266,6 +2521,8 @@ async def generate_dnie_api(request: Request, dni_data: dict = Body(...), user: 
         }
     except SinResultadosError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error DNI Electronico API: {e}")
         raise internal_server_error()
@@ -2294,6 +2551,8 @@ async def generate_dni_azul_api(request: Request, dni_data: dict = Body(...), us
         }
     except SinResultadosError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error DNI Azul API: {e}")
         raise internal_server_error()
@@ -2322,14 +2581,34 @@ async def generate_dni_amarillo_api(request: Request, dni_data: dict = Body(...)
         }
     except SinResultadosError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error DNI Amarillo API: {e}")
         raise internal_server_error()
 
 @app.get("/api/user/history")
-async def get_history(user: dict = Depends(get_current_user)):
+async def get_history(
+    user: dict = Depends(get_current_user),
+    limit: int = 50,
+    page: int = 1,
+    paged: bool = False,
+    search_type: Optional[str] = None,
+    search_types: Optional[str] = None,
+    q: Optional[str] = None,
+    status: Optional[str] = None,
+):
     if not user: raise HTTPException(401, "No autenticado")
-    return await db.get_user_history(user['id'])
+    if paged:
+        limit = max(1, min(int(limit or 20), 100))
+        page = max(1, int(page or 1))
+        lista_tipos = [t.strip() for t in (search_types or "").split(",") if t.strip()]
+        return await db.get_user_history_page(
+            user['id'], limit=limit, offset=(page - 1) * limit,
+            search_type=search_type, q=q, status=status, search_types=lista_tipos or None,
+        )
+    return await db.get_user_history(user['id'], limit=max(1, min(int(limit or 50), 200)),
+                                     search_type=search_type)
 
 @app.get("/api/announcements/active")
 async def get_announcements():
@@ -2380,9 +2659,11 @@ async def get_credit_costs():
 
 class CreditCostUpdate(BaseModel):
     cost: int
+    otp: Optional[str] = None
 
 @app.put("/api/admin/credits/costs/{option_id}")
-async def set_credit_cost(option_id: str, body: CreditCostUpdate, admin: dict = Depends(get_current_admin)):
+async def set_credit_cost(option_id: str, body: CreditCostUpdate, request: Request,
+                          admin: dict = Depends(get_current_admin)):
     """Admin-only: update the credit cost for an option."""
     # Antes los permisos se comprobaban leyendo la cabecera a mano: funcionaba,
     # pero saltaba la dependencia común (baneos, 401 homogéneo) y duplicaba
@@ -2399,9 +2680,32 @@ async def set_credit_cost(option_id: str, body: CreditCostUpdate, admin: dict = 
     # créditos gratis sin compra.
     if option_id == 'daily_reward' and body.cost > MAX_DAILY_REWARD:
         raise HTTPException(400, f"El bono diario no puede superar {MAX_DAILY_REWARD} créditos")
+    await _verificar_totp_obligatorio(admin, body.otp, request, "cambio_costo_creditos")
+    anterior = None
+    try:
+        costs = await db.get_credit_costs()
+        for c in (costs or []):
+            if str(c.get('option_id')) == option_id:
+                anterior = c.get('cost')
+                break
+    except Exception:
+        pass
     ok = await db.set_credit_cost(option_id, body.cost)
     if not ok:
         raise HTTPException(404, f"Opción '{option_id}' no encontrada")
+    await audit.registrar(
+        db, audit.Accion.CONFIG_CAMBIADA, audit.Resultado.OK,
+        actor=admin, request=request,
+        detalle={"clave": "costo_creditos", "option_id": option_id,
+                 "anterior": anterior, "nuevo": body.cost,
+                 "otp_verificado": True},
+    )
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": f"Costo de créditos: {option_id}",
+        "reason": "Cambio de precio desde el panel",
+        "result": f"{anterior} → {body.cost}",
+        "detail": f"Realizado por {admin.get('email')}",
+    }, event_id=f"credit_cost_{option_id}_{audit.id_peticion(request)}")
     return {"ok": True, "option_id": option_id, "new_cost": body.cost}
 
 class DniRequest(BaseModel):
@@ -2649,6 +2953,8 @@ async def search_facial_api(
         # Eliminar imagen temporal
         try:
             temp_path.unlink(missing_ok=True)
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Error deleting temp image: {e}")
 
@@ -2664,6 +2970,8 @@ async def search_facial_api(
         }
     except SinResultadosError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error Búsqueda Facial API: {e}")
         raise internal_server_error()
@@ -2717,6 +3025,8 @@ async def get_familiares_texto(request: Request, body: DniRequest, Authorization
         }
     except SinResultadosError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error Familiares Texto API: {e}")
         raise internal_server_error()
@@ -2760,6 +3070,8 @@ async def get_familiares_arbol_visual(request: Request, body: DniRequest, Author
         }
     except SinResultadosError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error Familiares Arbol Visual API: {e}")
         raise internal_server_error()
@@ -2809,6 +3121,8 @@ async def get_numeros_por_dni(request: Request, body: DniRequest, Authorization:
         }
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error Telefono Numeros DNI API: {e}")
         err_msg = str(e)
@@ -2857,6 +3171,8 @@ async def get_metadata_info(request: Request, body: MetadataRequest, Authorizati
         }
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error Info Global API: {e}")
         err_msg = str(e)
@@ -2903,6 +3219,8 @@ async def get_info_linea(request: Request, body: PhoneRequest, Authorization: Op
         }
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error Telefono Info Linea API: {e}")
         err_msg = str(e)
@@ -2940,6 +3258,8 @@ async def get_verificador_operadora(request: Request, body: PhoneRequest, Author
         raise HTTPException(503, detail=str(e), headers={"Retry-After": str(e.reintentar_en)})
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error Verificador Operadora API: {e}")
         err_msg = str(e)
@@ -3015,6 +3335,8 @@ async def get_titular_numero(request: Request, body: PhoneRequest, Authorization
         }
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error Titular Numero API: {e}")
         err_msg = str(e)
@@ -3061,6 +3383,8 @@ async def _cachear_foto_permanente(dni: str, ruta: Path) -> None:
         cached['imagen_url'] = url
         await db.save_dni(dni, cached)
         logger.warning(f"[IMG] Foto de {dni} publicada en ImgBB (DNI_FOTO_VISIBILIDAD=imgbb)")
+    except HTTPException:
+        raise
     except Exception as e:
         logger.warning(f"[IMG] No se pudo cachear la foto de {dni}: {e}")
 
@@ -3096,6 +3420,8 @@ async def _refrescar_foto_dni(dni: str) -> None:
             cached['imagen_url'] = url
             await db.save_dni(dni, cached)
             logger.warning(f"[CACHE] Foto de {dni} publicada en ImgBB (DNI_FOTO_VISIBILIDAD=imgbb)")
+    except HTTPException:
+        raise
     except Exception as e:
         logger.warning(f"[CACHE] No se pudo refrescar la foto de {dni}: {e}")
 
@@ -3315,6 +3641,8 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
 
     except BotsNoDisponiblesError as e:
         raise HTTPException(503, detail=str(e), headers={"Retry-After": str(e.reintentar_en)})
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Error name search: {e}")
         err_msg = str(e)
@@ -3621,11 +3949,21 @@ async def get_purchase_receipt_image(
 
 class PurchaseRejectBody(BaseModel):
     reason: str
+    otp: Optional[str] = None
+
+
+class PurchaseApproveBody(BaseModel):
+    otp: Optional[str] = None
 
 
 @app.put("/api/admin/purchases/{purchase_id}/approve")
-async def approve_purchase(purchase_id: int, admin: dict = Depends(get_current_admin)):
-    ok, msg, purchase = await db.approve_purchase(purchase_id, admin['id'])
+async def approve_purchase(purchase_id: int, body: PurchaseApproveBody, request: Request,
+                           admin: dict = Depends(get_current_admin)):
+    await _verificar_totp_obligatorio(admin, body.otp, request, "compra_aprobada")
+    ok, msg, purchase = await db.approve_purchase(
+        purchase_id, admin['id'], actor=admin, otp_proposito="compra_aprobada",
+        **_ctx_auditoria(request),
+    )
     if not ok:
         if "no encontrada" in msg.lower():
             raise HTTPException(404, msg)
@@ -3653,6 +3991,27 @@ async def approve_purchase(purchase_id: int, admin: dict = Depends(get_current_a
                 is_premium=bool(purchase.get('is_premium_plan', False) or purchase.get('unlimited_days'))
             ))
 
+    if purchase:
+        es_ilimitado = bool(purchase.get('is_premium_plan') or purchase.get('unlimited_days'))
+        await alerts.emit(db, "PAYMENT", {
+            "user_id": purchase.get('user_id'), "user_email": purchase.get('email'),
+            "plan": purchase.get('plan_label'),
+            "amount": float(purchase.get('amount_soles') or 0), "currency": "PEN",
+            "provider": purchase.get('payment_method') or "yape",
+            "reference": f"compra-{purchase_id}",
+            "credits_added": int(purchase.get('credits_to_assign') or 0),
+            "result": "Pago aprobado y beneficio acreditado",
+        }, event_id=f"payment_{purchase_id}")
+        await alerts.emit(db, "CREDIT_CHANGE", {
+            "user_id": purchase.get('user_id'), "user_email": purchase.get('email'),
+            "credits_before": None,
+            "credits_delta": int(purchase.get('credits_to_assign') or 0),
+            "credits_after": None,
+            "reason": f"Compra aprobada: {purchase.get('plan_label')}",
+            "result": "Plan ilimitado activado" if es_ilimitado else "Créditos acreditados",
+            "detail": f"Compra #{purchase_id}",
+        }, event_id=f"purchase_credit_{purchase_id}")
+
     return {
         "ok": True,
         "message": msg,
@@ -3662,11 +4021,16 @@ async def approve_purchase(purchase_id: int, admin: dict = Depends(get_current_a
 
 
 @app.put("/api/admin/purchases/{purchase_id}/reject")
-async def reject_purchase(purchase_id: int, body: PurchaseRejectBody, admin: dict = Depends(get_current_admin)):
+async def reject_purchase(purchase_id: int, body: PurchaseRejectBody, request: Request,
+                          admin: dict = Depends(get_current_admin)):
     motivo = (body.reason or '').strip()
     if len(motivo) < 3:
         raise HTTPException(422, "Escribe un motivo de rechazo de al menos 3 caracteres.")
-    ok, msg, purchase = await db.reject_purchase(purchase_id, admin['id'], motivo)
+    await _verificar_totp_obligatorio(admin, body.otp, request, "compra_rechazada")
+    ok, msg, purchase = await db.reject_purchase(
+        purchase_id, admin['id'], motivo, actor=admin,
+        otp_proposito="compra_rechazada", **_ctx_auditoria(request),
+    )
     if not ok:
         if "no encontrada" in msg.lower():
             raise HTTPException(404, msg)
@@ -3698,10 +4062,15 @@ async def reject_purchase(purchase_id: int, body: PurchaseRejectBody, admin: dic
 
 
 @app.put("/api/admin/purchases/{purchase_id}/process")
-async def process_purchase(purchase_id: int, admin: dict = Depends(get_current_admin)):
+async def process_purchase(purchase_id: int, request: Request, admin: dict = Depends(get_current_admin)):
     ok = await db.set_purchase_processing(purchase_id, admin['id'])
     if not ok:
         raise HTTPException(500, "Error actualizando solicitud")
+    await audit.registrar(
+        db, audit.Accion.ADMIN_OPERACION, audit.Resultado.OK,
+        actor=admin, request=request,
+        detalle={"operacion": "compra_en_proceso", "compra_id": purchase_id},
+    )
     return {"ok": True}
 
 
@@ -3728,9 +4097,11 @@ class CreditPackageUpdateBody(BaseModel):
     is_premium: bool
     is_active: bool
     unlimited_days: Optional[int] = None
+    otp: Optional[str] = None
 
 @app.put("/api/admin/credit-packages/{package_id}")
-async def update_credit_package_info(package_id: int, body: CreditPackageUpdateBody, admin: dict = Depends(get_current_admin)):
+async def update_credit_package_info(package_id: int, body: CreditPackageUpdateBody, request: Request,
+                                     admin: dict = Depends(get_current_admin)):
     """Admin: actualiza la información o estado de un paquete de créditos."""
     # Validación de servidor: los valores llegan del panel, pero el servidor no
     # puede confiar en que el panel los valide. Antes se aceptaba price=0,
@@ -3747,6 +4118,16 @@ async def update_credit_package_info(package_id: int, body: CreditPackageUpdateB
             raise HTTPException(400, f"Un paquete ilimitado necesita entre 1 y {MAX_UNLIMITED_DAYS} días")
     elif body.is_active and body.credits <= 0:
         raise HTTPException(400, "Un paquete activo debe acreditar créditos")
+    await _verificar_totp_obligatorio(admin, body.otp, request, "cambio_paquete_creditos")
+    anterior = None
+    try:
+        paquetes = await db.get_credit_packages(public_only=False)
+        for p in (paquetes or []):
+            if int(p.get('id') or 0) == int(package_id):
+                anterior = {k: (str(v) if hasattr(v, 'isoformat') else v) for k, v in p.items()}
+                break
+    except Exception:
+        pass
     ok = await db.update_credit_package(
         package_id, 
         body.name, 
@@ -3759,6 +4140,22 @@ async def update_credit_package_info(package_id: int, body: CreditPackageUpdateB
 
     if not ok:
         raise HTTPException(500, "No se pudo actualizar el paquete o no hubo cambios")
+    await audit.registrar(
+        db, audit.Accion.CONFIG_CAMBIADA, audit.Resultado.OK,
+        actor=admin, request=request,
+        detalle={"clave": "paquete_creditos", "package_id": package_id,
+                 "anterior": anterior,
+                 "nuevo": {"name": body.name, "price_soles": body.price_soles,
+                           "credits": body.credits, "is_premium": body.is_premium,
+                           "is_active": body.is_active, "unlimited_days": body.unlimited_days},
+                 "otp_verificado": True},
+    )
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": f"Paquete de créditos: {body.name}",
+        "reason": "Cambio de paquete/precio desde el panel",
+        "result": f"S/ {body.price_soles} · {body.credits} créditos",
+        "detail": f"Realizado por {admin.get('email')}",
+    }, event_id=f"credit_package_{package_id}_{audit.id_peticion(request)}")
     return {"ok": True, "message": "Paquete actualizado correctamente"}
 
 
@@ -5324,16 +5721,22 @@ async def admin_otp_activate(body: VerificarOTP, request: Request,
         raise HTTPException(500, "Secreto ilegible. Vuelve a generar el QR.")
 
     identificador = f"admin:{admin.get('id')}"
-    if totp_seguro.segundos_bloqueado(identificador) > 0:
+    bloqueo_estado = await db.obtener_bloqueo_totp(admin.get('id'))
+    if int(bloqueo_estado.get('bloqueado') or 0) > 0:
         raise HTTPException(429, "Demasiados intentos. Espera unos minutos.")
     paso = totp_seguro.verificar_codigo(secreto, body.codigo)
     if paso is None:
-        totp_seguro.registrar_fallo(identificador)
+        await db.registrar_fallo_totp(admin.get('id'))
         await audit.registrar(
             db, audit.Accion.OTP_FALLIDO, audit.Resultado.FALLIDO,
             actor=admin, request=request, detalle={"etapa": "activacion"},
         )
         raise HTTPException(401, "El código no es válido. Comprueba la hora del dispositivo.")
+
+    # El código de activación tampoco puede reutilizarse para una operación.
+    if not await db.marcar_paso_totp(admin.get('id'), paso):
+        await _otp_fallido(admin, request, identificador, "activacion")
+        raise HTTPException(401, "Ese código ya se utilizó. Espera al siguiente.")
 
     codigos = totp_seguro.generar_codigos_recuperacion()
     huellas = [totp_seguro.huella_codigo_recuperacion(c) for c in codigos]
@@ -5341,7 +5744,7 @@ async def admin_otp_activate(body: VerificarOTP, request: Request,
         raise HTTPException(500, "No se pudieron guardar los códigos de recuperación.")
     await db.guardar_totp(admin.get('id'), fila['secret_cifrado'], activo=True)
 
-    totp_seguro.limpiar_intentos(identificador)
+    await db.limpiar_intentos_totp(admin.get('id'))
     await audit.registrar(
         db, audit.Accion.OTP_CONFIGURADO, audit.Resultado.OK,
         actor=admin, request=request, detalle={"etapa": "activado", "codigos": len(codigos)},
@@ -5370,7 +5773,8 @@ async def admin_otp_disable(body: VerificarOTP, request: Request,
         raise HTTPException(500, "Secreto ilegible.")
 
     identificador = f"admin:{admin.get('id')}"
-    if totp_seguro.segundos_bloqueado(identificador) > 0:
+    bloqueo_estado = await db.obtener_bloqueo_totp(admin.get('id'))
+    if int(bloqueo_estado.get('bloqueado') or 0) > 0:
         raise HTTPException(429, "Demasiados intentos. Espera unos minutos.")
 
     paso = totp_seguro.verificar_codigo(secreto, body.codigo, fila.get('ultimo_paso'))
@@ -5379,7 +5783,7 @@ async def admin_otp_disable(body: VerificarOTP, request: Request,
         raise HTTPException(401, "Código incorrecto o ya utilizado.")
 
     await db.desactivar_totp(admin.get('id'))
-    totp_seguro.limpiar_intentos(identificador)
+    await db.limpiar_intentos_totp(admin.get('id'))
     await audit.registrar(
         db, audit.Accion.OTP_DESACTIVADO, audit.Resultado.OK,
         actor=admin, request=request,
@@ -5399,7 +5803,8 @@ async def admin_otp_recovery(body: CodigoRecuperacion, request: Request,
     """
     huella = totp_seguro.huella_codigo_recuperacion(body.codigo)
     identificador = f"admin:{admin.get('id')}"
-    if totp_seguro.segundos_bloqueado(identificador) > 0:
+    bloqueo_estado = await db.obtener_bloqueo_totp(admin.get('id'))
+    if int(bloqueo_estado.get('bloqueado') or 0) > 0:
         raise HTTPException(429, "Demasiados intentos. Espera unos minutos.")
 
     if not await db.consumir_codigo_recuperacion(admin.get('id'), huella):
@@ -5407,7 +5812,7 @@ async def admin_otp_recovery(body: CodigoRecuperacion, request: Request,
         raise HTTPException(401, "Código de recuperación inválido o ya utilizado.")
 
     await db.desactivar_totp(admin.get('id'))
-    totp_seguro.limpiar_intentos(identificador)
+    await db.limpiar_intentos_totp(admin.get('id'))
     await audit.registrar(
         db, audit.Accion.OTP_RECUPERACION_USADA, audit.Resultado.OK,
         actor=admin, request=request,
@@ -5418,11 +5823,13 @@ async def admin_otp_recovery(body: CodigoRecuperacion, request: Request,
 
 async def _otp_fallido(admin: dict, request, identificador: str, etapa: str):
     """Anota un fallo de OTP con su bloqueo (evita duplicar el bloque en cada ruta)."""
-    bloqueo = totp_seguro.registrar_fallo(identificador)
+    fallo = await db.registrar_fallo_totp(admin.get('id'))
+    bloqueo = int(fallo.get('bloqueado') or 0)
     await audit.registrar(
         db, audit.Accion.OTP_FALLIDO, audit.Resultado.FALLIDO,
         actor=admin, request=request,
-        detalle={"etapa": etapa, "bloqueo_segundos": bloqueo},
+        detalle={"etapa": etapa, "bloqueo_segundos": bloqueo,
+                 "intentos_fallidos": fallo.get('intentos', 0)},
     )
 
 
@@ -5523,13 +5930,373 @@ async def admin_invalidar_sesiones_administrativas(request: Request,
 
 
 @app.get("/api/admin/security/audit")
-async def admin_leer_auditoria(limit: int = 100, offset: int = 0,
-                                accion: Optional[str] = None,
-                                admin: dict = Depends(get_current_admin)):
-    """Bitácora administrativa (inmutable, sólo lectura desde aquí)."""
-    limit = max(1, min(int(limit), 500))
-    filas = await db.get_auditoria(limit=limit, offset=offset, accion=accion)
-    return {"eventos": filas, "total": await db.contar_auditoria()}
+async def admin_leer_auditoria(
+    limit: int = 50,
+    offset: int = 0,
+    page: int = 1,
+    accion: Optional[str] = None,
+    acciones: Optional[str] = None,
+    resultado: Optional[str] = None,
+    actor_email: Optional[str] = None,
+    objetivo: Optional[str] = None,
+    desde: Optional[str] = None,
+    hasta: Optional[str] = None,
+    admin: dict = Depends(get_current_admin),
+):
+    """Bitácora administrativa con filtros y paginación real."""
+    limit = max(1, min(int(limit or 50), 200))
+    page = max(1, int(page or 1))
+    offset = max(0, int(offset or 0)) if offset else (page - 1) * limit
+    page = (offset // limit) + 1
+    lista_acciones = [a.strip() for a in (acciones or "").split(",") if a.strip()]
+    if accion:
+        lista_acciones.append(accion)
+    desde_dt = _fecha_filtro(desde, fin=False)
+    hasta_dt = _fecha_filtro(hasta, fin=True)
+    filas = await db.get_auditoria(
+        limit=limit, offset=offset, accion=accion,
+        acciones=lista_acciones or None, actor_email=actor_email,
+        resultado=resultado, objetivo=objetivo, desde=desde_dt, hasta=hasta_dt,
+    )
+    total = await db.contar_auditoria_filtros(
+        accion=accion, acciones=lista_acciones or None, actor_email=actor_email,
+        resultado=resultado, objetivo=objetivo, desde=desde_dt, hasta=hasta_dt,
+    )
+    return {
+        "eventos": filas, "items": filas, "total": total, "limit": limit,
+        "offset": offset, "page": page, "total_pages": max(1, (total + limit - 1) // limit),
+    }
+
+
+@app.get("/api/admin/audit")
+async def admin_audit_page(
+    limit: int = 50, page: int = 1, accion: Optional[str] = None,
+    acciones: Optional[str] = None, resultado: Optional[str] = None,
+    actor_email: Optional[str] = None, objetivo: Optional[str] = None,
+    desde: Optional[str] = None, hasta: Optional[str] = None,
+    admin: dict = Depends(get_current_admin),
+):
+    """Alias explícito para la nueva pantalla Registro de auditoría."""
+    return await admin_leer_auditoria(
+        limit=limit, page=page, accion=accion, acciones=acciones,
+        resultado=resultado, actor_email=actor_email, objetivo=objetivo,
+        desde=desde, hasta=hasta, admin=admin,
+    )
+
+
+@app.get("/api/admin/audit/meta")
+async def admin_audit_meta(admin: dict = Depends(get_current_admin)):
+    return await db.get_auditoria_meta()
+
+
+@app.get("/api/admin/security/sessions/history")
+async def admin_session_history(
+    limit: int = 50, page: int = 1, email: Optional[str] = None,
+    desde: Optional[str] = None, hasta: Optional[str] = None,
+    solo_admin: bool = True, admin: dict = Depends(get_current_admin),
+):
+    limit = max(1, min(int(limit or 50), 200))
+    page = max(1, int(page or 1))
+    desde_dt = _fecha_filtro(desde, fin=False)
+    hasta_dt = _fecha_filtro(hasta, fin=True)
+    items = await db.listar_sesiones_historial(
+        limit=limit, offset=(page - 1) * limit, email=email,
+        solo_admin=solo_admin, desde=desde_dt, hasta=hasta_dt,
+    )
+    total = await db.contar_sesiones_historial(
+        email=email, solo_admin=solo_admin, desde=desde_dt, hasta=hasta_dt,
+    )
+    # Intentos fallidos recientes: viven en la bitácora, no en admin_sessions.
+    fallos = await db.get_auditoria(
+        limit=20, accion=audit.Accion.LOGIN_FALLIDO,
+        desde=desde_dt, hasta=hasta_dt,
+    )
+    return {
+        "items": items, "total": total, "limit": limit, "page": page,
+        "total_pages": max(1, (total + limit - 1) // limit),
+        "intentos_fallidos": fallos,
+    }
+
+
+# ── Protección mediante DNI de prueba ───────────────────────────────────
+class TestDniToggle(BaseModel):
+    enabled: bool
+    otp: Optional[str] = None
+    reason: str = ''
+
+
+class TestDniAdd(BaseModel):
+    dni: str
+    descripcion: str = ''
+
+
+class TestAccountAdd(BaseModel):
+    user_id: Optional[int] = None
+    email: Optional[str] = None
+    motivo: str = ''
+    otp: Optional[str] = None
+
+
+class AbuseConfigUpdate(BaseModel):
+    abuse_enabled: Optional[bool] = None
+    auto_ban_enabled: Optional[bool] = None
+    abuse_repeat_threshold: Optional[int] = None
+    abuse_repeat_window_minutes: Optional[int] = None
+    abuse_pattern_window_minutes: Optional[int] = None
+    abuse_pattern_min_distinct: Optional[int] = None
+    abuse_alert_cooldown_minutes: Optional[int] = None
+    otp: Optional[str] = None
+
+
+@app.get("/api/admin/test-dni/config")
+async def admin_test_dni_config(admin: dict = Depends(get_current_admin)):
+    config = await db.get_security_config()
+    valores = {k: (v.get('value') if isinstance(v, dict) else v) for k, v in config.items()}
+    return {
+        "enabled": bool(valores.get('test_dni_protection_enabled', False)),
+        "dnis": await db.listar_test_dnis(),
+        "accounts": await db.listar_cuentas_prueba(),
+        "config": valores,
+        "config_meta": {
+            k: {"updated_at": v.get('updated_at'), "updated_by": v.get('updated_by')}
+            for k, v in config.items() if isinstance(v, dict)
+        },
+        "entorno_produccion": abuse_detection.es_entorno_produccion(),
+        "auto_ban_activo": bool(abuse_detection.es_entorno_produccion()
+                                 and valores.get('auto_ban_enabled', True)
+                                 and valores.get('test_dni_protection_enabled', False)),
+    }
+
+
+@app.post("/api/admin/test-dni/protection")
+async def admin_test_dni_protection(body: TestDniToggle, request: Request,
+                                     admin: dict = Depends(get_current_admin)):
+    es_activar = bool(body.enabled)
+    # Regla explícita: activar no exige OTP; desactivar SÍ, y si el código no
+    # es válido no se ejecuta el cambio.
+    if not es_activar:
+        await _verificar_totp_obligatorio(admin, body.otp, request, "desactivar_proteccion_dni_prueba")
+    motivo = (body.reason or ("Activación de la protección" if es_activar else "Desactivación de la protección")).strip()[:200]
+    accion = (audit.Accion.TEST_DNI_PROTECCION_ACTIVADA if es_activar
+              else audit.Accion.TEST_DNI_PROTECCION_DESACTIVADA)
+    res = await db.set_security_config(
+        'test_dni_protection_enabled', bool(es_activar), admin,
+        accion=accion, detalle={
+            "motivo": motivo, "otp_verificado": not es_activar,
+            "otp_proposito": None if es_activar else "desactivar_proteccion_dni_prueba",
+        }, **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(500, res.get('error') or "No se pudo cambiar la protección")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": "Protección mediante DNI de prueba",
+        "reason": motivo,
+        "result": "Activada" if es_activar else "Desactivada",
+        "detail": f"Realizado por {admin.get('email')}; OTP: {'verificado' if not es_activar else 'no requerido'}",
+    }, event_id=f"test_dni_protection_{audit.id_peticion(request)}")
+    return {"ok": True, "enabled": es_activar, "message": "Protección activada" if es_activar else "Protección desactivada"}
+
+
+@app.post("/api/admin/test-dni/dnis")
+async def admin_test_dni_add(body: TestDniAdd, request: Request,
+                             admin: dict = Depends(get_current_admin)):
+    dni = (body.dni or '').strip()
+    if not re.fullmatch(r"\d{8}", dni):
+        raise HTTPException(400, "El DNI debe tener exactamente 8 dígitos")
+    res = await db.agregar_test_dni(
+        dni, (body.descripcion or '').strip()[:255], admin,
+        **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(409, res.get('error') or "No se pudo agregar el DNI")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": "DNI de prueba agregado",
+        "reason": (body.descripcion or 'Lista de pruebas')[:200],
+        "result": "Agregado",
+        "detail": f"DNI {audit.enmascarar_dni(dni)} por {admin.get('email')}",
+    }, event_id=f"test_dni_add_{audit.id_peticion(request)}")
+    return {"ok": True, "message": "DNI de prueba agregado"}
+
+
+@app.delete("/api/admin/test-dni/dnis/{dni}")
+async def admin_test_dni_delete(dni: str, request: Request,
+                                 admin: dict = Depends(get_current_admin)):
+    if not re.fullmatch(r"\d{8}", (dni or '').strip()):
+        raise HTTPException(400, "DNI inválido")
+    await _verificar_totp_obligatorio(admin, request.query_params.get('otp'), request, "eliminar_dni_prueba")
+    res = await db.eliminar_test_dni(dni.strip(), admin, **_ctx_auditoria(request))
+    if not res.get('ok'):
+        raise HTTPException(404, res.get('error') or "DNI de prueba no encontrado")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": "DNI de prueba eliminado",
+        "reason": "Retirado de la lista de pruebas",
+        "result": "Eliminado",
+        "detail": f"DNI {audit.enmascarar_dni(dni)} por {admin.get('email')}",
+    }, event_id=f"test_dni_delete_{audit.id_peticion(request)}")
+    return {"ok": True, "message": "DNI de prueba eliminado"}
+
+
+@app.get("/api/admin/test-dni/incidents")
+async def admin_test_dni_incidents(
+    limit: int = 50, page: int = 1, kind: Optional[str] = None,
+    severity: Optional[str] = None, user_id: Optional[int] = None,
+    desde: Optional[str] = None, hasta: Optional[str] = None,
+    admin: dict = Depends(get_current_admin),
+):
+    limit = max(1, min(int(limit or 50), 200))
+    page = max(1, int(page or 1))
+    desde_dt = _fecha_filtro(desde, fin=False)
+    hasta_dt = _fecha_filtro(hasta, fin=True)
+    items = await db.listar_abuse_events(
+        limit=limit, offset=(page - 1) * limit, kind=kind, severity=severity,
+        user_id=user_id, desde=desde_dt, hasta=hasta_dt,
+    )
+    total = await db.contar_abuse_events(
+        kind=kind, severity=severity, user_id=user_id,
+        desde=desde_dt, hasta=hasta_dt,
+    )
+    return {"items": items, "total": total, "limit": limit, "page": page,
+            "total_pages": max(1, (total + limit - 1) // limit)}
+
+
+@app.post("/api/admin/test-dni/accounts")
+async def admin_test_account_add(body: TestAccountAdd, request: Request,
+                                 admin: dict = Depends(get_current_admin)):
+    await _verificar_totp_obligatorio(admin, body.otp, request, "autorizar_cuenta_prueba")
+    objetivo = None
+    if body.user_id is not None:
+        objetivo = await db.get_user_by_id(int(body.user_id))
+    elif body.email:
+        objetivo = await db.get_user_by_email(body.email.strip().lower())
+    if not objetivo:
+        raise HTTPException(404, "Cuenta no encontrada")
+    if str(objetivo.get('role')) == 'admin' or admin_auth.es_correo_autorizado(objetivo.get('email')):
+        raise HTTPException(400, "La cuenta administradora ya está exenta; no hace falta autorizarla.")
+    res = await db.agregar_cuenta_prueba(
+        int(objetivo['id']), objetivo.get('email'), (body.motivo or '').strip()[:255],
+        admin, **_ctx_auditoria(request),
+    )
+    if not res.get('ok'):
+        raise HTTPException(500, res.get('error') or "No se pudo autorizar la cuenta")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "user_id": objetivo.get('id'), "user_email": objetivo.get('email'),
+        "change": "Cuenta autorizada para pruebas con DNI de prueba",
+        "reason": (body.motivo or 'Autorización explícita')[:200],
+        "result": "Autorizada",
+        "detail": f"Realizado por {admin.get('email')}",
+    }, event_id=f"test_account_add_{objetivo.get('id')}_{audit.id_peticion(request)}")
+    return {"ok": True, "message": "Cuenta autorizada para pruebas"}
+
+
+@app.delete("/api/admin/test-dni/accounts/{user_id}")
+async def admin_test_account_remove(user_id: int, request: Request,
+                                    admin: dict = Depends(get_current_admin)):
+    await _verificar_totp_obligatorio(admin, request.query_params.get('otp'), request, "retirar_cuenta_prueba")
+    res = await db.eliminar_cuenta_prueba(user_id, admin, **_ctx_auditoria(request))
+    if not res.get('ok'):
+        raise HTTPException(404, res.get('error') or "La cuenta no estaba autorizada")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "user_id": user_id, "change": "Autorización de prueba retirada",
+        "reason": "Retiro explícito de excepción", "result": "Retirada",
+        "detail": f"Realizado por {admin.get('email')}",
+    }, event_id=f"test_account_remove_{user_id}_{audit.id_peticion(request)}")
+    return {"ok": True, "message": "Autorización retirada"}
+
+
+@app.put("/api/admin/security/abuse-config")
+async def admin_abuse_config(body: AbuseConfigUpdate, request: Request,
+                              admin: dict = Depends(get_current_admin)):
+    await _verificar_totp_obligatorio(admin, body.otp, request, "cambio_reglas_abuso")
+    cambios = {}
+    for campo in ("abuse_repeat_threshold", "abuse_repeat_window_minutes",
+                  "abuse_pattern_window_minutes", "abuse_pattern_min_distinct",
+                  "abuse_alert_cooldown_minutes"):
+        valor = getattr(body, campo)
+        if valor is not None:
+            if valor < 1 or valor > 10000:
+                raise HTTPException(400, f"Valor fuera de rango para {campo}")
+            cambios[campo] = int(valor)
+    for campo in ("abuse_enabled", "auto_ban_enabled"):
+        valor = getattr(body, campo)
+        if valor is not None:
+            cambios[campo] = bool(valor)
+    if body.abuse_repeat_threshold is not None and body.abuse_repeat_threshold < 2:
+        raise HTTPException(400, "El umbral de repetición debe ser al menos 2")
+    if body.abuse_pattern_min_distinct is not None and body.abuse_pattern_min_distinct < 2:
+        raise HTTPException(400, "El mínimo de DNI distintos debe ser al menos 2")
+    if not cambios:
+        raise HTTPException(400, "No hay cambios que aplicar")
+    aplicados = {}
+    for key, value in cambios.items():
+        res = await db.set_security_config(
+            key, value, admin, accion=audit.Accion.CONFIG_CAMBIADA,
+            detalle={"motivo": "Ajuste de reglas de detección de abuso",
+                     "otp_verificado": True, "otp_proposito": "cambio_reglas_abuso"},
+            **_ctx_auditoria(request),
+        )
+        if not res.get('ok'):
+            raise HTTPException(500, res.get('error') or f"No se pudo guardar {key}")
+        aplicados[key] = value
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": "Reglas de detección de abuso",
+        "reason": "Umbrales/ventanas actualizados desde el panel",
+        "result": "Aplicado", "detail": str(aplicados)[:400],
+    }, event_id=f"abuse_config_{audit.id_peticion(request)}")
+    return {"ok": True, "aplicados": aplicados}
+
+
+# ── Alertas WhatsApp: estado, QR y prueba ────────────────────────────────
+@app.get("/api/admin/whatsapp/status")
+async def admin_whatsapp_status(admin: dict = Depends(get_current_admin)):
+    servicio = await alerts.llamar_servicio("GET", "/status")
+    outbox = await db.alert_outbox_stats()
+    eventos = await db.listar_alert_outbox(limit=15)
+    data = servicio.get("data") if servicio.get("ok") else {}
+    return {
+        "ok": bool(servicio.get("ok")),
+        "configured": alerts.configurado(),
+        "enabled": alerts.habilitado(),
+        "reachable": bool(servicio.get("ok")),
+        "service": data or {},
+        "error": None if servicio.get("ok") else (servicio.get("error") or f"HTTP {servicio.get('status')}"),
+        "outbox": outbox,
+        "recent_events": eventos,
+    }
+
+
+@app.get("/api/admin/whatsapp/qr")
+async def admin_whatsapp_qr(admin: dict = Depends(get_current_admin)):
+    servicio = await alerts.llamar_servicio("GET", "/qr")
+    if servicio.get("ok"):
+        return servicio.get("data") or {}
+    status = int(servicio.get("status") or 503)
+    detalle = (servicio.get("data") or {}).get("error") or servicio.get("error") or "QR no disponible"
+    raise HTTPException(status_code=status if status in (404, 409, 503) else 503, detail=detalle)
+
+
+@app.post("/api/admin/whatsapp/test")
+async def admin_whatsapp_test(request: Request, admin: dict = Depends(get_current_admin)):
+    if not alerts.configurado():
+        raise HTTPException(503, "El servicio de alertas WhatsApp no está configurado en el backend.")
+    event_id = f"test_message_{uuid.uuid4().hex}"
+    out = await alerts.emit(db, "TEST_MESSAGE", {
+        "detail": f"Prueba manual solicitada por {admin.get('email')}",
+        "result": "Mensaje de prueba encolado; verifica la recepción en WhatsApp",
+    }, event_id=event_id)
+    await audit.registrar(
+        db, audit.Accion.ADMIN_OPERACION, audit.Resultado.OK,
+        actor=admin, request=request,
+        detalle={"operacion": "prueba_alerta_whatsapp", "event_id": event_id,
+                 "encolado": bool(out.get("encolado"))},
+    )
+    return {"ok": bool(out.get("encolado")), "event_id": event_id,
+            "message": "Mensaje de prueba encolado. Revisa WhatsApp cuando el servicio esté conectado."}
+
+
+@app.get("/api/admin/whatsapp/events")
+async def admin_whatsapp_events(limit: int = 20, admin: dict = Depends(get_current_admin)):
+    return {"items": await db.listar_alert_outbox(limit=max(1, min(int(limit or 20), 100))),
+            "outbox": await db.alert_outbox_stats()}
 
 
 @app.get("/api/admin/security/admins")
@@ -5561,26 +6328,18 @@ async def admin_revocar_rol(user_id: int, request: Request,
     inofensiva aunque `ADMIN_EMAILS` cambiara por error en el futuro.
     """
     _exigir_propietario(admin)
-    objetivo = await db.get_user_by_id(user_id)
-    if not objetivo:
-        raise HTTPException(404, "Usuario no encontrado")
-    if admin_auth.es_propietario(objetivo.get('email')):
-        raise HTTPException(403, "La cuenta propietaria no puede degradarse.")
-    if str(objetivo.get('role')) != 'admin':
-        raise HTTPException(400, "Esa cuenta no tiene rol de administrador.")
-    if not await db.update_user_role(user_id, 'user'):
-        raise HTTPException(500, "No se pudo cambiar el rol.")
-    # Al bajar el rol se cierran sus sesiones: un token de admin vivo ya no
-    # debe servir, aunque el rol se relee en cada petición.
-    cerradas = await sesiones_seguras.revocar_sesiones_usuario(
-        db, user_id, admin.get('email') or 'propietario', 'rol_revocado'
+    await _verificar_totp_obligatorio(admin, request.query_params.get('otp'), request, "revocacion_rol_admin")
+    res = await db.admin_revocar_rol_admin(
+        admin, user_id, otp_proposito="revocacion_rol_admin", **_ctx_auditoria(request),
     )
-    await audit.registrar(
-        db, audit.Accion.ROL_CAMBIADO, audit.Resultado.OK,
-        actor=admin, objetivo=objetivo, request=request,
-        detalle={"de": "admin", "a": "user", "sesiones_cerradas": cerradas},
-    )
-    return {"ok": True, "message": f"Rol retirado a {objetivo.get('email')}."}
+    if not res.get("ok"):
+        raise HTTPException(int(res.get("status") or 400), res.get("error") or "No se pudo revocar el rol.")
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "user_email": res.get("email"), "change": "Rol administrativo retirado",
+        "reason": "Revocación explícita de rol admin", "result": "Aplicado",
+        "detail": f"Realizado por {admin.get('email')}",
+    }, event_id=f"admin_role_revoke_{user_id}_{audit.id_peticion(request)}")
+    return {"ok": True, "message": f"Rol retirado a {res.get('email')}."}
 
 
 @app.post("/api/admin/security/admins/grant")
@@ -5601,34 +6360,20 @@ async def admin_autorizar_administrador(body: AutorizarAdmin, request: Request,
     comprometido no puede fabricar administradores nuevos por sí solo.
     """
     _exigir_propietario(admin)
-    correo = (body.email or "").strip().lower()
-    if "@" not in correo:
-        raise HTTPException(400, "Correo inválido")
-
-    objetivo = await db.get_user_by_email(correo)
-    if not objetivo:
-        raise HTTPException(
-            404,
-            "Ese correo no tiene cuenta en Info DNI. El usuario debe registrarse "
-            "primero; no se crean cuentas desde el panel.",
-        )
-    if str(objetivo.get('role')) == 'admin':
-        raise HTTPException(409, "Esa cuenta ya es administrador en la base de datos.")
-
-    if not await db.update_user_role(objetivo.get('id'), 'admin'):
-        raise HTTPException(500, "No se pudo actualizar el rol.")
+    # Cuenta administrativa única por diseño. Para autorizar otra en el
+    # futuro se requiere cambiar explícitamente la lista blanca de la BD y
+    # ADMIN_EMAILS; nunca desde una petición del navegador.
     await audit.registrar(
-        db, audit.Accion.ADMIN_AUTORIZADO, audit.Resultado.OK,
-        actor=admin, objetivo=objetivo, request=request,
-        detalle={"motivo": (body.motivo or '').strip()[:200],
-                 "pendiente_de": "ADMIN_EMAILS en Render"},
+        db, audit.Accion.ACCESO_DENEGADO, audit.Resultado.DENEGADO,
+        actor=admin, request=request,
+        detalle={"motivo": "cuenta_administrativa_unica",
+                 "solicitud": (body.email or "")[:120]},
     )
-    return {
-        "ok": True,
-        "message": f"Rol concedido a {correo}. Para que pueda entrar, añade ese "
-                   f"correo a ADMIN_EMAILS en Render y redespliega.",
-        "variable_pendiente": "ADMIN_EMAILS",
-    }
+    raise HTTPException(
+        403,
+        "La cuenta administradora es única. No se pueden conceder permisos "
+        "administrativos desde el panel.",
+    )
 
 
 @app.get("/api/admin/banners")

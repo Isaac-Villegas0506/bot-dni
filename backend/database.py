@@ -1,6 +1,7 @@
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import asyncio
+from contextlib import asynccontextmanager
 import os
 import json
 import time
@@ -44,6 +45,10 @@ class Database:
         # Serializa las transiciones de estado de compras para que dos revisiones
         # simultáneas no acrediten dos veces.
         self._purchase_lock = asyncio.Lock()
+        # Serializa las transacciones administrativas críticas (saldo, estado,
+        # membresía, configuración). El cambio y su fila de auditoría se
+        # confirman o revierten juntos.
+        self._admin_tx_lock = asyncio.Lock()
         # Consultas de pago en curso: user_id -> [[coste, monotonic], ...].
         # Evita que N peticiones simultáneas pasen la comprobación de saldo con
         # los créditos de una sola consulta y se ejecuten todas.
@@ -218,6 +223,51 @@ class Database:
                     cursor.execute("ALTER TABLE search_history ADD COLUMN user_agent TEXT")
                 except Exception as e:
                     print(f"Error updating search_history table: {e}")
+
+            # ── Historial de consultas: integridad y trazabilidad ──────────
+            # `search_type` era VARCHAR(20). Tipos reales como
+            # `reniec_dni_electronico` (22), `familiares_arbol_visual` (23) o
+            # `delitos_requisitorias` (21) hacían fallar el INSERT; el error se
+            # tragaba en `log_search`, por eso faltaban consultas en el
+            # historial. Se amplía la columna y se añaden estado, proveedor,
+            # identificador de operación y error para registrar también fallos.
+            try:
+                cursor.execute("""
+                    SELECT character_maximum_length
+                      FROM information_schema.columns
+                     WHERE table_name = 'search_history'
+                       AND column_name = 'search_type'
+                """)
+                col = cursor.fetchone()
+                if col and (col[0] is None or int(col[0]) < 64):
+                    cursor.execute(
+                        "ALTER TABLE search_history ALTER COLUMN search_type TYPE VARCHAR(64)"
+                    )
+            except Exception as e:
+                print(f"Error ampliando search_history.search_type: {e}")
+
+            cursor.execute("""
+                ALTER TABLE search_history
+                    ADD COLUMN IF NOT EXISTS status VARCHAR(20) NOT NULL DEFAULT 'completed',
+                    ADD COLUMN IF NOT EXISTS provider VARCHAR(80),
+                    ADD COLUMN IF NOT EXISTS operation_id UUID,
+                    ADD COLUMN IF NOT EXISTS error_code VARCHAR(64),
+                    ADD COLUMN IF NOT EXISTS error_message VARCHAR(500),
+                    ADD COLUMN IF NOT EXISTS duration_ms INTEGER,
+                    ADD COLUMN IF NOT EXISTS attempted BOOLEAN NOT NULL DEFAULT TRUE
+            """)
+            cursor.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS uq_search_history_operation_id
+                    ON search_history (operation_id)
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_search_history_user_time
+                    ON search_history (user_id, created_at DESC)
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_search_history_status
+                    ON search_history (status, created_at DESC)
+            """)
 
             # 4. Banned IPs
             cursor.execute("""
@@ -666,6 +716,10 @@ class Database:
                 motivo VARCHAR(120) NULL
             )
             """)
+            cursor.execute(
+                "ALTER TABLE admin_sessions "
+                "ADD COLUMN IF NOT EXISTS es_admin BOOLEAN NOT NULL DEFAULT FALSE"
+            )
             cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_admin_sessions_user
                 ON admin_sessions (user_id, revocada_at)
@@ -708,6 +762,236 @@ class Database:
             cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_admin_recovery_user
                 ON admin_recovery_codes (user_id, usado_at)
+            """)
+
+            # ── Seguridad: endurecimiento adicional ───────────────────────
+            # La bitácora admite INSERT. El trigger existente bloquea UPDATE y
+            # DELETE por fila; se añade un trigger para impedir TRUNCATE.
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_admin_audit_request
+                    ON admin_audit_log (request_id)
+            """)
+            try:
+                # La base ya tenía este trigger creado manualmente; se asegura
+                # también en instalaciones nuevas para que UPDATE/DELETE queden
+                # bloqueados por PostgreSQL, no sólo por la interfaz.
+                cursor.execute("""
+                    CREATE OR REPLACE FUNCTION audit_log_inmutable()
+                    RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        RAISE EXCEPTION
+                            'admin_audit_log es de solo insercion (operacion % bloqueada)', TG_OP;
+                    END;
+                    $$
+                """)
+                cursor.execute("DROP TRIGGER IF EXISTS trg_audit_inmutable ON admin_audit_log")
+                cursor.execute("""
+                    CREATE TRIGGER trg_audit_inmutable
+                    BEFORE DELETE OR UPDATE ON admin_audit_log
+                    FOR EACH ROW EXECUTE FUNCTION audit_log_inmutable()
+                """)
+            except Exception as e:
+                print(f"Aviso: no se pudo instalar guardia UPDATE/DELETE de auditoría: {e}")
+            try:
+                cursor.execute("""
+                    CREATE OR REPLACE FUNCTION admin_audit_truncate_guard()
+                    RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        RAISE EXCEPTION 'admin_audit_log es append-only (TRUNCATE bloqueado)';
+                    END;
+                    $$
+                """)
+                cursor.execute("""
+                    DROP TRIGGER IF EXISTS trg_audit_no_truncate ON admin_audit_log
+                """)
+                cursor.execute("""
+                    CREATE TRIGGER trg_audit_no_truncate
+                    BEFORE TRUNCATE ON admin_audit_log
+                    FOR EACH STATEMENT EXECUTE FUNCTION admin_audit_truncate_guard()
+                """)
+            except Exception as e:
+                print(f"Aviso: no se pudo instalar guardia de TRUNCATE: {e}")
+
+            # Lista blanca de administradores. El rol `admin` sólo se acepta
+            # para un correo presente aquí y nunca puede haber dos filas admin.
+            # La autorización del backend sigue exigiendo además ADMIN_EMAILS.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS security_admin_allowlist (
+                    email VARCHAR(255) PRIMARY KEY,
+                    activo BOOLEAN NOT NULL DEFAULT TRUE,
+                    motivo TEXT,
+                    creado_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            owner_email = (os.getenv("ADMIN_OWNER_EMAIL") or "isaacvillegas922@gmail.com").strip().lower()
+            cursor.execute("""
+                INSERT INTO security_admin_allowlist (email, activo, motivo)
+                VALUES (%s, TRUE, 'Administrador propietario')
+                ON CONFLICT (email) DO NOTHING
+            """, (owner_email,))
+            try:
+                # `connect()` trabaja con autocommit=True. Un SAVEPOINT fuera de
+                # una transacción falla y dejaba abortado el resto del setup;
+                # aquí abrimos una transacción explícita para los triggers.
+                self.conn.autocommit = False
+                cursor.execute("""
+                    CREATE OR REPLACE FUNCTION enforce_admin_allowlist()
+                    RETURNS trigger LANGUAGE plpgsql AS $$
+                    BEGIN
+                        IF NEW.role = 'admin' THEN
+                            IF NOT EXISTS (
+                                SELECT 1 FROM security_admin_allowlist
+                                 WHERE lower(email) = lower(NEW.email) AND activo
+                            ) THEN
+                                RAISE EXCEPTION
+                                    'Cuenta no autorizada para rol administrador: %', NEW.email
+                                    USING ERRCODE = '42501';
+                            END IF;
+                        END IF;
+                        RETURN NEW;
+                    END;
+                    $$
+                """)
+                cursor.execute("DROP TRIGGER IF EXISTS trg_users_admin_allowlist ON users")
+                cursor.execute("""
+                    CREATE TRIGGER trg_users_admin_allowlist
+                    BEFORE INSERT OR UPDATE OF role, email ON users
+                    FOR EACH ROW EXECUTE FUNCTION enforce_admin_allowlist()
+                """)
+                cursor.execute("""
+                    CREATE UNIQUE INDEX IF NOT EXISTS uq_users_single_admin
+                        ON users ((role)) WHERE role = 'admin'
+                """)
+                self.conn.commit()
+            except Exception as e:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                print(f"Aviso: guardia de administrador único no instalada: {e}")
+            finally:
+                try:
+                    self.conn.autocommit = True
+                except Exception:
+                    pass
+
+            # Estado TOTP persistente (fuerza bruta resistente a reinicios).
+            cursor.execute("""
+                ALTER TABLE admin_totp
+                    ADD COLUMN IF NOT EXISTS intentos_fallidos INT NOT NULL DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS bloqueado_hasta TIMESTAMPTZ,
+                    ADD COLUMN IF NOT EXISTS ultimo_fallo_at TIMESTAMPTZ
+            """)
+
+            # Configuración de seguridad editable desde el panel. Los umbrales
+            # viven en JSONB para no mezclar booleanos de features con enteros.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS security_config (
+                    key VARCHAR(80) PRIMARY KEY,
+                    value JSONB NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_by VARCHAR(255)
+                )
+            """)
+            security_defaults = [
+                ('test_dni_protection_enabled', False),
+                ('abuse_enabled', True),
+                ('auto_ban_enabled', True),
+                ('abuse_repeat_threshold', 3),
+                ('abuse_repeat_window_minutes', 10),
+                ('abuse_pattern_window_minutes', 10),
+                ('abuse_pattern_min_distinct', 3),
+                ('abuse_alert_cooldown_minutes', 30),
+            ]
+            for key, value in security_defaults:
+                cursor.execute("""
+                    INSERT INTO security_config (key, value)
+                    VALUES (%s, %s::jsonb)
+                    ON CONFLICT (key) DO NOTHING
+                """, (key, json.dumps(value)))
+
+            # Lista persistente de DNI de prueba.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS test_dni_list (
+                    dni VARCHAR(8) PRIMARY KEY,
+                    descripcion VARCHAR(255),
+                    activo BOOLEAN NOT NULL DEFAULT TRUE,
+                    creado_por VARCHAR(255),
+                    creado_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cursor.execute("""
+                INSERT INTO test_dni_list (dni, descripcion, activo, creado_por)
+                VALUES ('44445555', 'DNI de prueba indicado por el propietario', TRUE, 'sistema')
+                ON CONFLICT (dni) DO NOTHING
+            """)
+
+            # Cuentas explícitamente autorizadas para pruebas con DNI de prueba.
+            # No se usa la IP como excepción: varias personas comparten IP.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS security_test_accounts (
+                    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                    email VARCHAR(255) NOT NULL,
+                    activo BOOLEAN NOT NULL DEFAULT TRUE,
+                    motivo VARCHAR(255),
+                    autorizado_por VARCHAR(255),
+                    creado_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+
+            # Evidencias de abuso. Nunca se guarda el DNI completo: sólo una
+            # versión enmascarada y métricas de la ventana.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS abuse_events (
+                    id BIGSERIAL PRIMARY KEY,
+                    detected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    user_id INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
+                    user_email VARCHAR(255),
+                    kind VARCHAR(40) NOT NULL,
+                    severity VARCHAR(16) NOT NULL DEFAULT 'media',
+                    incident_key VARCHAR(255) NOT NULL UNIQUE,
+                    operation_id UUID NULL,
+                    query_count INTEGER NOT NULL DEFAULT 0,
+                    window_start TIMESTAMPTZ,
+                    window_end TIMESTAMPTZ,
+                    dni_masked VARCHAR(32),
+                    details JSONB,
+                    alert_event_id VARCHAR(120),
+                    alerted_at TIMESTAMPTZ,
+                    status VARCHAR(24) NOT NULL DEFAULT 'alertado',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_abuse_events_user
+                    ON abuse_events (user_id, detected_at DESC)
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_abuse_events_time
+                    ON abuse_events (detected_at DESC)
+            """)
+
+            # Outbox de alertas WhatsApp. Se escribe después de confirmar la
+            # operación; el worker reintenta y el microservicio deduplica por
+            # event_id. Nunca guarda tokens ni código OTP.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS alert_outbox (
+                    id BIGSERIAL PRIMARY KEY,
+                    event_id VARCHAR(120) NOT NULL UNIQUE,
+                    event_type VARCHAR(64) NOT NULL,
+                    payload JSONB NOT NULL,
+                    status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    claimed_at TIMESTAMPTZ,
+                    sent_at TIMESTAMPTZ,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_alert_outbox_pending
+                    ON alert_outbox (status, next_attempt_at)
             """)
 
             self.conn.commit()
@@ -1334,17 +1618,50 @@ class Database:
         except Exception: return False
 
     # --- History Methods ---
-    async def log_search(self, user_id, term, type, ip, device=None, browser=None, os=None, user_agent=None):
+    async def log_search(self, user_id, term, type, ip, device=None, browser=None,
+                         os=None, user_agent=None, status='completed', provider=None,
+                         operation_id=None, error_code=None, error_message=None,
+                         duration_ms=None, attempted=True):
+        """Registra una consulta y devuelve su id (o None si no se guardó).
+
+        Un fallo de base de datos ya no se silencia: se anota en stdout para
+        poder diagnosticarlo. `operation_id` es único para que un reintento
+        idempotente de la misma consulta no duplique el historial.
+        """
         await self._ensure_connection()
+        cursor = None
         try:
+            term = (str(term) if term is not None else '')[:255]
+            search_type = (str(type) if type is not None else 'desconocido')[:64]
+            status = (str(status) if status is not None else 'completed')[:20]
+            provider = (str(provider)[:80] if provider else None)
+            error_code = (str(error_code)[:64] if error_code else None)
+            error_message = (str(error_message)[:500] if error_message else None)
             cursor = self.conn.cursor()
             cursor.execute("""
-            INSERT INTO search_history (user_id, search_term, search_type, ip_address, device, browser, os, user_agent)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            """, (user_id, term, type, ip, device, browser, os, user_agent))
+            INSERT INTO search_history
+                (user_id, search_term, search_type, ip_address, device, browser, os,
+                 user_agent, status, provider, operation_id, error_code, error_message,
+                 duration_ms, attempted)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (operation_id) DO NOTHING
+            RETURNING id
+            """, (user_id, term, search_type, ip, device, browser, os, user_agent,
+                  status, provider, operation_id, error_code, error_message,
+                  int(duration_ms) if duration_ms is not None else None, bool(attempted)))
+            row = cursor.fetchone()
             self.conn.commit()
-            cursor.close()
-        except Exception: pass
+            return row[0] if row else None
+        except Exception as e:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            print(f"[HISTORIAL] no se pudo guardar consulta user_id={user_id} tipo={type}: {e}")
+            return None
+        finally:
+            if cursor:
+                cursor.close()
 
     async def get_user_history(self, user_id, limit=50, search_type=None):
         await self._ensure_connection()
@@ -1352,14 +1669,18 @@ class Database:
             cursor = self.conn.cursor(cursor_factory=RealDictCursor)
             if search_type:
                 cursor.execute("""
-                SELECT search_term, search_type, ip_address, device, browser, os, created_at
+                SELECT id, search_term, search_type, ip_address, device, browser, os,
+                       status, provider, operation_id, error_code, error_message, duration_ms,
+                       created_at
                 FROM search_history
                 WHERE user_id = %s AND search_type = %s
                 ORDER BY created_at DESC LIMIT %s
                 """, (user_id, search_type, limit))
             else:
                 cursor.execute("""
-                SELECT search_term, search_type, ip_address, device, browser, os, created_at
+                SELECT id, search_term, search_type, ip_address, device, browser, os,
+                       status, provider, operation_id, error_code, error_message, duration_ms,
+                       created_at
                 FROM search_history
                 WHERE user_id = %s
                 ORDER BY created_at DESC LIMIT %s
@@ -1370,6 +1691,53 @@ class Database:
                 r['created_at'] = iso(r['created_at'])
             return res
         except Exception: return []
+
+    async def get_user_history_page(self, user_id, limit=20, offset=0, search_type=None,
+                                    q=None, status=None, search_types=None):
+        """Historial paginado del usuario (total real para la interfaz)."""
+        await self._ensure_connection()
+        limit = max(1, min(int(limit or 20), 100))
+        offset = max(0, int(offset or 0))
+        condiciones = ["user_id = %s"]
+        params = [user_id]
+        if search_type:
+            condiciones.append("search_type = %s")
+            params.append(search_type)
+        if search_types:
+            condiciones.append("search_type = ANY(%s)")
+            params.append(list(search_types))
+        if status:
+            condiciones.append("status = %s")
+            params.append(status)
+        if q:
+            condiciones.append("(search_term ILIKE %s OR search_type ILIKE %s)")
+            like = f"%{q[:100]}%"
+            params.extend([like, like])
+        where = " AND ".join(condiciones)
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(f"SELECT COUNT(*) AS total FROM search_history WHERE {where}", tuple(params))
+            total = int(cursor.fetchone()["total"] or 0)
+            cursor.execute(f"""
+                SELECT id, search_term, search_type, ip_address, device, browser, os,
+                       status, provider, operation_id, error_code, error_message, duration_ms,
+                       created_at
+                FROM search_history
+                WHERE {where}
+                ORDER BY created_at DESC, id DESC
+                LIMIT %s OFFSET %s
+            """, tuple(params + [limit, offset]))
+            filas = cursor.fetchall()
+            cursor.close()
+            for fila in filas:
+                if isinstance(fila.get("created_at"), datetime):
+                    fila["created_at"] = iso(fila["created_at"])
+                if fila.get("operation_id") is not None:
+                    fila["operation_id"] = str(fila["operation_id"])
+            return {"items": filas, "total": total, "limit": limit, "offset": offset}
+        except Exception as e:
+            print(f"Error get_user_history_page: {e}")
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
 
     # --- Admin Methods ---
 
@@ -2167,39 +2535,99 @@ class Database:
 
     # ─── Admin History ─────────────────────────────────────────────────────────
 
-    async def get_all_history(self, limit=200, offset=0, search_type=None):
-        """Admin: returns all users' search history joined with user info."""
+    def _filtros_historial_admin(self, search_type=None, status=None, q=None,
+                                 provider=None, desde=None, hasta=None, user_id=None,
+                                 search_types=None, tipo_usuario=None):
+        condiciones, params = [], []
+        if search_type:
+            condiciones.append("sh.search_type = %s")
+            params.append(search_type)
+        if search_types:
+            condiciones.append("sh.search_type = ANY(%s)")
+            params.append(list(search_types))
+        if status:
+            condiciones.append("sh.status = %s")
+            params.append(status)
+        if provider:
+            condiciones.append("sh.provider = %s")
+            params.append(provider)
+        if user_id is not None:
+            condiciones.append("sh.user_id = %s")
+            params.append(int(user_id))
+        if tipo_usuario == "registered":
+            condiciones.append("sh.user_id IS NOT NULL")
+        elif tipo_usuario == "guest":
+            condiciones.append("sh.user_id IS NULL")
+        if q:
+            like = f"%{str(q)[:100]}%"
+            condiciones.append("(sh.search_term ILIKE %s OR u.email ILIKE %s OR sh.search_type ILIKE %s OR sh.error_code ILIKE %s)")
+            params.extend([like, like, like, like])
+        if desde:
+            condiciones.append("sh.created_at >= %s")
+            params.append(desde)
+        if hasta:
+            condiciones.append("sh.created_at <= %s")
+            params.append(hasta)
+        return ("WHERE " + " AND ".join(condiciones)) if condiciones else "", params
+
+    async def get_all_history(self, limit=200, offset=0, search_type=None, status=None,
+                               q=None, provider=None, desde=None, hasta=None, user_id=None,
+                               search_types=None, tipo_usuario=None):
+        """Admin: historial de todos los usuarios, con estado y proveedor."""
         await self._ensure_connection()
         try:
             cursor = self.conn.cursor(cursor_factory=RealDictCursor)
-            if search_type:
-                cursor.execute("""
-                    SELECT sh.id, sh.search_term, sh.search_type, sh.ip_address, sh.device, sh.browser, sh.os, sh.created_at,
-                           u.email as user_email, u.full_name as user_name
-                    FROM search_history sh
-                    LEFT JOIN users u ON sh.user_id = u.id
-                    WHERE sh.search_type = %s
-                    ORDER BY sh.created_at DESC
-                    LIMIT %s OFFSET %s
-                """, (search_type, limit, offset))
-            else:
-                cursor.execute("""
-                    SELECT sh.id, sh.search_term, sh.search_type, sh.ip_address, sh.device, sh.browser, sh.os, sh.created_at,
-                           u.email as user_email, u.full_name as user_name
-                    FROM search_history sh
-                    LEFT JOIN users u ON sh.user_id = u.id
-                    ORDER BY sh.created_at DESC
-                    LIMIT %s OFFSET %s
-                """, (limit, offset))
+            where, params = self._filtros_historial_admin(
+                search_type=search_type, status=status, q=q, provider=provider,
+                desde=desde, hasta=hasta, user_id=user_id,
+                search_types=search_types, tipo_usuario=tipo_usuario,
+            )
+            cursor.execute(f"""
+                SELECT sh.id, sh.user_id, sh.search_term, sh.search_type, sh.ip_address,
+                       sh.device, sh.browser, sh.os, sh.status, sh.provider, sh.operation_id,
+                       sh.error_code, sh.error_message, sh.duration_ms, sh.attempted, sh.created_at,
+                       u.email as user_email, u.full_name as user_name
+                FROM search_history sh
+                LEFT JOIN users u ON sh.user_id = u.id
+                {where}
+                ORDER BY sh.created_at DESC, sh.id DESC
+                LIMIT %s OFFSET %s
+            """, tuple(params + [int(limit), int(offset)]))
             rows = cursor.fetchall()
             cursor.close()
             for r in rows:
                 if hasattr(r.get('created_at'), 'strftime'):
                     r['created_at'] = iso(r['created_at'])
+                if r.get('operation_id') is not None:
+                    r['operation_id'] = str(r['operation_id'])
             return rows
         except Exception as e:
             print(f"Error get_all_history: {e}")
             return []
+
+    async def contar_all_history(self, search_type=None, status=None, q=None,
+                                 provider=None, desde=None, hasta=None, user_id=None,
+                                 search_types=None, tipo_usuario=None):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            where, params = self._filtros_historial_admin(
+                search_type=search_type, status=status, q=q, provider=provider,
+                desde=desde, hasta=hasta, user_id=user_id,
+                search_types=search_types, tipo_usuario=tipo_usuario,
+            )
+            cursor.execute(f"""
+                SELECT COUNT(*) AS total
+                FROM search_history sh
+                LEFT JOIN users u ON sh.user_id = u.id
+                {where}
+            """, tuple(params))
+            total = int(cursor.fetchone()["total"] or 0)
+            cursor.close()
+            return total
+        except Exception as e:
+            print(f"Error contar_all_history: {e}")
+            return 0
 
     # ─── Credit Log Methods ────────────────────────────────────────────────────
 
@@ -2285,8 +2713,10 @@ class Database:
         finally:
             cursor.close()
 
-    async def get_auditoria(self, limit=100, offset=0, accion=None, actor_email=None):
-        """Lee la bitácora, lo más reciente primero."""
+    async def get_auditoria(self, limit=100, offset=0, accion=None, actor_email=None,
+                            resultado=None, objetivo=None, desde=None, hasta=None,
+                            acciones=None):
+        """Lee la bitácora con filtros, lo más reciente primero."""
         await self._ensure_connection()
         try:
             cursor = self.conn.cursor(cursor_factory=RealDictCursor)
@@ -2295,9 +2725,25 @@ class Database:
             if accion:
                 condiciones.append("accion = %s")
                 parametros.append(accion)
+            if acciones:
+                condiciones.append("accion = ANY(%s)")
+                parametros.append(list(acciones))
             if actor_email:
                 condiciones.append("actor_email = %s")
                 parametros.append(actor_email)
+            if resultado:
+                condiciones.append("resultado = %s")
+                parametros.append(resultado)
+            if objetivo:
+                condiciones.append("(objetivo_email ILIKE %s OR CAST(objetivo_user_id AS TEXT) = %s OR actor_email ILIKE %s)")
+                like = f"%{str(objetivo)[:100]}%"
+                parametros.extend([like, str(objetivo).strip(), like])
+            if desde:
+                condiciones.append("creado_at >= %s")
+                parametros.append(desde)
+            if hasta:
+                condiciones.append("creado_at <= %s")
+                parametros.append(hasta)
             where = f"WHERE {' AND '.join(condiciones)}" if condiciones else ""
             parametros.extend([int(limit), int(offset)])
             cursor.execute(
@@ -2320,6 +2766,80 @@ class Database:
         except Exception as e:
             print(f"Error get_auditoria: {e}")
             return []
+
+    async def contar_auditoria_filtros(self, accion=None, actor_email=None, resultado=None,
+                                       objetivo=None, desde=None, hasta=None, acciones=None):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            condiciones, parametros = [], []
+            if accion:
+                condiciones.append("accion = %s")
+                parametros.append(accion)
+            if acciones:
+                condiciones.append("accion = ANY(%s)")
+                parametros.append(list(acciones))
+            if actor_email:
+                condiciones.append("actor_email = %s")
+                parametros.append(actor_email)
+            if resultado:
+                condiciones.append("resultado = %s")
+                parametros.append(resultado)
+            if objetivo:
+                condiciones.append("(objetivo_email ILIKE %s OR CAST(objetivo_user_id AS TEXT) = %s OR actor_email ILIKE %s)")
+                like = f"%{str(objetivo)[:100]}%"
+                parametros.extend([like, str(objetivo).strip(), like])
+            if desde:
+                condiciones.append("creado_at >= %s")
+                parametros.append(desde)
+            if hasta:
+                condiciones.append("creado_at <= %s")
+                parametros.append(hasta)
+            where = f"WHERE {' AND '.join(condiciones)}" if condiciones else ""
+            cursor.execute(f"SELECT COUNT(*) AS total FROM admin_audit_log {where}", tuple(parametros))
+            total = int(cursor.fetchone()["total"] or 0)
+            cursor.close()
+            return total
+        except Exception as e:
+            print(f"Error contar_auditoria_filtros: {e}")
+            return 0
+
+    async def get_auditoria_meta(self):
+        """Catálogo de acciones/actores para los filtros de la interfaz."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT accion, COUNT(*) AS total FROM admin_audit_log "
+                "GROUP BY accion ORDER BY total DESC, accion ASC"
+            )
+            acciones = [{"accion": r["accion"], "total": int(r["total"])} for r in cursor.fetchall()]
+            cursor.execute(
+                "SELECT DISTINCT actor_email FROM admin_audit_log "
+                "WHERE actor_email IS NOT NULL ORDER BY actor_email"
+            )
+            actores = [r["actor_email"] for r in cursor.fetchall()]
+            cursor.close()
+            return {"acciones": acciones, "actores": actores}
+        except Exception as e:
+            print(f"Error get_auditoria_meta: {e}")
+            return {"acciones": [], "actores": []}
+
+    async def existe_auditoria_request(self, request_id):
+        if not request_id:
+            return False
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "SELECT 1 FROM admin_audit_log WHERE request_id = %s LIMIT 1",
+                (str(request_id)[:64],),
+            )
+            ok = cursor.fetchone() is not None
+            cursor.close()
+            return ok
+        except Exception:
+            return False
 
     async def contar_auditoria(self, accion=None, desde=None):
         """Cuenta eventos (para indicadores del panel)."""
@@ -2350,11 +2870,12 @@ class Database:
         try:
             cursor.execute(
                 """
-                INSERT INTO admin_sessions (jti, user_id, email, expira_at, ip, user_agent)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                INSERT INTO admin_sessions
+                    (jti, user_id, email, expira_at, ip, user_agent, es_admin)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (jti) DO NOTHING
                 """,
-                (jti, user_id, email, expira_at, ip, user_agent),
+                (jti, user_id, email, expira_at, ip, user_agent, bool(es_admin)),
             )
             self.conn.commit()
             return True
@@ -2529,6 +3050,85 @@ class Database:
         except Exception as e:
             print(f"Error listar_sesiones: {e}")
             return []
+
+    async def listar_sesiones_historial(self, limit=50, offset=0, email=None,
+                                        solo_admin=True, desde=None, hasta=None,
+                                        incluir_historial=True):
+        """Historial de sesiones (abiertas, cerradas, caducadas y revocadas)."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            condiciones, params = [], []
+            if solo_admin:
+                condiciones.append("(s.es_admin = TRUE OR u.role = 'admin')")
+            if email:
+                condiciones.append("s.email ILIKE %s")
+                params.append(f"%{str(email)[:100]}%")
+            if desde:
+                condiciones.append("s.creada_at >= %s")
+                params.append(desde)
+            if hasta:
+                condiciones.append("s.creada_at <= %s")
+                params.append(hasta)
+            if not incluir_historial:
+                condiciones.append("s.revocada_at IS NULL AND s.expira_at > NOW()")
+            where = ("WHERE " + " AND ".join(condiciones)) if condiciones else ""
+            cursor.execute(f"""
+                SELECT s.id, s.jti, s.user_id, s.email, s.creada_at, s.expira_at,
+                       s.ultima_vez, s.revocada_at, s.revocada_por, s.motivo,
+                       s.ip, s.user_agent, s.es_admin, u.role,
+                       CASE
+                           WHEN s.revocada_at IS NOT NULL THEN 'revocada'
+                           WHEN s.expira_at <= NOW() THEN 'caducada'
+                           ELSE 'activa'
+                       END AS estado
+                  FROM admin_sessions s
+                  LEFT JOIN users u ON u.id = s.user_id
+                  {where}
+                 ORDER BY s.creada_at DESC, s.id DESC
+                 LIMIT %s OFFSET %s
+            """, tuple(params + [int(limit), int(offset)]))
+            filas = cursor.fetchall()
+            cursor.close()
+            for fila in filas:
+                for campo in ("creada_at", "expira_at", "ultima_vez", "revocada_at"):
+                    if isinstance(fila.get(campo), datetime):
+                        fila[campo] = iso(fila[campo])
+            return filas
+        except Exception as e:
+            print(f"Error listar_sesiones_historial: {e}")
+            return []
+
+    async def contar_sesiones_historial(self, email=None, solo_admin=True,
+                                        desde=None, hasta=None, incluir_historial=True):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            condiciones, params = [], []
+            if solo_admin:
+                condiciones.append("(s.es_admin = TRUE OR u.role = 'admin')")
+            if email:
+                condiciones.append("s.email ILIKE %s")
+                params.append(f"%{str(email)[:100]}%")
+            if desde:
+                condiciones.append("s.creada_at >= %s")
+                params.append(desde)
+            if hasta:
+                condiciones.append("s.creada_at <= %s")
+                params.append(hasta)
+            if not incluir_historial:
+                condiciones.append("s.revocada_at IS NULL AND s.expira_at > NOW()")
+            where = ("WHERE " + " AND ".join(condiciones)) if condiciones else ""
+            cursor.execute(
+                f"SELECT COUNT(*) AS total FROM admin_sessions s "
+                f"LEFT JOIN users u ON u.id = s.user_id {where}",
+                tuple(params),
+            )
+            total = int(cursor.fetchone()["total"] or 0)
+            cursor.close()
+            return total
+        except Exception:
+            return 0
 
     async def limpiar_sesiones_caducadas(self, dias=7):
         """Housekeeping: borra sesiones caducadas hace más de `dias`."""
@@ -3268,7 +3868,9 @@ class Database:
             print(f"Error get_purchase_by_id: {e}")
             return None
 
-    async def approve_purchase(self, purchase_id, admin_id):
+    async def approve_purchase(self, purchase_id, admin_id, *, actor=None,
+                               request_id=None, ip=None, user_agent=None,
+                               otp_proposito=None):
         """Aprueba una compra exactamente una vez, en una sola transacción.
 
         El SELECT ... FOR UPDATE + el lock serializan dos revisiones simultáneas.
@@ -3299,6 +3901,11 @@ class Database:
                     return False, "La solicitud ya fue procesada", None
 
                 user_id = purchase['user_id']
+                cursor.execute(
+                    "SELECT credits, is_premium, unlimited_until FROM users WHERE id = %s",
+                    (user_id,),
+                )
+                usuario_antes = cursor.fetchone() or {}
                 es_ilimitado = bool(
                     purchase.get('is_premium_plan')
                     or (purchase.get('unlimited_days') and purchase['unlimited_days'] > 0)
@@ -3397,6 +4004,38 @@ class Database:
                     VALUES (%s, %s, %s)
                 """, (user_id, "¡Compra aprobada! 🎉", mensaje_notificacion))
 
+                cursor.execute(
+                    "SELECT credits, is_premium, unlimited_until FROM users WHERE id = %s",
+                    (user_id,),
+                )
+                usuario_despues = cursor.fetchone() or {}
+                from security import audit as audit_mod
+                self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.COMPRA_APROBADA,
+                    resultado=audit_mod.Resultado.OK,
+                    actor=actor or {"id": admin_id, "email": admin_email},
+                    objetivo={"id": user_id, "email": purchase.get("email")},
+                    detalle={
+                        "compra_id": purchase_id,
+                        "plan_key": purchase.get("plan_key"),
+                        "plan_label": purchase.get("plan_label"),
+                        "monto_soles": purchase.get("amount_soles"),
+                        "metodo_pago": purchase.get("payment_method"),
+                        "creditos_acreditados": cantidad_log,
+                        "dias_ilimitados": int(purchase.get("unlimited_days") or 0) if es_ilimitado else 0,
+                        "saldo_anterior": usuario_antes.get("credits"),
+                        "saldo_posterior": usuario_despues.get("credits"),
+                        "is_premium_anterior": usuario_antes.get("is_premium"),
+                        "is_premium_posterior": usuario_despues.get("is_premium"),
+                        "unlimited_until_anterior": usuario_antes.get("unlimited_until"),
+                        "unlimited_until_posterior": usuario_despues.get("unlimited_until"),
+                        "motivo": motivo_log,
+                        "otp_verificado": True,
+                        "otp_proposito": otp_proposito,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+
                 self.conn.commit()
                 resultado = dict(purchase)
                 resultado['status'] = 'approved'
@@ -3417,7 +4056,9 @@ class Database:
                 except Exception:
                     pass
 
-    async def reject_purchase(self, purchase_id, admin_id, reason):
+    async def reject_purchase(self, purchase_id, admin_id, reason, *, actor=None,
+                              request_id=None, ip=None, user_agent=None,
+                              otp_proposito=None):
         """Rechaza una solicitud pendiente y conserva el motivo y al revisor."""
         async with self._purchase_lock:
             await self._ensure_connection()
@@ -3458,6 +4099,27 @@ class Database:
                     + ((reason or '').strip() or "no especificado")
                     + ". Puedes contactar a soporte si crees que es un error."
                 ))
+                from security import audit as audit_mod
+                admin_fila = None
+                cursor.execute("SELECT email FROM users WHERE id = %s", (admin_id,))
+                admin_fila = cursor.fetchone()
+                admin_email = (admin_fila or {}).get("email") or f"admin:{admin_id}"
+                self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.COMPRA_RECHAZADA,
+                    resultado=audit_mod.Resultado.OK,
+                    actor=actor or {"id": admin_id, "email": admin_email},
+                    objetivo={"id": purchase['user_id'], "email": purchase.get("email")},
+                    detalle={
+                        "compra_id": purchase_id,
+                        "plan_key": purchase.get("plan_key"),
+                        "plan_label": purchase.get("plan_label"),
+                        "monto_soles": purchase.get("amount_soles"),
+                        "motivo": (reason or '').strip(),
+                        "otp_verificado": bool(otp_proposito),
+                        "otp_proposito": otp_proposito,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
                 self.conn.commit()
                 resultado = dict(purchase)
                 resultado['status'] = 'rejected'
@@ -3703,3 +4365,1454 @@ class Database:
         except Exception as e:
             print(f"Error revoke_unlimited_access: {e}")
             return False
+
+    # ═══════════════════════════════════════════════════════════════════════
+    # HARDENING INTEGRAL — seguridad, auditoría, historial y alertas
+    # ═══════════════════════════════════════════════════════════════════════
+
+    # ── Auditoría transaccional ──────────────────────────────────────────
+    def _insertar_auditoria_tx(self, cursor, *, accion, resultado, actor=None,
+                               objetivo=None, detalle=None, request_id=None,
+                               ip=None, user_agent=None):
+        """INSERT de bitácora usando el cursor de una transacción en curso.
+
+        No hace commit: la operación de negocio y su auditoría se confirman
+        juntas. El detalle pasa por el saneador de security.audit.
+        """
+        from security.audit import sanear_detalle
+        actor = actor or {}
+        objetivo = objetivo or {}
+        cursor.execute(
+            """
+            INSERT INTO admin_audit_log
+                (actor_user_id, actor_email, accion, resultado, objetivo_user_id,
+                 objetivo_email, detalle, ip, user_agent, request_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                actor.get("id"), actor.get("email"), accion, resultado,
+                objetivo.get("id"), objetivo.get("email"),
+                json.dumps(sanear_detalle(detalle), default=str) if detalle else None,
+                ip, (str(user_agent)[:400] if user_agent else None), request_id,
+            ),
+        )
+        fila = cursor.fetchone()
+        if not fila:
+            return None
+        # El cursor de la transacción es RealDict; se admite también tupla
+        # para no depender del tipo de cursor del llamador.
+        if isinstance(fila, dict):
+            return fila.get("id")
+        return fila[0]
+
+    async def es_admin_autorizado(self, email):
+        """True si el correo está en la lista blanca administrativa de la BD."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "SELECT 1 FROM security_admin_allowlist "
+                "WHERE lower(email) = lower(%s) AND activo LIMIT 1",
+                ((email or "").strip(),),
+            )
+            ok = cursor.fetchone() is not None
+            cursor.close()
+            return ok
+        except Exception:
+            return False
+
+    async def get_admin_allowlist(self):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT email, activo, motivo, creado_at "
+                "FROM security_admin_allowlist ORDER BY creado_at ASC"
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            for f in filas:
+                if isinstance(f.get("creado_at"), datetime):
+                    f["creado_at"] = iso(f["creado_at"])
+            return filas
+        except Exception:
+            return []
+
+    # ── TOTP: intentos persistentes (sobreviven a reinicios) ─────────────
+    async def obtener_bloqueo_totp(self, user_id):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                """
+                SELECT intentos_fallidos,
+                       COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (bloqueado_hasta - NOW()))), 0) AS bloqueado
+                  FROM admin_totp WHERE user_id = %s
+                """,
+                (int(user_id),),
+            )
+            fila = cursor.fetchone()
+            cursor.close()
+            if not fila:
+                return {"intentos": 0, "bloqueado": 0}
+            return {
+                "intentos": int(fila.get("intentos_fallidos") or 0),
+                "bloqueado": int(float(fila.get("bloqueado") or 0)),
+            }
+        except Exception:
+            return {"intentos": 0, "bloqueado": 0}
+
+    async def registrar_fallo_totp(self, user_id, max_intentos=5, bloqueo_segundos=900):
+        """Incrementa el fallo de forma persistente y devuelve el bloqueo."""
+        async with self._admin_tx_lock:
+            await self._ensure_connection()
+            anterior = self.conn.autocommit
+            cursor = None
+            try:
+                self.conn.autocommit = False
+                cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+                cursor.execute(
+                    "SELECT intentos_fallidos, "
+                    "COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (bloqueado_hasta - NOW()))), 0) AS bloqueado "
+                    "FROM admin_totp WHERE user_id = %s FOR UPDATE",
+                    (int(user_id),),
+                )
+                fila = cursor.fetchone()
+                if not fila:
+                    self.conn.commit()
+                    return {"intentos": 0, "bloqueado": 0}
+                bloqueado = int(float(fila.get("bloqueado") or 0))
+                if bloqueado > 0:
+                    self.conn.commit()
+                    return {"intentos": int(fila.get("intentos_fallidos") or 0), "bloqueado": bloqueado}
+                fallos = int(fila.get("intentos_fallidos") or 0) + 1
+                if fallos >= int(max_intentos):
+                    cursor.execute(
+                        "UPDATE admin_totp SET intentos_fallidos = 0, "
+                        "bloqueado_hasta = NOW() + (%s * INTERVAL '1 second'), "
+                        "ultimo_fallo_at = NOW() WHERE user_id = %s "
+                        "RETURNING COALESCE(GREATEST(0, EXTRACT(EPOCH FROM (bloqueado_hasta - NOW()))), 0) AS bloqueado",
+                        (int(bloqueo_segundos), int(user_id)),
+                    )
+                    nuevo = cursor.fetchone()
+                    self.conn.commit()
+                    return {"intentos": 0, "bloqueado": int(float((nuevo or {}).get("bloqueado") or bloqueo_segundos))}
+                cursor.execute(
+                    "UPDATE admin_totp SET intentos_fallidos = %s, ultimo_fallo_at = NOW() "
+                    "WHERE user_id = %s",
+                    (fallos, int(user_id)),
+                )
+                self.conn.commit()
+                return {"intentos": fallos, "bloqueado": 0}
+            except Exception as e:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                print(f"Error registrar_fallo_totp: {e}")
+                return {"intentos": 0, "bloqueado": 0}
+            finally:
+                if cursor:
+                    cursor.close()
+                try:
+                    self.conn.autocommit = anterior
+                except Exception:
+                    pass
+
+    async def limpiar_intentos_totp(self, user_id):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "UPDATE admin_totp SET intentos_fallidos = 0, bloqueado_hasta = NULL "
+                "WHERE user_id = %s",
+                (int(user_id),),
+            )
+            self.conn.commit()
+            cursor.close()
+            return True
+        except Exception:
+            return False
+
+    # ── Configuración de seguridad ───────────────────────────────────────
+    async def get_security_config(self):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT key, value, updated_at, updated_by FROM security_config ORDER BY key"
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            return {
+                f["key"]: {
+                    "value": f["value"],
+                    "updated_at": iso(f["updated_at"]) if isinstance(f.get("updated_at"), datetime) else f.get("updated_at"),
+                    "updated_by": f.get("updated_by"),
+                }
+                for f in filas
+            }
+        except Exception as e:
+            print(f"Error get_security_config: {e}")
+            return {}
+
+    async def set_security_config(self, key, value, actor=None, *, accion,
+                                  detalle=None, request_id=None, ip=None,
+                                  user_agent=None):
+        """Actualiza un parámetro y deja la auditoría en la misma transacción."""
+        async with self._admin_tx_lock:
+            await self._ensure_connection()
+            anterior = self.conn.autocommit
+            cursor = None
+            try:
+                self.conn.autocommit = False
+                cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+                cursor.execute("SELECT value FROM security_config WHERE key = %s FOR UPDATE", (key,))
+                fila = cursor.fetchone()
+                old = fila["value"] if fila else None
+                cursor.execute(
+                    """
+                    INSERT INTO security_config (key, value, updated_at, updated_by)
+                    VALUES (%s, %s::jsonb, NOW(), %s)
+                    ON CONFLICT (key) DO UPDATE
+                       SET value = EXCLUDED.value, updated_at = NOW(), updated_by = EXCLUDED.updated_by
+                    """,
+                    (key, json.dumps(value), (actor or {}).get("email")),
+                )
+                info = dict(detalle or {})
+                info.update({"clave": key, "anterior": old, "nuevo": value})
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=accion, resultado="ok", actor=actor,
+                    detalle=info, request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                self.conn.commit()
+                return {"ok": True, "anterior": old, "nuevo": value, "audit_id": audit_id}
+            except Exception as e:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                print(f"Error set_security_config({key}): {e}")
+                return {"ok": False, "error": "No se pudo guardar la configuración de seguridad"}
+            finally:
+                if cursor:
+                    cursor.close()
+                try:
+                    self.conn.autocommit = anterior
+                except Exception:
+                    pass
+
+    # ── DNI de prueba ────────────────────────────────────────────────────
+    async def listar_test_dnis(self):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT dni, descripcion, activo, creado_por, creado_at "
+                "FROM test_dni_list ORDER BY creado_at ASC"
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            for f in filas:
+                if isinstance(f.get("creado_at"), datetime):
+                    f["creado_at"] = iso(f["creado_at"])
+            return filas
+        except Exception:
+            return []
+
+    async def es_dni_prueba(self, dni):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "SELECT 1 FROM test_dni_list WHERE dni = %s AND activo LIMIT 1",
+                (str(dni),),
+            )
+            ok = cursor.fetchone() is not None
+            cursor.close()
+            return ok
+        except Exception:
+            return False
+
+    async def contar_dni_repetido(self, user_id, dni, minutos):
+        """Cuántas veces el usuario consultó el mismo DNI en la ventana."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                """
+                SELECT COUNT(*) FROM search_history
+                 WHERE user_id = %s AND search_term = %s
+                   AND length(search_term) = 8
+                   AND created_at >= NOW() - (%s * INTERVAL '1 minute')
+                   AND attempted = TRUE
+                   AND status IN ('completed', 'no_results', 'failed')
+                """,
+                (int(user_id), str(dni), int(minutos)),
+            )
+            total = int(cursor.fetchone()[0] or 0)
+            cursor.close()
+            return total
+        except Exception:
+            return 0
+
+    async def get_dnis_recientes(self, user_id, minutos, limit=500):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                """
+                SELECT search_term, search_type, status, operation_id, created_at
+                  FROM search_history
+                 WHERE user_id = %s
+                   AND search_term ~ '^[0-9]{8}$'
+                   AND created_at >= NOW() - (%s * INTERVAL '1 minute')
+                   AND attempted = TRUE
+                   AND status IN ('completed', 'no_results', 'failed')
+                 ORDER BY created_at ASC
+                 LIMIT %s
+                """,
+                (int(user_id), int(minutos), int(limit)),
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            return filas
+        except Exception:
+            return []
+
+    async def agregar_test_dni(self, dni, descripcion, actor=None, *, request_id=None, ip=None, user_agent=None):
+        from security import audit as audit_mod
+        async with self._admin_tx_lock:
+            await self._ensure_connection()
+            anterior = self.conn.autocommit
+            cursor = None
+            try:
+                self.conn.autocommit = False
+                cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+                cursor.execute(
+                    "INSERT INTO test_dni_list (dni, descripcion, activo, creado_por) "
+                    "VALUES (%s, %s, TRUE, %s) ON CONFLICT (dni) DO NOTHING RETURNING dni",
+                    (dni, (descripcion or "")[:255], (actor or {}).get("email")),
+                )
+                if not cursor.fetchone():
+                    self.conn.rollback()
+                    return {"ok": False, "error": "Ese DNI ya está en la lista de pruebas."}
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.TEST_DNI_AGREGADO,
+                    resultado=audit_mod.Resultado.OK, actor=actor,
+                    detalle={"dni_masked": audit_mod.enmascarar_dni(dni),
+                             "descripcion": (descripcion or "")[:200]},
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                self.conn.commit()
+                return {"ok": True, "audit_id": audit_id}
+            except Exception as e:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                print(f"Error agregar_test_dni: {e}")
+                return {"ok": False, "error": "No se pudo agregar el DNI de prueba."}
+            finally:
+                if cursor:
+                    cursor.close()
+                try:
+                    self.conn.autocommit = anterior
+                except Exception:
+                    pass
+
+    async def eliminar_test_dni(self, dni, actor=None, *, request_id=None, ip=None, user_agent=None):
+        from security import audit as audit_mod
+        async with self._admin_tx_lock:
+            await self._ensure_connection()
+            anterior = self.conn.autocommit
+            cursor = None
+            try:
+                self.conn.autocommit = False
+                cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+                cursor.execute("DELETE FROM test_dni_list WHERE dni = %s RETURNING dni, descripcion", (dni,))
+                fila = cursor.fetchone()
+                if not fila:
+                    self.conn.rollback()
+                    return {"ok": False, "error": "Ese DNI no está en la lista de pruebas."}
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.TEST_DNI_ELIMINADO,
+                    resultado=audit_mod.Resultado.OK, actor=actor,
+                    detalle={"dni_masked": audit_mod.enmascarar_dni(dni),
+                             "descripcion": fila.get("descripcion")},
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                self.conn.commit()
+                return {"ok": True, "audit_id": audit_id}
+            except Exception as e:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                print(f"Error eliminar_test_dni: {e}")
+                return {"ok": False, "error": "No se pudo eliminar el DNI de prueba."}
+            finally:
+                if cursor:
+                    cursor.close()
+                try:
+                    self.conn.autocommit = anterior
+                except Exception:
+                    pass
+
+    async def listar_cuentas_prueba(self):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT user_id, email, activo, motivo, autorizado_por, creado_at "
+                "FROM security_test_accounts WHERE activo = TRUE ORDER BY creado_at ASC"
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            for f in filas:
+                if isinstance(f.get("creado_at"), datetime):
+                    f["creado_at"] = iso(f["creado_at"])
+            return filas
+        except Exception:
+            return []
+
+    async def agregar_cuenta_prueba(self, user_id, email, motivo, actor=None, *, request_id=None, ip=None, user_agent=None):
+        from security import audit as audit_mod
+        async with self._admin_tx_lock:
+            await self._ensure_connection()
+            anterior = self.conn.autocommit
+            cursor = None
+            try:
+                self.conn.autocommit = False
+                cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+                cursor.execute(
+                    "INSERT INTO security_test_accounts (user_id, email, activo, motivo, autorizado_por) "
+                    "VALUES (%s, %s, TRUE, %s, %s) "
+                    "ON CONFLICT (user_id) DO UPDATE SET activo = TRUE, motivo = EXCLUDED.motivo, "
+                    "autorizado_por = EXCLUDED.autorizado_por, email = EXCLUDED.email "
+                    "RETURNING user_id",
+                    (int(user_id), email, (motivo or "")[:255], (actor or {}).get("email")),
+                )
+                cursor.fetchone()
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.CUENTA_PRUEBA_AUTORIZADA,
+                    resultado=audit_mod.Resultado.OK, actor=actor,
+                    objetivo={"id": int(user_id), "email": email},
+                    detalle={"motivo": (motivo or "")[:200]},
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                self.conn.commit()
+                return {"ok": True, "audit_id": audit_id}
+            except Exception as e:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                print(f"Error agregar_cuenta_prueba: {e}")
+                return {"ok": False, "error": "No se pudo autorizar la cuenta de prueba."}
+            finally:
+                if cursor:
+                    cursor.close()
+                try:
+                    self.conn.autocommit = anterior
+                except Exception:
+                    pass
+
+    async def eliminar_cuenta_prueba(self, user_id, actor=None, *, request_id=None, ip=None, user_agent=None):
+        from security import audit as audit_mod
+        async with self._admin_tx_lock:
+            await self._ensure_connection()
+            anterior = self.conn.autocommit
+            cursor = None
+            try:
+                self.conn.autocommit = False
+                cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+                cursor.execute(
+                    "DELETE FROM security_test_accounts WHERE user_id = %s "
+                    "RETURNING user_id, email",
+                    (int(user_id),),
+                )
+                fila = cursor.fetchone()
+                if not fila:
+                    self.conn.rollback()
+                    return {"ok": False, "error": "Esa cuenta no estaba autorizada."}
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.CUENTA_PRUEBA_RETIRADA,
+                    resultado=audit_mod.Resultado.OK, actor=actor,
+                    objetivo={"id": int(user_id), "email": fila.get("email")},
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                self.conn.commit()
+                return {"ok": True, "audit_id": audit_id}
+            except Exception as e:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                print(f"Error eliminar_cuenta_prueba: {e}")
+                return {"ok": False, "error": "No se pudo retirar la autorización."}
+            finally:
+                if cursor:
+                    cursor.close()
+                try:
+                    self.conn.autocommit = anterior
+                except Exception:
+                    pass
+
+    # ── Eventos de abuso ─────────────────────────────────────────────────
+    async def upsert_abuse_event(self, *, incident_key, kind, severity, user_id,
+                                 user_email, query_count, window_start, window_end,
+                                 dni_masked=None, details=None, operation_id=None,
+                                 status='alertado', alert_event_id=None):
+        """Crea/actualiza un incidente agrupado. Devuelve (id, creado, alertar).
+
+        La clave de incidente incluye la ventana de enfriamiento, de modo que
+        las alertas repetidas del mismo comportamiento se agrupan en una sola
+        fila y una sola notificación por ventana.
+        """
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                """
+                INSERT INTO abuse_events
+                    (incident_key, kind, severity, user_id, user_email, query_count,
+                     window_start, window_end, dni_masked, details, operation_id,
+                     status, alert_event_id, alerted_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, %s,
+                        CASE WHEN %s IS NOT NULL THEN NOW() ELSE NULL END)
+                ON CONFLICT (incident_key) DO UPDATE
+                   SET detected_at = NOW(),
+                       severity = EXCLUDED.severity,
+                       query_count = GREATEST(abuse_events.query_count, EXCLUDED.query_count),
+                       window_start = LEAST(abuse_events.window_start, EXCLUDED.window_start),
+                       window_end = GREATEST(abuse_events.window_end, EXCLUDED.window_end),
+                       details = EXCLUDED.details,
+                       alert_event_id = COALESCE(abuse_events.alert_event_id, EXCLUDED.alert_event_id)
+                RETURNING id, (xmax = 0) AS created, alert_event_id, alerted_at
+                """,
+                (incident_key, kind, severity, int(user_id) if user_id else None,
+                 user_email, int(query_count or 0), window_start, window_end,
+                 dni_masked, json.dumps(details or {}, default=str), operation_id,
+                 status, alert_event_id, alert_event_id),
+            )
+            fila = cursor.fetchone()
+            self.conn.commit()
+            cursor.close()
+            return {
+                "id": fila["id"],
+                "creado": bool(fila.get("created")),
+                "alert_event_id": fila.get("alert_event_id"),
+                "alertado": fila.get("alerted_at") is not None,
+            }
+        except Exception as e:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            print(f"Error upsert_abuse_event: {e}")
+            return {"id": None, "creado": False, "alert_event_id": None, "alertado": False}
+
+    async def marcar_abuse_alertado(self, event_id, alert_event_id):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "UPDATE abuse_events SET alert_event_id = %s, alerted_at = NOW() "
+                "WHERE id = %s",
+                (alert_event_id, event_id),
+            )
+            self.conn.commit()
+            cursor.close()
+            return True
+        except Exception:
+            return False
+
+    async def listar_abuse_events(self, limit=50, offset=0, kind=None, user_id=None,
+                                   severity=None, desde=None, hasta=None):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            condiciones, params = [], []
+            if kind:
+                condiciones.append("a.kind = %s")
+                params.append(kind)
+            if user_id is not None:
+                condiciones.append("a.user_id = %s")
+                params.append(int(user_id))
+            if severity:
+                condiciones.append("a.severity = %s")
+                params.append(severity)
+            if desde:
+                condiciones.append("a.detected_at >= %s")
+                params.append(desde)
+            if hasta:
+                condiciones.append("a.detected_at <= %s")
+                params.append(hasta)
+            where = ("WHERE " + " AND ".join(condiciones)) if condiciones else ""
+            cursor.execute(f"""
+                SELECT a.*, u.full_name as user_name
+                FROM abuse_events a
+                LEFT JOIN users u ON u.id = a.user_id
+                {where}
+                ORDER BY a.detected_at DESC, a.id DESC
+                LIMIT %s OFFSET %s
+            """, tuple(params + [int(limit), int(offset)]))
+            filas = cursor.fetchall()
+            cursor.close()
+            for f in filas:
+                for campo in ("detected_at", "window_start", "window_end", "alerted_at", "created_at"):
+                    if isinstance(f.get(campo), datetime):
+                        f[campo] = iso(f[campo])
+                if f.get("operation_id") is not None:
+                    f["operation_id"] = str(f["operation_id"])
+            return filas
+        except Exception as e:
+            print(f"Error listar_abuse_events: {e}")
+            return []
+
+    async def contar_abuse_events(self, kind=None, user_id=None, severity=None,
+                                  desde=None, hasta=None):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            condiciones, params = [], []
+            if kind:
+                condiciones.append("kind = %s")
+                params.append(kind)
+            if user_id is not None:
+                condiciones.append("user_id = %s")
+                params.append(int(user_id))
+            if severity:
+                condiciones.append("severity = %s")
+                params.append(severity)
+            if desde:
+                condiciones.append("detected_at >= %s")
+                params.append(desde)
+            if hasta:
+                condiciones.append("detected_at <= %s")
+                params.append(hasta)
+            where = ("WHERE " + " AND ".join(condiciones)) if condiciones else ""
+            cursor.execute(f"SELECT COUNT(*) AS total FROM abuse_events {where}", tuple(params))
+            total = int(cursor.fetchone()["total"] or 0)
+            cursor.close()
+            return total
+        except Exception:
+            return 0
+
+    # ── Outbox de alertas WhatsApp ───────────────────────────────────────
+    async def enqueue_alert(self, event_type, payload, event_id=None):
+        import uuid as _uuid
+        event_id = str(event_id or _uuid.uuid4())
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO alert_outbox (event_id, event_type, payload, status)
+                VALUES (%s, %s, %s::jsonb, 'pending')
+                ON CONFLICT (event_id) DO NOTHING
+                RETURNING id
+                """,
+                (event_id, event_type, json.dumps(payload or {}, default=str)),
+            )
+            row = cursor.fetchone()
+            self.conn.commit()
+            cursor.close()
+            return {"event_id": event_id, "encolado": bool(row)}
+        except Exception as e:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            print(f"Error enqueue_alert: {e}")
+            return {"event_id": event_id, "encolado": False}
+
+    async def claim_pending_alerts(self, limit=10):
+        """Toma un lote pendiente de forma atómica (varios workers no duplican)."""
+        await self._ensure_connection()
+        cursor = None
+        try:
+            anterior = self.conn.autocommit
+            self.conn.autocommit = False
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                """
+                SELECT id FROM alert_outbox
+                 WHERE status = 'pending' AND next_attempt_at <= NOW()
+                 ORDER BY id ASC
+                 LIMIT %s
+                 FOR UPDATE SKIP LOCKED
+                """,
+                (int(limit),),
+            )
+            ids = [r["id"] for r in cursor.fetchall()]
+            filas = []
+            if ids:
+                cursor.execute(
+                    """
+                    UPDATE alert_outbox
+                       SET status = 'sending', attempts = attempts + 1, claimed_at = NOW()
+                     WHERE id = ANY(%s)
+                    RETURNING id, event_id, event_type, payload, attempts, last_error, created_at
+                    """,
+                    (ids,),
+                )
+                filas = cursor.fetchall()
+            self.conn.commit()
+            return filas
+        except Exception as e:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            print(f"Error claim_pending_alerts: {e}")
+            return []
+        finally:
+            if cursor:
+                cursor.close()
+            try:
+                self.conn.autocommit = anterior
+            except Exception:
+                pass
+
+    async def mark_alert_sent(self, alert_id):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "UPDATE alert_outbox SET status = 'sent', sent_at = NOW(), last_error = NULL "
+                "WHERE id = %s",
+                (int(alert_id),),
+            )
+            self.conn.commit()
+            cursor.close()
+            return True
+        except Exception:
+            return False
+
+    async def mark_alert_failed(self, alert_id, error, attempts, max_attempts=8):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            if int(attempts) >= int(max_attempts):
+                cursor.execute(
+                    "UPDATE alert_outbox SET status = 'failed', last_error = %s, claimed_at = NULL "
+                    "WHERE id = %s",
+                    (str(error)[:500], int(alert_id)),
+                )
+            else:
+                espera = min(600, max(5, 5 * (2 ** max(0, int(attempts) - 1))))
+                cursor.execute(
+                    "UPDATE alert_outbox SET status = 'pending', last_error = %s, "
+                    "next_attempt_at = NOW() + (%s * INTERVAL '1 second'), claimed_at = NULL "
+                    "WHERE id = %s",
+                    (str(error)[:500], espera, int(alert_id)),
+                )
+            self.conn.commit()
+            cursor.close()
+            return True
+        except Exception:
+            return False
+
+    async def alert_outbox_stats(self):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT status, COUNT(*) AS n FROM alert_outbox GROUP BY status"
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            stats = {"pending": 0, "sending": 0, "sent": 0, "failed": 0}
+            for f in filas:
+                stats[f["status"]] = int(f["n"])
+            return stats
+        except Exception:
+            return {"pending": 0, "sending": 0, "sent": 0, "failed": 0}
+
+    async def listar_alert_outbox(self, limit=20):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT id, event_id, event_type, status, attempts, last_error, "
+                "next_attempt_at, sent_at, created_at FROM alert_outbox "
+                "ORDER BY id DESC LIMIT %s",
+                (int(limit),),
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            for f in filas:
+                for campo in ("next_attempt_at", "sent_at", "created_at"):
+                    if isinstance(f.get(campo), datetime):
+                        f[campo] = iso(f[campo])
+            return filas
+        except Exception:
+            return []
+
+    @asynccontextmanager
+    async def _admin_transaction(self):
+        """Transacción administrativa serializada con cursor RealDict."""
+        async with self._admin_tx_lock:
+            await self._ensure_connection()
+            anterior = self.conn.autocommit
+            cursor = None
+            try:
+                self.conn.autocommit = False
+                cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+                yield cursor
+                self.conn.commit()
+            except Exception:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                raise
+            finally:
+                if cursor:
+                    cursor.close()
+                try:
+                    self.conn.autocommit = anterior
+                except Exception:
+                    pass
+
+    # ── Operaciones administrativas atómicas (cambio + auditoría) ────────
+    async def admin_ajustar_creditos(self, actor, user_id, delta, motivo, *,
+                                     accion, request_id=None, ip=None, user_agent=None,
+                                     otp_proposito=None):
+        """Suma/resta créditos, credit_log y auditoría en una sola transacción."""
+        from security import audit as audit_mod
+        try:
+            delta = int(delta)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Cantidad inválida"}
+        if delta == 0 or abs(delta) > MAX_CREDIT_GRANT:
+            return {"ok": False, "error": "Cantidad fuera de rango"}
+        motivo = (motivo or ("Ajuste administrativo" if delta > 0 else "Deducción admin")).strip()[:200]
+        try:
+            async with self._admin_transaction() as cursor:
+                cursor.execute(
+                    "SELECT id, email, full_name, credits, status, role FROM users "
+                    "WHERE id = %s FOR UPDATE",
+                    (int(user_id),),
+                )
+                objetivo = cursor.fetchone()
+                if not objetivo:
+                    return {"ok": False, "error": "Usuario no encontrado", "status": 404}
+                antes = int(objetivo.get("credits") or 0)
+                if delta > 0:
+                    efectivo = delta
+                    despues = antes + delta
+                    if despues > MAX_CREDIT_BALANCE:
+                        return {"ok": False, "error": "El saldo superaría el máximo permitido", "status": 400}
+                else:
+                    efectivo = -min(antes, abs(delta))
+                    if efectivo == 0:
+                        return {"ok": False, "error": "El usuario no tiene créditos para descontar", "status": 400}
+                    despues = antes + efectivo
+                cursor.execute(
+                    "UPDATE users SET credits = %s WHERE id = %s",
+                    (despues, int(user_id)),
+                )
+                cursor.execute(
+                    "INSERT INTO credit_log (user_id, amount, reason, admin_email) "
+                    "VALUES (%s, %s, %s, %s)",
+                    (int(user_id), efectivo, motivo, (actor or {}).get("email", "")),
+                )
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=accion, resultado=audit_mod.Resultado.OK,
+                    actor=actor, objetivo=objetivo,
+                    detalle={
+                        "cantidad": efectivo,
+                        "saldo_anterior": antes,
+                        "saldo_posterior": despues,
+                        "motivo": motivo,
+                        "otp_verificado": True,
+                        "otp_proposito": otp_proposito,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                return {
+                    "ok": True, "user_id": int(user_id), "email": objetivo.get("email"),
+                    "antes": antes, "despues": despues, "efectivo": efectivo,
+                    "motivo": motivo, "audit_id": audit_id,
+                }
+        except Exception as e:
+            print(f"Error admin_ajustar_creditos: {e}")
+            return {"ok": False, "error": "No se pudo modificar el saldo; no se aplicó ningún cambio", "status": 500}
+
+    async def admin_cambiar_estado(self, actor, user_id, estado, motivo, *,
+                                   accion, request_id=None, ip=None, user_agent=None,
+                                   otp_proposito=None):
+        from security import audit as audit_mod
+        try:
+            async with self._admin_transaction() as cursor:
+                cursor.execute(
+                    "SELECT id, email, full_name, credits, status, role FROM users "
+                    "WHERE id = %s FOR UPDATE",
+                    (int(user_id),),
+                )
+                objetivo = cursor.fetchone()
+                if not objetivo:
+                    return {"ok": False, "error": "Usuario no encontrado", "status": 404}
+                if int(user_id) == int((actor or {}).get("id") or -1):
+                    return {"ok": False, "error": "Un administrador no puede cambiar su propio estado", "status": 403}
+                antes = objetivo.get("status") or "active"
+                if antes == estado:
+                    return {"ok": False, "error": f"La cuenta ya está en estado {estado}", "status": 400}
+                cursor.execute("UPDATE users SET status = %s WHERE id = %s", (estado, int(user_id)))
+                motivo_log = (motivo or f"Estado de cuenta cambiado a «{estado}» por admin").strip()[:200]
+                cursor.execute(
+                    "INSERT INTO credit_log (user_id, amount, reason, admin_email) "
+                    "VALUES (%s, %s, %s, %s)",
+                    (int(user_id), 0, motivo_log, (actor or {}).get("email", "")),
+                )
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=accion, resultado=audit_mod.Resultado.OK,
+                    actor=actor, objetivo=objetivo,
+                    detalle={
+                        "estado_anterior": antes, "estado_nuevo": estado,
+                        "motivo": motivo_log, "otp_verificado": True,
+                        "otp_proposito": otp_proposito,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                return {
+                    "ok": True, "user_id": int(user_id), "email": objetivo.get("email"),
+                    "antes": antes, "despues": estado, "motivo": motivo_log,
+                    "audit_id": audit_id,
+                }
+        except Exception as e:
+            print(f"Error admin_cambiar_estado: {e}")
+            return {"ok": False, "error": "No se pudo cambiar el estado; no se aplicó ningún cambio", "status": 500}
+
+    async def admin_cambiar_premium(self, actor, user_id, is_premium, motivo, *,
+                                    request_id=None, ip=None, user_agent=None,
+                                    otp_proposito=None):
+        from security import audit as audit_mod
+        try:
+            async with self._admin_transaction() as cursor:
+                cursor.execute(
+                    "SELECT id, email, full_name, credits, status, role, is_premium, unlimited_until "
+                    "FROM users WHERE id = %s FOR UPDATE",
+                    (int(user_id),),
+                )
+                objetivo = cursor.fetchone()
+                if not objetivo:
+                    return {"ok": False, "error": "Usuario no encontrado", "status": 404}
+                antes = bool(objetivo.get("is_premium"))
+                if antes == bool(is_premium):
+                    return {"ok": False, "error": "La membresía ya tiene ese valor", "status": 400}
+                cursor.execute(
+                    "UPDATE users SET is_premium = %s WHERE id = %s",
+                    (bool(is_premium), int(user_id)),
+                )
+                motivo_log = (motivo or ("Premium otorgado por admin" if is_premium else "Premium retirado por admin"))[:200]
+                cursor.execute(
+                    "INSERT INTO credit_log (user_id, amount, reason, admin_email) "
+                    "VALUES (%s, %s, %s, %s)",
+                    (int(user_id), 0, motivo_log, (actor or {}).get("email", "")),
+                )
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.PREMIUM_CAMBIADO,
+                    resultado=audit_mod.Resultado.OK, actor=actor, objetivo=objetivo,
+                    detalle={
+                        "is_premium_anterior": antes, "is_premium_nuevo": bool(is_premium),
+                        "motivo": motivo_log, "otp_verificado": True,
+                        "otp_proposito": otp_proposito,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                return {
+                    "ok": True, "user_id": int(user_id), "email": objetivo.get("email"),
+                    "antes": antes, "despues": bool(is_premium), "motivo": motivo_log,
+                    "audit_id": audit_id,
+                }
+        except Exception as e:
+            print(f"Error admin_cambiar_premium: {e}")
+            return {"ok": False, "error": "No se pudo cambiar la membresía; no se aplicó ningún cambio", "status": 500}
+
+    async def admin_update_setting(self, actor, key, value, *, request_id=None,
+                                   ip=None, user_agent=None, otp_proposito=None):
+        """Cambia un flag global y deja auditoría en la misma transacción."""
+        from security import audit as audit_mod
+        try:
+            async with self._admin_transaction() as cursor:
+                cursor.execute(
+                    "SELECT setting_value, label FROM system_settings WHERE setting_key = %s FOR UPDATE",
+                    (key,),
+                )
+                fila = cursor.fetchone()
+                if not fila:
+                    return {"ok": False, "error": "Configuración no encontrada", "status": 404}
+                anterior = fila.get("setting_value")
+                cursor.execute(
+                    "UPDATE system_settings SET setting_value = %s, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE setting_key = %s",
+                    (bool(value), key),
+                )
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.CONFIG_CAMBIADA,
+                    resultado=audit_mod.Resultado.OK, actor=actor,
+                    detalle={
+                        "clave": key, "etiqueta": fila.get("label"),
+                        "anterior": bool(anterior), "nuevo": bool(value),
+                        "otp_verificado": True, "otp_proposito": otp_proposito,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                return {"ok": True, "anterior": bool(anterior),
+                        "nuevo": bool(value), "audit_id": audit_id}
+        except Exception as e:
+            print(f"Error admin_update_setting: {e}")
+            return {"ok": False, "error": "No se pudo guardar la configuración", "status": 500}
+
+    async def admin_otorgar_ilimitado(self, actor, user_id, days, motivo, *,
+                                       request_id=None, ip=None, user_agent=None,
+                                       otp_proposito=None, origen="admin"):
+        from security import audit as audit_mod
+        try:
+            days = int(days)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "Días inválidos", "status": 400}
+        if days <= 0 or days > 3650:
+            return {"ok": False, "error": "Los días deben estar entre 1 y 3650", "status": 400}
+        try:
+            async with self._admin_transaction() as cursor:
+                cursor.execute(
+                    "SELECT id, email, full_name, credits, status, role, is_premium, "
+                    "unlimited_until, unlimited_started_at FROM users WHERE id = %s FOR UPDATE",
+                    (int(user_id),),
+                )
+                objetivo = cursor.fetchone()
+                if not objetivo:
+                    return {"ok": False, "error": "Usuario no encontrado", "status": 404}
+                antes_until = objetivo.get("unlimited_until")
+                antes_premium = bool(objetivo.get("is_premium"))
+                cursor.execute(
+                    """
+                    UPDATE users
+                       SET is_premium = TRUE,
+                           unlimited_until = GREATEST(
+                               CASE WHEN unlimited_until > CURRENT_TIMESTAMP
+                                    THEN unlimited_until ELSE CURRENT_TIMESTAMP END,
+                               CURRENT_TIMESTAMP
+                           ) + INTERVAL '1 day' * %s,
+                           unlimited_started_at = COALESCE(unlimited_started_at, CURRENT_TIMESTAMP)
+                     WHERE id = %s
+                    RETURNING unlimited_until
+                    """,
+                    (days, int(user_id)),
+                )
+                hasta = cursor.fetchone()["unlimited_until"]
+                motivo_log = (motivo or f"Acceso ilimitado otorgado por {days} días")[:200]
+                cursor.execute(
+                    "INSERT INTO credit_log (user_id, amount, reason, admin_email) "
+                    "VALUES (%s, %s, %s, %s)",
+                    (int(user_id), 0, motivo_log, (actor or {}).get("email", "")),
+                )
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.ILIMITADO_OTORGADO,
+                    resultado=audit_mod.Resultado.OK, actor=actor, objetivo=objetivo,
+                    detalle={
+                        "dias": days, "origen": origen,
+                        "is_premium_anterior": antes_premium,
+                        "unlimited_until_anterior": iso(antes_until) if isinstance(antes_until, datetime) else antes_until,
+                        "unlimited_until_nuevo": iso(hasta) if isinstance(hasta, datetime) else hasta,
+                        "motivo": motivo_log, "otp_verificado": True,
+                        "otp_proposito": otp_proposito,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                return {
+                    "ok": True, "user_id": int(user_id), "email": objetivo.get("email"),
+                    "dias": days, "unlimited_until": iso(hasta) if isinstance(hasta, datetime) else hasta,
+                    "audit_id": audit_id, "motivo": motivo_log,
+                }
+        except Exception as e:
+            print(f"Error admin_otorgar_ilimitado: {e}")
+            return {"ok": False, "error": "No se pudo otorgar el acceso ilimitado", "status": 500}
+
+    async def admin_revocar_ilimitado(self, actor, user_id, motivo, *,
+                                       request_id=None, ip=None, user_agent=None,
+                                       otp_proposito=None):
+        from security import audit as audit_mod
+        try:
+            async with self._admin_transaction() as cursor:
+                cursor.execute(
+                    "SELECT id, email, full_name, credits, status, role, is_premium, "
+                    "unlimited_until FROM users WHERE id = %s FOR UPDATE",
+                    (int(user_id),),
+                )
+                objetivo = cursor.fetchone()
+                if not objetivo:
+                    return {"ok": False, "error": "Usuario no encontrado", "status": 404}
+                antes_premium = bool(objetivo.get("is_premium"))
+                antes_until = objetivo.get("unlimited_until")
+                if not antes_premium and not antes_until:
+                    return {"ok": False, "error": "El usuario no tiene acceso ilimitado activo", "status": 400}
+                cursor.execute(
+                    "UPDATE users SET is_premium = FALSE, unlimited_until = NULL, "
+                    "unlimited_started_at = NULL WHERE id = %s",
+                    (int(user_id),),
+                )
+                motivo_log = (motivo or "Acceso ilimitado revocado por admin")[:200]
+                cursor.execute(
+                    "INSERT INTO credit_log (user_id, amount, reason, admin_email) "
+                    "VALUES (%s, %s, %s, %s)",
+                    (int(user_id), 0, motivo_log, (actor or {}).get("email", "")),
+                )
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.ILIMITADO_REVOCADO,
+                    resultado=audit_mod.Resultado.OK, actor=actor, objetivo=objetivo,
+                    detalle={
+                        "is_premium_anterior": antes_premium,
+                        "unlimited_until_anterior": iso(antes_until) if isinstance(antes_until, datetime) else antes_until,
+                        "motivo": motivo_log, "otp_verificado": True,
+                        "otp_proposito": otp_proposito,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                return {
+                    "ok": True, "user_id": int(user_id), "email": objetivo.get("email"),
+                    "audit_id": audit_id, "motivo": motivo_log,
+                }
+        except Exception as e:
+            print(f"Error admin_revocar_ilimitado: {e}")
+            return {"ok": False, "error": "No se pudo revocar el acceso ilimitado", "status": 500}
+
+    async def admin_resolver_promo(self, actor, req_id, status, *,
+                                    request_id=None, ip=None, user_agent=None,
+                                    otp_proposito=None, dias=5):
+        """Aprobar/rechazar promo y aplicar el bono en la misma transacción."""
+        from security import audit as audit_mod
+        if status not in ("approved", "rejected"):
+            return {"ok": False, "error": "Estado inválido", "status": 400}
+        try:
+            async with self._admin_transaction() as cursor:
+                cursor.execute(
+                    "SELECT id, user_id, status FROM promo_requests WHERE id = %s FOR UPDATE",
+                    (int(req_id),),
+                )
+                promo = cursor.fetchone()
+                if not promo:
+                    return {"ok": False, "error": "La solicitud no existe", "status": 404}
+                if (promo.get("status") or "pending") != "pending":
+                    return {"ok": False, "error": "La solicitud ya fue procesada", "status": 409}
+                user_id = int(promo["user_id"])
+                cursor.execute(
+                    "SELECT id, email, full_name, credits, status, role, is_premium, "
+                    "unlimited_until, unlimited_started_at FROM users WHERE id = %s FOR UPDATE",
+                    (user_id,),
+                )
+                objetivo = cursor.fetchone()
+                if not objetivo:
+                    return {"ok": False, "error": "Usuario de la promo no encontrado", "status": 404}
+                cursor.execute(
+                    "UPDATE promo_requests SET status = %s, reviewed_by = %s, "
+                    "reviewed_at = CURRENT_TIMESTAMP WHERE id = %s",
+                    (status, int((actor or {}).get("id") or 0), int(req_id)),
+                )
+                if status == "approved":
+                    antes_until = objetivo.get("unlimited_until")
+                    cursor.execute(
+                        """
+                        UPDATE users
+                           SET is_premium = TRUE,
+                               unlimited_until = GREATEST(
+                                   CASE WHEN unlimited_until > CURRENT_TIMESTAMP
+                                        THEN unlimited_until ELSE CURRENT_TIMESTAMP END,
+                                   CURRENT_TIMESTAMP
+                               ) + INTERVAL '1 day' * %s,
+                               unlimited_started_at = COALESCE(unlimited_started_at, CURRENT_TIMESTAMP)
+                         WHERE id = %s
+                        RETURNING unlimited_until
+                        """,
+                        (int(dias), user_id),
+                    )
+                    hasta = cursor.fetchone()["unlimited_until"]
+                    motivo = f"Bono {dias} días ilimitados por Promo TikTok"
+                    cursor.execute(
+                        "INSERT INTO credit_log (user_id, amount, reason, admin_email) "
+                        "VALUES (%s, %s, %s, %s)",
+                        (user_id, 0, motivo, (actor or {}).get("email", "")),
+                    )
+                    audit_id = self._insertar_auditoria_tx(
+                        cursor, accion=audit_mod.Accion.ILIMITADO_OTORGADO,
+                        resultado=audit_mod.Resultado.OK, actor=actor, objetivo=objetivo,
+                        detalle={
+                            "dias": int(dias), "origen": "promo_tiktok", "req_id": int(req_id),
+                            "unlimited_until_anterior": iso(antes_until) if isinstance(antes_until, datetime) else antes_until,
+                            "unlimited_until_nuevo": iso(hasta) if isinstance(hasta, datetime) else hasta,
+                            "motivo": motivo, "otp_verificado": True,
+                            "otp_proposito": otp_proposito,
+                        },
+                        request_id=request_id, ip=ip, user_agent=user_agent,
+                    )
+                    return {
+                        "ok": True, "user_id": user_id, "email": objetivo.get("email"),
+                        "unlimited_until": iso(hasta) if isinstance(hasta, datetime) else hasta,
+                        "audit_id": audit_id, "status": status,
+                    }
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.PROMO_RECHAZADA,
+                    resultado=audit_mod.Resultado.OK, actor=actor,
+                    objetivo={"id": user_id},
+                    detalle={"req_id": int(req_id), "motivo": "Solicitud de promo rechazada"},
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                return {"ok": True, "user_id": user_id, "audit_id": audit_id, "status": status}
+        except Exception as e:
+            print(f"Error admin_resolver_promo: {e}")
+            return {"ok": False, "error": "No se pudo resolver la promo; no se aplicó ningún cambio", "status": 500}
+
+    async def admin_banear_ip(self, actor, ip_address, reason, *, tambien_cuenta_id=None,
+                               request_id=None, ip=None, user_agent=None, otp_proposito=None):
+        from security import audit as audit_mod
+        ip_address = (ip_address or "").strip()[:45]
+        reason = (reason or "Admin ban").strip()[:200]
+        try:
+            async with self._admin_transaction() as cursor:
+                objetivo = None
+                if tambien_cuenta_id is not None:
+                    cursor.execute(
+                        "SELECT id, email, full_name, credits, status, role, last_ip FROM users "
+                        "WHERE id = %s FOR UPDATE",
+                        (int(tambien_cuenta_id),),
+                    )
+                    objetivo = cursor.fetchone()
+                    if not objetivo:
+                        return {"ok": False, "error": "Usuario no encontrado", "status": 404}
+                    if not ip_address:
+                        ip_address = (objetivo.get("last_ip") or "").strip()[:45]
+                    if not ip_address:
+                        return {"ok": False, "error": "El usuario no tiene una IP registrada", "status": 400}
+                if not ip_address:
+                    return {"ok": False, "error": "IP inválida", "status": 400}
+                cursor.execute(
+                    "SELECT id FROM banned_ips WHERE ip_address = %s", (ip_address,)
+                )
+                ya_existia = cursor.fetchone() is not None
+                cursor.execute(
+                    "INSERT INTO banned_ips (ip_address, reason) VALUES (%s, %s) "
+                    "ON CONFLICT (ip_address) DO NOTHING",
+                    (ip_address, reason),
+                )
+                audit_ids = []
+                audit_ids.append(self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.IP_BANEADA,
+                    resultado=audit_mod.Resultado.OK, actor=actor, objetivo=objetivo,
+                    detalle={
+                        "ip": ip_address, "motivo": reason, "ya_existia": ya_existia,
+                        "otp_verificado": True, "otp_proposito": otp_proposito,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                ))
+                estado_nuevo = None
+                if tambien_cuenta_id is not None and objetivo:
+                    estado_nuevo = "banned"
+                    if (objetivo.get("status") or "active") != estado_nuevo:
+                        cursor.execute(
+                            "UPDATE users SET status = 'banned' WHERE id = %s",
+                            (int(tambien_cuenta_id),),
+                        )
+                        cursor.execute(
+                            "INSERT INTO credit_log (user_id, amount, reason, admin_email) "
+                            "VALUES (%s, %s, %s, %s)",
+                            (int(tambien_cuenta_id), 0,
+                             f"Estado de cuenta cambiado a «banned» por admin (bloqueo de IP)",
+                             (actor or {}).get("email", "")),
+                        )
+                        audit_ids.append(self._insertar_auditoria_tx(
+                            cursor, accion=audit_mod.Accion.USUARIO_BANEADO,
+                            resultado=audit_mod.Resultado.OK, actor=actor, objetivo=objetivo,
+                            detalle={
+                                "estado_anterior": objetivo.get("status"),
+                                "estado_nuevo": "banned", "motivo": reason,
+                                "ip": ip_address, "otp_verificado": True,
+                                "otp_proposito": otp_proposito,
+                            },
+                            request_id=request_id, ip=ip, user_agent=user_agent,
+                        ))
+                return {
+                    "ok": True, "ip": ip_address, "ya_existia": ya_existia,
+                    "cuenta_baneada": estado_nuevo == "banned" if objetivo else False,
+                    "audit_ids": audit_ids,
+                }
+        except Exception as e:
+            print(f"Error admin_banear_ip: {e}")
+            return {"ok": False, "error": "No se pudo banear la IP", "status": 500}
+
+    async def listar_ips_baneadas(self):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                "SELECT id, ip_address, reason, banned_at FROM banned_ips "
+                "ORDER BY banned_at DESC"
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            for f in filas:
+                if isinstance(f.get("banned_at"), datetime):
+                    f["banned_at"] = iso(f["banned_at"])
+            return filas
+        except Exception:
+            return []
+
+    async def admin_desbanear_ip(self, actor, ban_id, *, request_id=None, ip=None,
+                                  user_agent=None, otp_proposito=None):
+        from security import audit as audit_mod
+        try:
+            async with self._admin_transaction() as cursor:
+                cursor.execute(
+                    "SELECT id, ip_address, reason FROM banned_ips WHERE id = %s FOR UPDATE",
+                    (int(ban_id),),
+                )
+                fila = cursor.fetchone()
+                if not fila:
+                    return {"ok": False, "error": "Registro de IP no encontrado", "status": 404}
+                cursor.execute("DELETE FROM banned_ips WHERE id = %s", (int(ban_id),))
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.IP_DESBANEADA,
+                    resultado=audit_mod.Resultado.OK, actor=actor,
+                    detalle={
+                        "ip": fila.get("ip_address"), "motivo": fila.get("reason"),
+                        "otp_verificado": True, "otp_proposito": otp_proposito,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                return {"ok": True, "ip": fila.get("ip_address"), "audit_id": audit_id}
+        except Exception as e:
+            print(f"Error admin_desbanear_ip: {e}")
+            return {"ok": False, "error": "No se pudo desbanear la IP", "status": 500}
+
+    async def admin_revocar_rol_admin(self, actor, user_id, *, request_id=None,
+                                       ip=None, user_agent=None, otp_proposito=None):
+        from security import audit as audit_mod
+        from security import admin_auth
+        try:
+            async with self._admin_transaction() as cursor:
+                cursor.execute(
+                    "SELECT id, email, full_name, credits, status, role FROM users "
+                    "WHERE id = %s FOR UPDATE",
+                    (int(user_id),),
+                )
+                objetivo = cursor.fetchone()
+                if not objetivo:
+                    return {"ok": False, "error": "Usuario no encontrado", "status": 404}
+                if admin_auth.es_propietario(objetivo.get("email")):
+                    return {"ok": False, "error": "La cuenta propietaria no puede degradarse", "status": 403}
+                if (objetivo.get("role") or "") != "admin":
+                    return {"ok": False, "error": "Esa cuenta no tiene rol de administrador", "status": 400}
+                cursor.execute("UPDATE users SET role = 'user' WHERE id = %s", (int(user_id),))
+                cursor.execute(
+                    "UPDATE admin_sessions SET revocada_at = NOW(), revocada_por = %s, "
+                    "motivo = 'rol_revocado' WHERE user_id = %s AND revocada_at IS NULL",
+                    ((actor or {}).get("email", "propietario"), int(user_id)),
+                )
+                audit_id = self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.ROL_CAMBIADO,
+                    resultado=audit_mod.Resultado.OK, actor=actor, objetivo=objetivo,
+                    detalle={
+                        "de": "admin", "a": "user", "motivo": "Revocación de rol administrativo",
+                        "otp_verificado": True, "otp_proposito": otp_proposito,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )
+                return {"ok": True, "user_id": int(user_id), "email": objetivo.get("email"), "audit_id": audit_id}
+        except Exception as e:
+            print(f"Error admin_revocar_rol_admin: {e}")
+            return {"ok": False, "error": "No se pudo revocar el rol", "status": 500}
+
+    async def auto_ban_test_dni(self, user_id, dni, motivo, *, usuario_email=None,
+                                 dni_masked=None, incident_key=None, request_id=None,
+                                 ip=None, user_agent=None):
+        """Banea una cuenta por uso de DNI de prueba y registra todo junto.
+
+        Devuelve el incidente y los datos que permiten enviar alertas después
+        del COMMIT. Nunca guarda el DNI completo en auditoría ni en el incidente.
+        """
+        from security import audit as audit_mod
+        try:
+            async with self._admin_transaction() as cursor:
+                cursor.execute(
+                    "SELECT id, email, full_name, credits, status, role FROM users "
+                    "WHERE id = %s FOR UPDATE",
+                    (int(user_id),),
+                )
+                objetivo = cursor.fetchone()
+                if not objetivo:
+                    return {"ok": False, "error": "Usuario no encontrado", "status": 404}
+                estado_anterior = objetivo.get("status") or "active"
+                ya_baneado = estado_anterior == "banned"
+                if not ya_baneado:
+                    cursor.execute(
+                        "UPDATE users SET status = 'banned' WHERE id = %s", (int(user_id),)
+                    )
+                    cursor.execute(
+                        "INSERT INTO credit_log (user_id, amount, reason, admin_email) "
+                        "VALUES (%s, %s, %s, %s)",
+                        (int(user_id), 0, "Baneo automático por uso de DNI de prueba",
+                         "sistema:auto_ban"),
+                    )
+                audit_ids = [self._insertar_auditoria_tx(
+                    cursor, accion=audit_mod.Accion.TEST_DNI_USED,
+                    resultado=audit_mod.Resultado.OK,
+                    actor={"email": "sistema:auto_ban"}, objetivo=objetivo,
+                    detalle={
+                        "dni_masked": dni_masked or audit_mod.enmascarar_dni(dni),
+                        "motivo": motivo, "estado_anterior": estado_anterior,
+                        "estado_nuevo": "banned", "incidente": incident_key,
+                    },
+                    request_id=request_id, ip=ip, user_agent=user_agent,
+                )]
+                if not ya_baneado:
+                    audit_ids.append(self._insertar_auditoria_tx(
+                        cursor, accion=audit_mod.Accion.AUTO_BAN,
+                        resultado=audit_mod.Resultado.OK,
+                        actor={"email": "sistema:auto_ban"}, objetivo=objetivo,
+                        detalle={
+                            "dni_masked": dni_masked or audit_mod.enmascarar_dni(dni),
+                            "motivo": motivo, "estado_anterior": estado_anterior,
+                            "estado_nuevo": "banned", "incidente": incident_key,
+                            "origen": "proteccion_dni_prueba",
+                        },
+                        request_id=request_id, ip=ip, user_agent=user_agent,
+                    ))
+                incident = None
+                if incident_key:
+                    cursor.execute(
+                        """
+                        INSERT INTO abuse_events
+                            (incident_key, kind, severity, user_id, user_email, query_count,
+                             window_start, window_end, dni_masked, details, status)
+                        VALUES (%s, 'test_dni_used', 'alta', %s, %s, 1, NOW(), NOW(),
+                                %s, %s::jsonb, %s)
+                        ON CONFLICT (incident_key) DO UPDATE
+                           SET detected_at = NOW(), query_count = abuse_events.query_count + 1,
+                               details = EXCLUDED.details, status = EXCLUDED.status
+                        RETURNING id, (xmax = 0) AS created
+                        """,
+                        (incident_key, int(user_id), usuario_email or objetivo.get("email"),
+                         dni_masked or audit_mod.enmascarar_dni(dni),
+                         json.dumps({"motivo": motivo, "resultado": "baneo_automatico",
+                                     "estado_anterior": estado_anterior,
+                                     "estado_nuevo": "banned"}, default=str),
+                         "auto_baneado" if not ya_baneado else "ya_baneado"),
+                    )
+                    incident = cursor.fetchone()
+                return {
+                    "ok": True, "user_id": int(user_id),
+                    "email": objetivo.get("email"), "ya_baneado": ya_baneado,
+                    "estado_anterior": estado_anterior, "estado_nuevo": "banned",
+                    "dni_masked": dni_masked or audit_mod.enmascarar_dni(dni),
+                    "incident_id": incident["id"] if incident else None,
+                    "incident_created": bool(incident.get("created")) if incident else False,
+                    "audit_ids": audit_ids,
+                }
+        except Exception as e:
+            print(f"Error auto_ban_test_dni: {e}")
+            return {"ok": False, "error": "No se pudo aplicar el baneo automático", "status": 500}
