@@ -158,6 +158,18 @@ def _url_estatica_permitida(nombre_archivo: str) -> bool:
     partes = tallo.split("_")
     tiene_uuid = len(partes) > 1 and bool(_UUID.fullmatch(partes[-1]))
     resto = "_".join(partes[:-1]) if tiene_uuid else tallo
+
+    # Los archivos que devuelven las consultas (PDF, imágenes, TXT) llevan un
+    # UUID aleatorio de 128 bits al final: p. ej.
+    #   Acta_Nacimiento_72928276_<uuid>.pdf
+    #   TarjPro_Frontal_ABC-123_<uuid>.jpg
+    # Antes se bloqueaban por tener letras en el prefijo, y la web mostraba el
+    # resultado pero no podía abrir/descargar el archivo (404 en /api/static).
+    # El UUID hace que la URL sea impredecible; se permite servirla. Los
+    # archivos sin UUID (nombres enumerables por DNI) siguen bloqueados.
+    if tiene_uuid:
+        return True
+
     resto = _sin_dni(resto)
     if not resto:
         return True
