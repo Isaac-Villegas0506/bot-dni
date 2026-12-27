@@ -317,6 +317,21 @@ def _classify(name: str | None, msg) -> tuple[str, str]:
     return folder, ext
 
 
+def _sniff_ext(contenido: bytes) -> str | None:
+    """Detecta el formato real por los primeros bytes del archivo."""
+    if contenido.startswith(b"%PDF-"):
+        return "pdf"
+    if contenido.startswith(b"\xff\xd8\xff"):
+        return "jpg"
+    if contenido.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if contenido[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if contenido[:4] == b"RIFF" and contenido[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
 async def _download(
     msg,
     name_hint: str | None,
@@ -338,9 +353,29 @@ async def _download(
     folder, ext = _classify(name_hint, msg)
     base = (name_hint or fallback_prefix).rsplit(".", 1)[0]
     prefix = re.sub(r"[^A-Za-z0-9_-]+", "_", base)[:40]
-    filename = f"{prefix}_{uuid.uuid4().hex}.{ext}"
+    unique = uuid.uuid4().hex
+    filename = f"{prefix}_{unique}.{ext}"
     dest = _target_dir(folder, static_base_dir) / filename
     await msg.download_media(file=dest)
+    # Algunos adjuntos llegan con extensión/mime equivocados (el contenido real
+    # puede ser JPEG aunque el nombre diga .png, o PNG aunque diga .jpg). El
+    # navegador recibe X-Content-Type-Options: nosniff, así que hay que servir
+    # la extensión real para que la imagen se vea.
+    try:
+        with open(dest, "rb") as fh:
+            cabecera = fh.read(16)
+        real = _sniff_ext(cabecera)
+        if real and real != ext:
+            nueva_carpeta = "images" if real in ("jpg", "png", "webp", "gif") else folder
+            nuevo_dest = _target_dir(nueva_carpeta, static_base_dir) / f"{prefix}_{unique}.{real}"
+            if nuevo_dest != dest:
+                dest.replace(nuevo_dest)
+                dest = nuevo_dest
+                folder = nueva_carpeta
+                ext = real
+                filename = dest.name
+    except Exception as e:
+        print(f"   ⚠️  no se pudo normalizar extensión de {filename}: {e}")
     return f"{folder}/{filename}"
 
 
