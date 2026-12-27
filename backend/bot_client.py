@@ -73,7 +73,7 @@ class BotClient:
             self.client = TelegramClient(session_path, self.api_id, self.api_hash)
 
         self.target_bot = os.getenv("TARGET_BOT_USERNAME")
-        self.name_search_bot = "@SeleneSearch_Bot"
+        self.name_search_bot = os.getenv("NAME_SEARCH_BOT", "@SINGDATA_BOT")
         self.bot_pool = None  # Set externally by main.py
 
         # Bot PREMIUM (BitxData). Configurable por entorno.
@@ -221,6 +221,18 @@ class BotClient:
             click_text=click_text,
             duration=duration,
         )
+
+    async def probe_free_bot(self, account_id: int, texto: str, bot: str = "@SINGDATA_BOT",
+                             duration: float = 60.0) -> dict:
+        """Diagnóstico: envía un comando a un bot gratuito con una cuenta concreta."""
+        await self._ensure_connection()
+        client = self.accounts.client_by_id(int(account_id))
+        if client is None:
+            raise Exception(f"Cuenta {account_id} no cargada.")
+        if not client.is_connected():
+            await client.connect()
+        from telegram.free_probe import probe_messages
+        return await probe_messages(client, bot, texto, duration=duration)
 
     # ── Métodos GRATIS (pool de bots) ────────────────────────────────────
 

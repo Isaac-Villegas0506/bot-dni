@@ -1557,6 +1557,42 @@ _PRUEBAS_BOT: dict[str, float] = {}
 _PRUEBA_BOT_MIN_SEGUNDOS = 10
 
 
+@app.post("/api/admin/free/probe")
+async def free_probe(body: dict = Body(...), admin: dict = Depends(get_current_admin)):
+    """
+    Diagnóstico administrativo de un bot gratuito: envía un comando con una
+    cuenta concreta y devuelve todos los mensajes nuevos, editados y borrados
+    durante `duration` segundos.
+    """
+    texto = str(body.get("text") or "").strip()
+    if not texto.startswith("/"):
+        raise HTTPException(400, "El texto debe ser un comando que empiece por '/'.")
+    if len(texto) > 300:
+        raise HTTPException(400, "El comando es demasiado largo.")
+    try:
+        account_id = int(body.get("account_id") or 0)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "account_id inválido.")
+    if account_id <= 0:
+        raise HTTPException(400, "Indica account_id.")
+    bot = str(body.get("bot") or "@SINGDATA_BOT").strip()
+    if not bot.startswith("@"):
+        bot = "@" + bot
+    try:
+        duration = float(body.get("duration") or 60)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "La duración debe ser un número de segundos.")
+    if not 5 <= duration <= 90:
+        raise HTTPException(400, "La duración debe estar entre 5 y 90 segundos.")
+    try:
+        return await bot_client.probe_free_bot(account_id, texto, bot=bot, duration=duration)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error en probe gratuito: %s", e, exc_info=True)
+        raise HTTPException(500, str(e))
+
+
 @app.post("/api/admin/bitx/probe")
 async def bitx_probe(body: dict = Body(...), admin: dict = Depends(get_current_admin)):
     """

@@ -35,15 +35,9 @@ incremental cuando se refactorizan los métodos individuales.
 # ("[#BOT] ➾ RENIEC BASE - GRATIS"), que el parser actual ya entiende.
 # Se conservan solo los verificados: los caídos gastaban un intento completo
 # (hasta 45 s) en cada consulta antes de saltar al siguiente.
+# Solo queda el bot gratuito vigente. Los anteriores ya no se usan.
 FREE_BOTS: list[str] = [
-    "@SeleneSearch_Bot",
-    "@DEALERDATABOT",
-    "@HexDataBOT",
-    "@ImperialData_bot",
-    "@olimpodataxbot",
-    "@InsightDataBot",
-    "@SectaData_Bot",
-    "@OKANEE_D0X_BOT",
+    "@SINGDATA_BOT",
 ]
 
 # ── Bot PREMIUM (todas las consultas de pago) ────────────────────────────────
@@ -54,16 +48,16 @@ FREE_BOTS: list[str] = [
 PREMIUM_BOT: str = "@InfOrDAtaa1_BoT"
 
 # ── Bot de búsqueda por nombre ────────────────────────────────────────────────
-NAME_SEARCH_BOT: str = "@SeleneSearch_Bot"
+NAME_SEARCH_BOT: str = "@SINGDATA_BOT"
 
 # ── Bot de Fiscalía ───────────────────────────────────────────────────────────
 # Fiscalía sigue usando el pool gratuito mientras no haya comando en BitxData.
-FISCALIA_BOT: str = "@SeleneSearch_Bot"
+FISCALIA_BOT: str = "@SINGDATA_BOT"
 
 # ── Comandos por tipo de consulta ─────────────────────────────────────────────
 # Mapeo de tipo de consulta → comando que se envía al bot
 BOT_COMMANDS: dict[str, str] = {
-    "dni":                "/dnix",
+    "dni":                "/dni",
     "operadora":          "/op",
     "telx":               "/telp",    # teléfonos por DNI (v1)
     "cel":                "/cel",     # titular por celular

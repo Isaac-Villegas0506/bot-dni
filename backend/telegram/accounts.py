@@ -263,6 +263,10 @@ class AccountManager:
                 return self._meta[account_id]["label"]
         return None
 
+    def client_by_id(self, account_id: int) -> TelegramClient | None:
+        """Cliente de una cuenta concreta (para diagnóstico administrativo)."""
+        return self._clients.get(int(account_id))
+
     def status(self) -> list[dict[str, Any]]:
         """Estado de las cuentas en memoria (sin session_string)."""
         out = []

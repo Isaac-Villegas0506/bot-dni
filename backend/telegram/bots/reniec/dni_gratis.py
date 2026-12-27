@@ -34,7 +34,7 @@ async def _consultar_en(bot: str, active_client, dni: str, static_base_dir: Path
     except Exception:
         baseline_id = 0
 
-    await active_client.send_message(bot, f"/dnix {dni}")
+    await active_client.send_message(bot, f"/dni {dni}")
     await asyncio.sleep(2)
 
     found_spam = None
