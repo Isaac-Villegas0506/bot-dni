@@ -756,8 +756,7 @@ async def startup_event():
     try:
         from firebase_admin_utils import init_firebase_admin
         init_firebase_admin()
-        
-        await bot_client.start()
+
         # Se usa la lista central de config/bots.py en lugar de duplicarla aquí:
         # antes estaba hardcodeada, repetía @Infordata1_bot dos veces e incluía
         # bots ya muertos, gastando un intento (hasta 45 s) por consulta.
@@ -772,6 +771,10 @@ async def startup_event():
         # Las cuentas de Telegram se cargan DESPUÉS de la base: la primera vez
         # se siembran desde el .env y luego mandan las del panel de admin.
         await bot_client.accounts.load(db)
+        # Con las cuentas de PostgreSQL ya cargadas, BotClient no conecta las
+        # sesiones legacy del .env (evita AuthKeyDuplicatedError y libera
+        # conexiones que ya no se usan para consultar).
+        await bot_client.start()
         # Cooldowns por bot: se restauran de `bot_state` para que un reinicio
         # del backend no devuelva al instante bots que aún deben esperar.
         if bot_client.bot_pool:

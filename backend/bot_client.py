@@ -99,9 +99,25 @@ class BotClient:
         self.premium_group_id = int(os.getenv("TELEGRAM_GROUP_ID", "0"))
         self.premium_bot_id   = int(os.getenv("TELEGRAM_PREMIUM_BOT_ID", "0"))
 
+    def _usa_legacy(self) -> bool:
+        """Sólo se conectan las sesiones antiguas del .env si no hay cuentas en BD.
+
+        En producción las cuentas se cargan de `telegram_accounts` (3 y 5); las
+        sesiones legacy `TELEGRAM_SESSION_STRING*` ya no se usan para consultar
+        y conectarlas provocaba `AuthKeyDuplicatedError` al compartir la misma
+        clave en dos procesos (por ejemplo, una prueba local).
+        """
+        try:
+            return not (self.accounts.loaded and self.accounts.has_clients())
+        except Exception:
+            return True
+
     async def start(self):
         print("[BOT] (Re)Iniciando cliente Telegram...")
         try:
+            if not self._usa_legacy():
+                print("[BOT] Cuentas gestionadas desde PostgreSQL; clientes legacy .env omitidos.")
+                return
             if not self.client.is_connected():
                 await self.client.connect()
             if not await self.client.is_user_authorized():
@@ -118,26 +134,32 @@ class BotClient:
                 print("⚠️ ADVERTENCIA: Sesión duplicada. En Render usa --workers 1.")
 
     async def stop(self):
-        await self.client.disconnect()
-        if self.client2:
-            await self.client2.disconnect()
+        try:
+            if self.client.is_connected():
+                await self.client.disconnect()
+            if self.client2 and self.client2.is_connected():
+                await self.client2.disconnect()
+        except Exception:
+            pass
         await self.accounts.stop_all()
 
     async def _ensure_connection(self):
         try:
-            if not self.client.is_connected():
-                await self.client.connect()
-            if self.client2 and not self.client2.is_connected():
-                await self.client2.connect()
+            if self._usa_legacy():
+                if not self.client.is_connected():
+                    await self.client.connect()
+                if self.client2 and not self.client2.is_connected():
+                    await self.client2.connect()
             await self.accounts.ensure_connected()
         except Exception as e:
             print(f"🔄 Error en _ensure_connection: {e}. Reconectando...")
             try:
-                await self.client.disconnect()
-                await self.client.connect()
-                if self.client2:
-                    await self.client2.disconnect()
-                    await self.client2.connect()
+                if self._usa_legacy():
+                    await self.client.disconnect()
+                    await self.client.connect()
+                    if self.client2:
+                        await self.client2.disconnect()
+                        await self.client2.connect()
                 await self.accounts.ensure_connected()
             except Exception:
                 pass

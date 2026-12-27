@@ -251,6 +251,10 @@ class AccountManager:
         """Cuentas habilitadas para consultas gratuitas, en orden de prioridad."""
         return [self._clients[i] for i in self._sorted_ids((ROLE_FREE, ROLE_BOTH))]
 
+    def has_clients(self) -> bool:
+        """True si ya hay cuentas de PostgreSQL cargadas en memoria."""
+        return bool(self._clients)
+
     def premium_client(self) -> TelegramClient | None:
         """Cuenta de las consultas de pago (la de menor prioridad)."""
         ids = self._sorted_ids((ROLE_PREMIUM, ROLE_BOTH))
