@@ -2733,6 +2733,22 @@ class Database:
             return result
         except Exception: return None
 
+    async def contar_usuarios_creados_desde_ip(self, ip, horas: int = 24) -> int:
+        """Cuenta cuentas creadas recientemente desde una IP (anti-abuso suave)."""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "SELECT COUNT(*) FROM users "
+                "WHERE last_ip = %s AND created_at > NOW() - (%s * INTERVAL '1 hour')",
+                (ip, int(horas)),
+            )
+            n = cursor.fetchone()[0]
+            cursor.close()
+            return int(n or 0)
+        except Exception:
+            return 0
+
     async def ban_ip_for_user(self, user_id, reason='Admin ban'):
         """Read user's last_ip and add it to banned_ips."""
         await self._ensure_connection()

@@ -850,9 +850,19 @@ async def firebase_login(login_data: FirebaseLogin, request: Request):
         if is_new_user:
             if await db.is_ip_banned(client_ip):
                 raise HTTPException(403, "Esta IP ha sido bloqueada. No puedes crear una cuenta desde esta dirección.")
-            existing_from_ip = await db.get_user_by_ip(client_ip)
-            if existing_from_ip:
-                raise HTTPException(409, "Solo se permite una cuenta por IP. Ya existe una cuenta registrada desde tu red.")
+        # Antes se bloqueaba cualquier cuenta NUEVA si la IP ya tenía un usuario
+        # registrado. Eso impedía registrarse a familiares, oficinas o usuarios
+        # detrás de CGNAT (varias personas comparten la misma IP pública).
+        # Ahora el límite es configurable y por defecto NO bloquea (0 = sin
+        # límite). Se conserva el bloqueo explícito de IPs baneadas arriba.
+        max_por_ip = int(os.getenv("MAX_NEW_ACCOUNTS_PER_IP_24H", "0") or "0")
+        if max_por_ip > 0:
+            recientes = await db.contar_usuarios_creados_desde_ip(client_ip, 24)
+            if recientes >= max_por_ip:
+                raise HTTPException(
+                    409,
+                    "Se alcanzó el límite de cuentas nuevas desde esta red en las últimas 24 horas.",
+                )
 
         user = await db.create_firebase_user(email, uid, name, picture, ip_address=client_ip)
         if not user:
