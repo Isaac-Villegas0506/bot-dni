@@ -301,6 +301,16 @@ def _classify(name: str | None, msg) -> tuple[str, str]:
     if name:
         for prefix, (folder, ext) in _FILE_KINDS.items():
             if name.startswith(prefix):
+                # El nombre del bot puede decir .png/.jpg y el contenido real
+                # ser otro formato (p. ej. DNI_Elect_Frontal llega como JPEG
+                # con extensión .png). Si se sirve image/png con bytes JPEG y
+                # nosniff, el navegador no muestra la imagen. Para imágenes se
+                # usa la extensión real del mensaje; los PDF/TXT conservan la
+                # del nombre conocido.
+                if folder == "images":
+                    real = _safe_ext(msg)
+                    if real in ("png", "jpg", "jpeg", "webp", "gif"):
+                        return folder, ("jpg" if real == "jpeg" else real)
                 return folder, ext
     ext = _safe_ext(msg)
     folder = "images" if ext in ("png", "jpg", "jpeg") else "files"

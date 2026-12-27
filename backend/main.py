@@ -2902,6 +2902,35 @@ async def get_verificador_operadora(request: Request, body: PhoneRequest, Author
         raise internal_server_error()
 
 
+def _telp_texto_compatible(result: dict, phone: str) -> str:
+    """
+    El bot responde /telp con "REPORTE DE LÍNEA" y la flecha ➮. El frontend
+    antiguo (bundle actual de Vercel) espera bloques "CONSULTA:" y flechas
+    ➣/➺; ambos parsers entienden el formato de abajo.
+    """
+    titular = str(result.get("titular") or "").strip()
+    documento = str(result.get("documento") or "").strip()
+    telefono = str(result.get("telefono_ref") or phone).strip()
+    if not (titular or documento):
+        return str(result.get("raw_text") or "").replace("➮", "➣")
+    lineas = [
+        f"CONSULTA: {telefono}",
+        f"• NÚMERO ➣ {telefono}",
+        f"• TITULAR ➣ {titular}",
+        f"• DNI ➣ {documento}",
+    ]
+    for etiqueta, clave in (
+        ("OPERADOR", "operador"),
+        ("PLAN", "plan"),
+        ("PERIODO", "periodo"),
+        ("CORREO", "correo"),
+    ):
+        valor = str(result.get(clave) or "").strip()
+        if valor:
+            lineas.append(f"• {etiqueta} ➣ {valor}")
+    return "\n\n".join(lineas)
+
+
 @app.post("/api/telefono/titular")
 async def get_titular_numero(request: Request, body: PhoneRequest, Authorization: Optional[str] = Header(None)):
     """Consulta el titular de un número usando el bot premium (/telp)."""
@@ -2933,11 +2962,11 @@ async def get_titular_numero(request: Request, body: PhoneRequest, Authorization
         result = await bot_client.query_telp(phone)
         await db.deduct_credits(user_id, cost)
         await api_log_search(request, user_id, phone, 'telefono_titular')
-        return {
-            "status": "success",
-            "phone": phone,
-            "raw_text": result["raw_text"],
-        }
+          return {
+              "status": "success",
+              "phone": phone,
+              "raw_text": _telp_texto_compatible(result, phone),
+          }
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
     except Exception as e:
