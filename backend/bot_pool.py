@@ -29,7 +29,7 @@ from typing import Iterable, List, Optional
 
 # Cooldown por defecto tras una consulta exitosa (segundos). Configurable por
 # entorno para poder bajarlo en pruebas sin tocar código.
-COOLDOWN_SEGUNDOS = int(os.getenv("BOT_COOLDOWN_SECONDS", "60"))
+COOLDOWN_SEGUNDOS = int(os.getenv("BOT_COOLDOWN_SECONDS", "5"))
 # Penalización cuando el bot falla (desconexión, timeout, error del parser).
 COOLDOWN_ERROR_SEGUNDOS = int(os.getenv("BOT_ERROR_COOLDOWN_SECONDS", "20"))
 # Si una reserva queda colgada (tarea cancelada sin liberar), deja de contar
