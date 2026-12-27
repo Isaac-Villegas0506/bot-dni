@@ -6,6 +6,7 @@ import { ModalButton, ModalCloseButton } from '../ui/ModalElements';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getApiUrl } from '../../utils/api';
 import { ERRORES_RED } from '../../utils/mensajes';
+import OtpPrompt from './OtpPrompt';
 
 const PRICE_LABELS = {
     c4_azul: { label: 'Ficha C4 Azul', cat: 'RENIEC', icon: 'article' },
@@ -251,6 +252,7 @@ export default function PriceManagement() {
     const [savingPackage, setSavingPackage] = useState({});
     // Paquete abierto en el modal de edición (null = cerrado).
     const [editando, setEditando] = useState(null);
+    const [otpPendiente, setOtpPendiente] = useState(null);
     const [loading, setLoading] = useState(true);
     const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: '', message: '' });
 
@@ -283,32 +285,50 @@ export default function PriceManagement() {
 
     const handleCostChange = (id, val) => setCosts(prev => ({ ...prev, [id]: { ...prev[id], cost: Number(val) } }));
 
-    const handleSaveCost = async (optionId) => {
+    const handleSaveCost = async (optionId, codigo = '') => {
+        if (!codigo) {
+            setOtpPendiente({ tipo: 'cost', optionId });
+            return { abrioOtp: true };
+        }
         setSavingCost(prev => ({ ...prev, [optionId]: true }));
         const token = localStorage.getItem('token');
         try {
             const res = await fetch(getApiUrl(`/api/admin/credits/costs/${optionId}`), {
                 method: 'PUT',
                 headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ cost: costs[optionId]?.cost ?? 1 })
+                body: JSON.stringify({ cost: costs[optionId]?.cost ?? 1, otp: codigo })
             });
-            if (res.ok) setAlert({ isOpen: true, type: 'success', title: 'Precio Actualizado', message: `El costo de "${PRICE_LABELS[optionId]?.label || optionId}" ahora es ${costs[optionId]?.cost} cr.` });
-            else setAlert({ isOpen: true, type: 'error', title: 'Error', message: ERRORES_RED.generico });
-        } catch { setAlert({ isOpen: true, type: 'error', title: 'No se pudo guardar', message: ERRORES_RED.sinConexion }); } finally { setSavingCost(prev => ({ ...prev, [optionId]: false })); }
+            if (res.ok) {
+                setOtpPendiente(null);
+                setAlert({ isOpen: true, type: 'success', title: 'Precio Actualizado', message: `El costo de "${PRICE_LABELS[optionId]?.label || optionId}" ahora es ${costs[optionId]?.cost} cr.` });
+                return { ok: true };
+            }
+            const data = await res.json().catch(() => ({}));
+            const msg = data.detail || ERRORES_RED.generico;
+            setAlert({ isOpen: true, type: 'error', title: 'Error', message: msg });
+            return { error: msg };
+        } catch { setAlert({ isOpen: true, type: 'error', title: 'No se pudo guardar', message: ERRORES_RED.sinConexion }); return { error: ERRORES_RED.sinConexion }; } finally { setSavingCost(prev => ({ ...prev, [optionId]: false })); }
     };
 
-    const handleSavePackage = async (pkg) => {
+    const handleSavePackage = async (pkg, codigo = '') => {
+        if (!codigo) {
+            setOtpPendiente({ tipo: 'package', pkg });
+            return { abrioOtp: true };
+        }
         setSavingPackage(prev => ({ ...prev, [pkg.id]: true }));
         const token = localStorage.getItem('token');
         try {
             const res = await fetch(getApiUrl(`/api/admin/credit-packages/${pkg.id}`), {
                 method: 'PUT',
                 headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name: pkg.name, price_soles: Number(pkg.price_soles), credits: Number(pkg.credits), is_premium: Boolean(pkg.is_premium), is_active: Boolean(pkg.is_active), unlimited_days: pkg.unlimited_days ? Number(pkg.unlimited_days) : null })
+                body: JSON.stringify({ name: pkg.name, price_soles: Number(pkg.price_soles), credits: Number(pkg.credits), is_premium: Boolean(pkg.is_premium), is_active: Boolean(pkg.is_active), unlimited_days: pkg.unlimited_days ? Number(pkg.unlimited_days) : null, otp: codigo })
             });
-            if (res.ok) { setAlert({ isOpen: true, type: 'success', title: 'Paquete Guardado', message: `El plan "${pkg.name}" se actualizó correctamente.` }); setEditando(null); loadPackages(); }
-            else setAlert({ isOpen: true, type: 'error', title: 'Error', message: ERRORES_RED.generico });
-        } catch { setAlert({ isOpen: true, type: 'error', title: 'No se pudo guardar', message: ERRORES_RED.sinConexion }); } finally { setSavingPackage(prev => ({ ...prev, [pkg.id]: false })); }
+            if (res.ok) { setOtpPendiente(null); setAlert({ isOpen: true, type: 'success', title: 'Paquete Guardado', message: `El plan "${pkg.name}" se actualizó correctamente.` }); setEditando(null); loadPackages(); return { ok: true }; }
+            const data = await res.json().catch(() => ({}));
+            const msg = data.detail || ERRORES_RED.generico;
+            setAlert({ isOpen: true, type: 'error', title: 'Error', message: msg });
+            return { error: msg };
+        } catch { setAlert({ isOpen: true, type: 'error', title: 'No se pudo guardar', message: ERRORES_RED.sinConexion }); return { error: ERRORES_RED.sinConexion }; } finally { setSavingPackage(prev => ({ ...prev, [pkg.id]: false })); }
     };
 
     if (loading) {
@@ -332,6 +352,20 @@ export default function PriceManagement() {
 )}
 
             <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type} />
+
+            <OtpPrompt
+                abierto={Boolean(otpPendiente)}
+                titulo={otpPendiente?.tipo === 'cost'
+                    ? `Cambiar el costo de ${PRICE_LABELS[otpPendiente.optionId]?.label || otpPendiente.optionId}`
+                    : `Guardar el paquete ${otpPendiente?.pkg?.name || ''}`}
+                detalle="Los precios determinan cuántos créditos se cobran o acreditan. Confirma con tu código de autenticación."
+                onCancelar={() => { setOtpPendiente(null); loadCosts(); }}
+                onVerificar={async (codigo) => {
+                    if (!otpPendiente) return { error: 'Operación cancelada.' };
+                    if (otpPendiente.tipo === 'cost') return await handleSaveCost(otpPendiente.optionId, codigo);
+                    return await handleSavePackage(otpPendiente.pkg, codigo);
+                }}
+            />
 
             {/* Credit Packages Section */}
             <section>

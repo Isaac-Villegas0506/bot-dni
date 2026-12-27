@@ -4,6 +4,7 @@ import AlertModal from '../AlertModal';
 import ConfirmationModal from './ConfirmationModal';
 import { formatLimaDate, formatLimaTime } from './utils';
 import UserDetailPanel from './UserDetailPanel';
+import OtpPrompt from './OtpPrompt';
 import { getApiUrl } from '../../utils/api';
 import { ERRORES_RED } from '../../utils/mensajes';
 
@@ -81,29 +82,57 @@ export default function UserManagement() {
 
     const confirmAction = (title, message, action, type = 'warning') => setModal({ isOpen: true, title, message, action, type });
 
-    const handleToggleStatus = async (user) => {
+    const [otpPendiente, setOtpPendiente] = useState(null);
+
+    const handleToggleStatus = async (user, codigo = '') => {
         if (user.role === 'admin') {
             setAlert({ isOpen: true, type: 'warning', title: 'Acción Denegada', message: 'No puedes banear a un administrador.' });
-            return;
+            return { error: 'No puedes banear a un administrador.' };
         }
         const newStatus = user.status === 'active' ? 'banned' : 'active';
         const token = localStorage.getItem('token');
-        await fetch(getApiUrl(`/api/admin/users/${user.id}/status`), {
-            method: 'PUT',
-            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: newStatus })
-        });
-        loadUsers();
+        try {
+            const res = await fetch(getApiUrl(`/api/admin/users/${user.id}/status`), {
+                method: 'PUT',
+                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    status: newStatus,
+                    otp: codigo,
+                    reason: newStatus === 'active' ? 'Desbaneo/activación desde el panel' : 'Baneo desde el panel',
+                }),
+            });
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                return { error: data.detail || 'No se pudo cambiar el estado de la cuenta.' };
+            }
+            loadUsers();
+            return { ok: true };
+        } catch {
+            return { error: ERRORES_RED.sinConexion };
+        }
     };
 
-    const handleTogglePremium = async (user) => {
+    const handleTogglePremium = async (user, codigo = '') => {
         const token = localStorage.getItem('token');
-        await fetch(getApiUrl(`/api/admin/users/${user.id}/premium`), {
-            method: 'PUT',
-            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ is_premium: !user.is_premium })
-        });
-        loadUsers();
+        try {
+            const res = await fetch(getApiUrl(`/api/admin/users/${user.id}/premium`), {
+                method: 'PUT',
+                headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    is_premium: !user.is_premium,
+                    otp: codigo,
+                    reason: !user.is_premium ? 'Premium otorgado desde el panel' : 'Premium retirado desde el panel',
+                }),
+            });
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                return { error: data.detail || 'No se pudo cambiar la membresía.' };
+            }
+            loadUsers();
+            return { ok: true };
+        } catch {
+            return { error: ERRORES_RED.sinConexion };
+        }
     };
 
     // El servidor ya devuelve solo los usuarios que coinciden con la
@@ -282,10 +311,10 @@ export default function UserManagement() {
                                             <button onClick={() => setSelectedUserId(u.id)} title="Gestionar" aria-label={`Gestionar ${u.full_name || u.email}`} className="w-9 h-9 flex items-center justify-center shrink-0 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-900-dark/15 text-slate-900 dark:text-white rounded-xl transition active:scale-90">
                                                 <span className="material-icons-round text-[20px]">tune</span>
                                             </button>
-                                            <button onClick={() => confirmAction('Membresía', `¿${u.is_premium ? 'Quitar' : 'Otorgar'} Premium a ${u.full_name}?`, () => handleTogglePremium(u), 'info')} title="Membresía" aria-label={`${u.is_premium ? 'Quitar' : 'Otorgar'} Premium a ${u.full_name || u.email}`} className="w-9 h-9 flex items-center justify-center shrink-0 hover:bg-amber-50 dark:hover:bg-amber-900/20 text-amber-600 dark:text-amber-400 rounded-xl transition active:scale-90">
+                                            <button onClick={() => confirmAction('Membresía', `¿${u.is_premium ? 'Quitar' : 'Otorgar'} Premium a ${u.full_name}?`, () => setOtpPendiente({ tipo: 'premium', user: u }), 'info')} title="Membresía" aria-label={`${u.is_premium ? 'Quitar' : 'Otorgar'} Premium a ${u.full_name || u.email}`} className="w-9 h-9 flex items-center justify-center shrink-0 hover:bg-amber-50 dark:hover:bg-amber-900/20 text-amber-600 dark:text-amber-400 rounded-xl transition active:scale-90">
                                                 <span className="material-icons-round text-[20px]">{u.is_premium ? 'star_border' : 'star'}</span>
                                             </button>
-                                            <button onClick={() => confirmAction(u.status === 'active' ? 'Banear' : 'Activar', u.status === 'active' ? `¿Banear a ${u.full_name}?` : `¿Activar a ${u.full_name}?`, () => handleToggleStatus(u), u.status === 'active' ? 'danger' : 'warning')} title={u.status === 'active' ? 'Banear' : 'Reactivar'} aria-label={u.status === 'active' ? `Banear a ${u.full_name || u.email}` : `Reactivar a ${u.full_name || u.email}`} className={`w-9 h-9 flex items-center justify-center shrink-0 rounded-xl transition active:scale-90 ${u.status === 'active' ? 'hover:bg-red-50 dark:hover:bg-red-900/20 text-red-400' : 'hover:bg-emerald-50 dark:hover:bg-emerald-900/20 text-emerald-400'}`}>
+                                            <button onClick={() => confirmAction(u.status === 'active' ? 'Banear' : 'Activar', u.status === 'active' ? `¿Banear a ${u.full_name}?` : `¿Activar a ${u.full_name}?`, () => setOtpPendiente({ tipo: 'estado', user: u }), u.status === 'active' ? 'danger' : 'warning')} title={u.status === 'active' ? 'Banear' : 'Reactivar'} aria-label={u.status === 'active' ? `Banear a ${u.full_name || u.email}` : `Reactivar a ${u.full_name || u.email}`} className={`w-9 h-9 flex items-center justify-center shrink-0 rounded-xl transition active:scale-90 ${u.status === 'active' ? 'hover:bg-red-50 dark:hover:bg-red-900/20 text-red-400' : 'hover:bg-emerald-50 dark:hover:bg-emerald-900/20 text-emerald-400'}`}>
                                                 <span className="material-icons-round text-[20px]">{u.status === 'active' ? 'block' : 'check_circle'}</span>
                                             </button>
                                         </div>
@@ -352,7 +381,7 @@ export default function UserManagement() {
                                 <span className="material-icons-round text-[20px]" aria-hidden="true">tune</span>
                             </button>
                             <button
-                                onClick={() => confirmAction(u.status === 'active' ? 'Banear' : 'Activar', u.status === 'active' ? `¿Banear a ${u.full_name}?` : `¿Activar a ${u.full_name}?`, () => handleToggleStatus(u), u.status === 'active' ? 'danger' : 'warning')}
+                                onClick={() => confirmAction(u.status === 'active' ? 'Banear' : 'Activar', u.status === 'active' ? `¿Banear a ${u.full_name}?` : `¿Activar a ${u.full_name}?`, () => setOtpPendiente({ tipo: 'estado', user: u }), u.status === 'active' ? 'danger' : 'warning')}
                                 aria-label={u.status === 'active' ? `Banear a ${u.full_name || u.email}` : `Reactivar a ${u.full_name || u.email}`}
                                 className={`w-11 h-11 flex items-center justify-center rounded-xl active:scale-90 transition ${u.status === 'active' ? 'bg-red-50 dark:bg-red-900/20 text-red-400' : 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400'}`}
                             >
@@ -417,6 +446,25 @@ export default function UserManagement() {
             <AnimatePresence>
                 {selectedUserId && <UserDetailPanel userId={selectedUserId} onClose={() => setSelectedUserId(null)} onUpdate={loadUsers} />}
             </AnimatePresence>
+
+            <OtpPrompt
+                abierto={Boolean(otpPendiente)}
+                titulo={otpPendiente
+                    ? (otpPendiente.tipo === 'premium'
+                        ? `${otpPendiente.user.is_premium ? 'Quitar' : 'Otorgar'} Premium a ${otpPendiente.user.email}`
+                        : `${otpPendiente.user.status === 'active' ? 'Banear' : 'Activar'} a ${otpPendiente.user.email}`)
+                    : 'Confirma la operación'}
+                detalle="Esta acción modifica los beneficios o el estado de una cuenta y exige tu código de autenticación."
+                onCancelar={() => setOtpPendiente(null)}
+                onVerificar={async (codigo) => {
+                    if (!otpPendiente) return { error: 'Operación cancelada.' };
+                    const res = otpPendiente.tipo === 'premium'
+                        ? await handleTogglePremium(otpPendiente.user, codigo)
+                        : await handleToggleStatus(otpPendiente.user, codigo);
+                    if (res?.ok) setOtpPendiente(null);
+                    return res;
+                }}
+            />
         </div>
     );
 }

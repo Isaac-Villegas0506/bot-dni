@@ -24,6 +24,9 @@ const PromoRequests          = lazy(() => import('./PromoRequests'));
 const SettingsManagement     = lazy(() => import('./SettingsManagement'));
 const BannersManagement      = lazy(() => import('./BannersManagement'));
 const SecurityPanel          = lazy(() => import('./SecurityPanel'));
+const AuditoriaPanel         = lazy(() => import('./AuditoriaPanel'));
+const WhatsAppPanel          = lazy(() => import('./WhatsAppPanel'));
+const TestDniPanel           = lazy(() => import('./TestDniPanel'));
 
 // Placeholder mientras llega el chunk de la sección
 function SectionSkeleton() {
@@ -48,7 +51,10 @@ const NAV_GROUPS = [
             { id: 'dashboard', icon: 'dashboard', label: 'Dashboard', mobileLabel: 'Home' },
             // Seguridad va arriba a propósito: es lo primero que debe revisar
             // el propietario al entrar (OTP, sesiones, alertas, bitácora).
-            { id: 'security', icon: 'shield', label: 'Seguridad', mobileLabel: 'Seguridad' }
+            { id: 'security', icon: 'shield', label: 'Seguridad', mobileLabel: 'Seguridad' },
+            { id: 'auditoria', icon: 'fact_check', label: 'Registro de auditoría', mobileLabel: 'Auditoría' },
+            { id: 'whatsapp', icon: 'chat', label: 'Alertas WhatsApp', mobileLabel: 'WhatsApp' },
+            { id: 'testdni', icon: 'fingerprint', label: 'DNI de prueba', mobileLabel: 'DNI prueba' }
         ]
     },
     {
@@ -180,6 +186,9 @@ const activeTab = tabParam === 'compras' ? 'purchases' : tabParam;
             case 'banners':       return <BannersManagement />;
             case 'settings':      return <SettingsManagement />;
             case 'security':      return <SecurityPanel />;
+            case 'auditoria':     return <AuditoriaPanel />;
+            case 'whatsapp':      return <WhatsAppPanel />;
+            case 'testdni':       return <TestDniPanel />;
             default:              return <DashboardHome stats={stats} />;
         }
     };

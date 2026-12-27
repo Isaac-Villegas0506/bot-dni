@@ -8,6 +8,7 @@ import ConfirmationModal from './ConfirmationModal';
 import { PRICE_LABELS } from './priceLabels';
 import Modal from '../ui/Modal';
 import { ERRORES_RED } from '../../utils/mensajes';
+import OtpPrompt from './OtpPrompt';
 
 
 export default function SettingsManagement() {
@@ -18,6 +19,7 @@ export default function SettingsManagement() {
     const [showModulesModal, setShowModulesModal] = useState(false);
     const [modalTab, setModalTab] = useState('tabs');
     const [searchQuery, setSearchQuery] = useState('');
+    const [otpPendiente, setOtpPendiente] = useState(null);
 
     const { refreshSettings } = useSettings();
 
@@ -45,29 +47,42 @@ export default function SettingsManagement() {
         fetchData();
     }, []);
 
-    const toggleMaintenance = async () => {
+    const toggleMaintenance = async (codigo = '') => {
         const newState = !maintenance;
+        setModal({ isOpen: false });
+        if (!codigo) {
+            setOtpPendiente({ tipo: 'maintenance', newState });
+            return;
+        }
         const token = localStorage.getItem('token');
         try {
             const res = await fetch(getApiUrl('/api/admin/maintenance'), {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ enabled: newState })
+                body: JSON.stringify({ enabled: newState, otp: codigo })
             });
             if (res.ok) {
                 setMaintenance(newState);
                 toast.success(newState ? 'Modo mantenimiento activado' : 'Sistema restaurado');
+                setOtpPendiente(null);
+                return { ok: true };
             } else {
-                toast.error(ERRORES_RED.generico);
+                const data = await res.json().catch(() => ({}));
+                const msg = data.detail || ERRORES_RED.generico;
+                toast.error(msg);
+                return { error: msg };
             }
         } catch {
             toast.error(ERRORES_RED.sinConexion);
-        } finally {
-            setModal({ isOpen: false });
+            return { error: ERRORES_RED.sinConexion };
         }
     };
 
-    const handleToggleSetting = async (key, currentValue) => {
+    const handleToggleSetting = async (key, currentValue, codigo = '') => {
+        if (!codigo) {
+            setOtpPendiente({ tipo: 'setting', key, currentValue });
+            return;
+        }
         const newValue = !currentValue;
         // Optimistic update
         setSettingsList(prev => ({
@@ -83,19 +98,25 @@ export default function SettingsManagement() {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${token}`
                 },
-                body: JSON.stringify({ value: newValue })
+                body: JSON.stringify({ value: newValue, otp: codigo })
             });
 
-            if (!res.ok) throw new Error("Error updating setting");
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                throw new Error(data.detail || "Error updating setting");
+            }
             toast.success(`Configuración actualizada`);
             refreshSettings(); // Actualiza el contexto global
-        } catch {
+            setOtpPendiente(null);
+            return { ok: true };
+        } catch (e) {
             // Revert on failure
             setSettingsList(prev => ({
                 ...prev,
                 [key]: { ...prev[key], value: currentValue }
             }));
             toast.error("Error al guardar la configuración");
+            return { error: e?.message || 'Error al guardar la configuración' };
         }
     };
 
@@ -423,6 +444,20 @@ export default function SettingsManagement() {
                 </div>
 
             </div>
+
+            <OtpPrompt
+                abierto={Boolean(otpPendiente)}
+                titulo={otpPendiente?.tipo === 'maintenance'
+                    ? (otpPendiente.newState ? 'Activar mantenimiento' : 'Desactivar mantenimiento')
+                    : `Cambiar la configuración ${otpPendiente?.key || ''}`}
+                detalle="Los cambios de configuración afectan a todos los usuarios y quedan registrados en la auditoría."
+                onCancelar={() => setOtpPendiente(null)}
+                onVerificar={async (codigo) => {
+                    if (!otpPendiente) return { error: 'Operación cancelada.' };
+                    if (otpPendiente.tipo === 'maintenance') return await toggleMaintenance(codigo);
+                    return await handleToggleSetting(otpPendiente.key, otpPendiente.currentValue, codigo);
+                }}
+            />
         </div>
     );
 }

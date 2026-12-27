@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { getApiUrl } from '../../utils/api';
 import Modal from '../ui/Modal';
@@ -104,6 +104,10 @@ function HistoryModal({ h, onClose }) {
                             <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
                                 <DetailItem label="Término de Búsqueda" value={h.search_term} highlight />
                                 <DetailItem label="Tipo de Servicio" value={info.label} />
+                                <DetailItem label="Estado" value={h.status || 'completed'} />
+                                <DetailItem label="Proveedor" value={h.provider || 'No registrado'} />
+                                <DetailItem label="ID de operación" value={h.operation_id || 'No disponible'} />
+                                {h.error_code && <DetailItem label="Código de error" value={h.error_code} />}
                                 <DetailItem label="Email de Usuario" value={h.user_email || 'No registrado'} />
                                 <DetailItem label="Nombre de Usuario" value={h.user_name || 'No registrado'} />
                                 <DetailItem label="Fecha de Acceso" value={new Date(h.created_at).toLocaleDateString('es-PE', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'America/Lima' })} />
@@ -203,50 +207,70 @@ export default function HistorialAdmin() {
     const [activeFilter, setActiveFilter] = useState('todos');
     const [dateFilter, setDateFilter] = useState('all');
     const [userFilter, setUserFilter] = useState('all');
+    const [statusFilter, setStatusFilter] = useState('all');
+    const [page, setPage] = useState(1);
+    const [total, setTotal] = useState(0);
     const [selectedHistory, setSelectedHistory] = useState(null);
     const [errorCarga, setErrorCarga] = useState(null);
 
-    useEffect(() => { loadHistory(); }, []);
-
-    const loadHistory = async () => {
+    const loadHistory = useCallback(async (pagina = page) => {
         setLoading(true);
+        setErrorCarga(null);
         const token = localStorage.getItem('token');
         try {
-            const res = await fetch(getApiUrl('/api/admin/history?limit=300'), { headers: { 'Authorization': `Bearer ${token}` } });
-            if (res.ok) setHistory(await res.json());
+            const cat = HIST_FILTERS.find(f => f.id === activeFilter);
+            const params = new URLSearchParams({ limit: '25', offset: String((pagina - 1) * 25) });
+            if (cat?.types?.length) params.set('search_types', cat.types.join(','));
+            if (search.trim()) params.set('q', search.trim());
+            if (userFilter === 'registered') params.set('tipo_usuario', 'registered');
+            if (userFilter === 'guest') params.set('tipo_usuario', 'guest');
+            if (statusFilter !== 'all') params.set('status', statusFilter);
+            if (dateFilter !== 'all') {
+                const d = new Date();
+                if (dateFilter === 'today') { d.setHours(0, 0, 0, 0); }
+                else if (dateFilter === '7d') d.setDate(d.getDate() - 7);
+                else if (dateFilter === '30d') d.setDate(d.getDate() - 30);
+                const yyyy = d.getFullYear();
+                const mm = String(d.getMonth() + 1).padStart(2, '0');
+                const dd = String(d.getDate()).padStart(2, '0');
+                params.set('desde', `${yyyy}-${mm}-${dd}`);
+            }
+            const res = await fetch(getApiUrl(`/api/admin/history?${params}`), { headers: { 'Authorization': `Bearer ${token}` } });
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                throw new Error(data.detail || 'No se pudo cargar el historial.');
+            }
+            const data = await res.json();
+            const items = Array.isArray(data) ? data : (data.items || []);
+            setHistory(items);
+            setTotal(Array.isArray(data) ? items.length : Number(data.total || 0));
         } catch {
             setErrorCarga(ERRORES_RED.sinConexion);
+            setHistory([]);
         } finally { setLoading(false); }
+    }, [page, activeFilter, dateFilter, userFilter, search, statusFilter]);
+
+    useEffect(() => {
+        const t = setTimeout(() => loadHistory(page), search ? 350 : 0);
+        return () => clearTimeout(t);
+    }, [loadHistory, page, search]);
+
+    useEffect(() => { setPage(1); }, [activeFilter, dateFilter, userFilter, statusFilter, search]);
+
+    const filtered = history;
+    const totalPages = Math.max(1, Math.ceil(total / 25));
+    const STATUS_LABEL = {
+        completed: { label: 'Completada', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300' },
+        no_results: { label: 'Sin resultados', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' },
+        failed: { label: 'Fallida', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' },
+        rejected: { label: 'Rechazada', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300' },
+        denied: { label: 'Denegada', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300' },
+        blocked: { label: 'Bloqueada', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' },
     };
-
-    const filtered = useMemo(() => {
-        const cat = HIST_FILTERS.find(f => f.id === activeFilter);
-        let list = history;
-        
-        // Tipo de búsqueda
-        if (cat?.types) list = list.filter(h => cat.types.includes(h.search_type));
-        
-        // Fecha
-        if (dateFilter !== 'all') {
-            const now = new Date();
-            const past = new Date();
-            if (dateFilter === 'today') past.setHours(0,0,0,0);
-            else if (dateFilter === '7d') past.setDate(now.getDate() - 7);
-            else if (dateFilter === '30d') past.setDate(now.getDate() - 30);
-            list = list.filter(h => new Date(h.created_at) >= past);
-        }
-
-        // Usuario
-        if (userFilter === 'registered') list = list.filter(h => h.user_email);
-        if (userFilter === 'guest') list = list.filter(h => !h.user_email);
-
-        // Búsqueda de texto
-        if (search.trim()) {
-            const q = search.toLowerCase();
-            list = list.filter(h => h.search_term?.toLowerCase().includes(q) || h.user_email?.toLowerCase().includes(q) || h.search_type?.toLowerCase().includes(q));
-        }
-        return list;
-    }, [history, activeFilter, dateFilter, userFilter, search]);
+    const estadoChip = (status) => {
+        const info = STATUS_LABEL[status] || { label: status || '—', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
+        return <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${info.cls}`}>{info.label}</span>;
+    };
 
     return (
         <div className="space-y-6 w-full">
@@ -269,7 +293,7 @@ export default function HistorialAdmin() {
                 </div>
             )}
                     <h2 className="text-[20px] font-medium tracking-[-0.02em] text-slate-900 dark:text-white">Registro de Auditoría</h2>
-                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-xs md:text-sm font-medium">Monitoreo en tiempo real de las últimas 300 transacciones.</p>
+                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-xs md:text-sm font-medium">Historial real de consultas con estado, proveedor e identificador de operación. Paginación desde el servidor.</p>
                 </div>
                 <div className="flex items-center gap-2 w-full">
                     <div className="relative flex-1 group">
@@ -277,7 +301,7 @@ export default function HistorialAdmin() {
                         <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Buscar..."
                             className="w-full pl-10 md:pl-11 pr-3 md:pr-4 h-[42px] md:h-[46px] rounded-xl md:rounded-xl border border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 outline-none focus:border-slate-300 text-xs md:text-[13px] font-bold dark:text-white transition shadow-sm" />
                     </div>
-                    <button onClick={loadHistory} className={`w-[42px] h-[42px] md:w-[46px] md:h-[46px] shrink-0 flex items-center justify-center rounded-xl md:rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition shadow-sm active:scale-90 ${loading ? 'animate-spin' : ''}`}>
+                    <button onClick={() => loadHistory(page)} className={`w-[42px] h-[42px] md:w-[46px] md:h-[46px] shrink-0 flex items-center justify-center rounded-xl md:rounded-xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 transition shadow-sm active:scale-90 ${loading ? 'animate-spin' : ''}`}>
                         <span className="material-icons-round text-slate-400 text-lg md:text-xl">refresh</span>
                     </button>
                 </div>
@@ -321,15 +345,32 @@ export default function HistorialAdmin() {
                         >
                             <option value="all">Todos los usuarios</option>
                             <option value="registered">Registrados</option>
-                            <option value="guest">Invitados (Sin registro)</option>
-                        </select>
-                        <span className="material-icons-round absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm pointer-events-none">expand_more</span>
-                    </div>
-                </div>
+                              <option value="guest">Invitados (Sin registro)</option>
+                          </select>
+                          <span className="material-icons-round absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm pointer-events-none">expand_more</span>
+                      </div>
+                      <div className="flex-1 relative">
+                          <span className="material-icons-round absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">task_alt</span>
+                          <select
+                              value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
+                              aria-label="Filtrar por estado"
+                              className="w-full pl-9 pr-8 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-700 dark:text-slate-300 outline-none focus:border-slate-300 appearance-none cursor-pointer"
+                          >
+                              <option value="all">Todos los estados</option>
+                              <option value="completed">Completadas</option>
+                              <option value="no_results">Sin resultados</option>
+                              <option value="failed">Fallidas</option>
+                              <option value="rejected">Rechazadas</option>
+                              <option value="denied">Denegadas</option>
+                              <option value="blocked">Bloqueadas</option>
+                          </select>
+                          <span className="material-icons-round absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm pointer-events-none">expand_more</span>
+                      </div>
+                  </div>
                 
                 <div className="shrink-0 flex items-center justify-center px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 dark:border-slate-700/30 text-xs font-semibold text-slate-900 dark:text-white min-w-[120px]">
                     <span className="material-icons-round text-sm mr-1">list_alt</span>
-                    {filtered.length} reg.
+                    {total.toLocaleString('es-PE')} reg.
                 </div>
             </div>
 
@@ -343,17 +384,18 @@ export default function HistorialAdmin() {
                                 <th className="px-6 py-5 text-[10px] font-semibold text-slate-400 dark:text-slate-500">Búsqueda</th>
                                 <th className="px-6 py-5 text-[10px] font-semibold text-slate-400 dark:text-slate-500">Usuario</th>
                                 <th className="px-6 py-5 text-[10px] font-semibold text-slate-400 dark:text-slate-500">Red / Dispositivo</th>
+                                <th className="px-6 py-5 text-[10px] font-semibold text-slate-400 dark:text-slate-500">Estado</th>
                                 <th className="px-6 py-5 text-[10px] font-semibold text-slate-400 dark:text-slate-500 text-right">Fecha y Hora</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-50 dark:divide-slate-800/50">
                             {loading ? (
                                 <tr>
-                                    <td colSpan={5} className="px-6 py-10"><HistorySkeleton /></td>
+                                    <td colSpan={6} className="px-6 py-10"><HistorySkeleton /></td>
                                 </tr>
                             ) : filtered.length === 0 ? (
                                 <tr>
-                                    <td colSpan={5} className="px-6 py-24 text-center">
+                                    <td colSpan={6} className="px-6 py-24 text-center">
                                         <div className="flex flex-col items-center opacity-20">
                                             <span className="material-icons-round text-6xl">cloud_off</span>
                                             <p className="text-sm font-semibold mt-4">Sin registros</p>
@@ -425,6 +467,10 @@ export default function HistorialAdmin() {
                                                 )}
                                             </div>
                                         </td>
+                                        <td className="px-6 py-4">
+                                            {estadoChip(h.status)}
+                                            {h.error_code && <p className="mt-1 font-mono text-[10px] text-slate-400">{h.error_code}</p>}
+                                        </td>
                                         <td className="px-6 py-4 text-right">
                                             <div className="flex flex-col items-end">
                                                 <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 tracking-tighter">
@@ -490,19 +536,33 @@ export default function HistorialAdmin() {
                                     {h.ip_address && (
                                         <span className="text-[9px] font-mono text-slate-400 bg-slate-50 dark:bg-slate-900/50 px-1.5 py-0.5 rounded border border-slate-100 dark:border-slate-700 shrink-0">{h.ip_address}</span>
                                     )}
-                                    {h.device && (
-                                        <span className="text-[9px] font-medium text-slate-400 bg-slate-50 dark:bg-slate-900/50 px-1.5 py-0.5 rounded border border-slate-100 dark:border-slate-700 shrink-0 flex items-center gap-0.5">
-                                            <span className="material-icons-round text-[10px]">{h.device === 'Mobile' ? 'smartphone' : 'computer'}</span> {h.os || h.device}
-                                        </span>
-                                    )}
-                                </div>
-                            </div>
+{h.device && (
+<span className="text-[9px] font-medium text-slate-400 bg-slate-50 dark:bg-slate-900/50 px-1.5 py-0.5 rounded border border-slate-100 dark:border-slate-700 shrink-0 flex items-center gap-0.5">
+<span className="material-icons-round text-[10px]">{h.device === 'Mobile' ? 'smartphone' : 'computer'}</span> {h.os || h.device}
+</span>
+)}
+</div>
+<div className="mt-1.5 flex items-center gap-2">
+{estadoChip(h.status)}
+{h.provider && <span className="text-[9px] text-slate-400">{h.provider}</span>}
+</div>
+</div>
                         </motion.div>
                     );
                 })}
-            </div>
+</div>
 
-            {/* Modal de Detalles (usa el Modal compartido: focus trap, ESC, scroll-lock) */}
+<div className="flex flex-col items-center justify-between gap-2 rounded-xl border border-slate-100 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900 sm:flex-row">
+<p className="text-[11px] text-slate-500 dark:text-slate-400">
+{total.toLocaleString('es-PE')} consulta{total === 1 ? '' : 's'} · página {page} de {totalPages}
+</p>
+<div className="flex items-center gap-2">
+<button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1 || loading} className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300">Anterior</button>
+<button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page >= totalPages || loading} className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300">Siguiente</button>
+</div>
+</div>
+
+{/* Modal de Detalles (usa el Modal compartido: focus trap, ESC, scroll-lock) */}
             {selectedHistory && (
                 <HistoryModal h={selectedHistory} onClose={() => setSelectedHistory(null)} />
             )}

@@ -5,6 +5,7 @@ import { getApiUrl } from '../../utils/api';
 import { ERRORES_RED } from '../../utils/mensajes';
 import ErrorBanner from './ErrorBanner';
 import { ReceiptPreview, ReceiptThumbnail } from './ReceiptImage';
+import OtpPrompt from './OtpPrompt';
 
 const STATUS_UI = {
     pending: { label: 'Pendiente', color: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400' },
@@ -168,6 +169,7 @@ export default function CreditRequests() {
  const [selectedPurchase, setSelectedPurchase] = useState(null);
  const [purchaseParam, setPurchaseParam] = useSearchParamState('purchase', '');
  const [rejectModal, setRejectModal] = useState({ isOpen: false, purchaseId: null, reason: '' });
+ const [otpPendiente, setOtpPendiente] = useState(null);
 
  const fetchPurchases = useCallback(async () => {
  setLoading(true);
@@ -222,22 +224,36 @@ export default function CreditRequests() {
  setPurchaseParam('');
  };
 
- const handleAction = async (id, actionStr, reason = '') => {
+ const handleAction = async (id, actionStr, reason = '', otp = '') => {
+ const esCritica = actionStr === 'approve' || actionStr === 'reject';
+ if (esCritica && !otp) {
+   setOtpPendiente({ id, actionStr, reason });
+   setRejectModal({ isOpen: false, purchaseId: null, reason: '' });
+   return { abrioOtp: true };
+ }
  const token = localStorage.getItem('token');
  try {
  const opts = { method: 'PUT', headers: { 'Authorization': `Bearer ${token}` } };
- if (actionStr === 'reject') { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify({ reason }); }
+  if (esCritica) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify({ reason: actionStr === 'reject' ? reason : undefined, otp });
+  }
  const res = await fetch(getApiUrl(`/api/admin/purchases/${id}/${actionStr}`), opts);
  if (res.ok) {
+  setOtpPendiente(null);
  fetchPurchases();
  if (actionStr === 'reject') setRejectModal({ isOpen: false, purchaseId: null, reason: '' });
  if (selectedPurchase?.id === id) cerrarDetalle();
+  return { ok: true };
  } else {
  const data = await res.json().catch(() => ({}));
- setErrorCarga(data.detail || 'No se pudo procesar la solicitud. Actualiza e intenta de nuevo.');
+  const msg = data.detail || 'No se pudo procesar la solicitud. Actualiza e intenta de nuevo.';
+  setErrorCarga(msg);
+  return { error: msg };
  }
  } catch {
- setErrorCarga(ERRORES_RED.sinConexion);
+  setErrorCarga(ERRORES_RED.sinConexion);
+  return { error: ERRORES_RED.sinConexion };
  }
  };
 
@@ -382,6 +398,19 @@ export default function CreditRequests() {
                     </div>
                 )}
             </AnimatePresence>
+
+            <OtpPrompt
+                abierto={Boolean(otpPendiente)}
+                titulo={otpPendiente?.actionStr === 'approve'
+                    ? `Aprobar y acreditar la solicitud #${otpPendiente?.id}`
+                    : `Rechazar la solicitud #${otpPendiente?.id}`}
+                detalle="Aprobar un pago modifica créditos o activa un plan ilimitado. Ingresa tu código de autenticación para confirmar."
+                onCancelar={() => setOtpPendiente(null)}
+                onVerificar={async (codigo) => {
+                    if (!otpPendiente) return { error: 'Operación cancelada.' };
+                    return await handleAction(otpPendiente.id, otpPendiente.actionStr, otpPendiente.reason || '', codigo);
+                }}
+            />
         </div>
     );
 }

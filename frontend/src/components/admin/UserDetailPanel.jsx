@@ -243,6 +243,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
     const [histFilter, setHistFilter] = useState(null);
     const [showCreditModal, setShowCreditModal] = useState(false);
     const [showManageModal, setShowManageModal] = useState(false);
+    const [banOtpOpen, setBanOtpOpen] = useState(false);
     const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: '', message: '' });
 
     const loadDetail = async () => {
@@ -260,16 +261,18 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
 
     // Removed handleCredit in favor of ManageCreditsModal logic
 
-    const handleBanIP = async () => {
+    const handleBanIP = async (codigo = '') => {
         if (!detail?.last_ip) return setAlert({ isOpen: true, type: 'warning', title: 'Sin IP', message: 'Sin IP registrada.' });
         setBanIpLoading(true);
         const token = localStorage.getItem('token');
         try {
-            const res = await fetch(getApiUrl(`/api/admin/users/${userId}/ban-ip`), { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'Admin ban', also_ban_account: true }) });
+            const res = await fetch(getApiUrl(`/api/admin/users/${userId}/ban-ip`), { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'Admin ban', also_ban_account: true, otp: codigo }) });
             const data = await res.json();
-            if (res.ok) { setAlert({ isOpen: true, type: 'success', title: '🚫 IP Baneada', message: `IP ${data.ip} bloqueada.` }); loadDetail(); onUpdate(); }
-            else setAlert({ isOpen: true, type: 'error', title: 'Error', message: data.detail || 'Error al banear.' });
-        } catch { setAlert({ isOpen: true, type: 'error', title: 'Error', message: ERRORES_RED.sinConexion }); }
+            if (res.ok) { setBanOtpOpen(false); setAlert({ isOpen: true, type: 'success', title: '🚫 IP Baneada', message: `IP ${data.ip} bloqueada.` }); loadDetail(); onUpdate(); return { ok: true }; }
+            const msg = data.detail || 'Error al banear.';
+            if (!codigo) setAlert({ isOpen: true, type: 'error', title: 'Error', message: msg });
+            return { error: msg };
+        } catch { const msg = ERRORES_RED.sinConexion; if (!codigo) setAlert({ isOpen: true, type: 'error', title: 'Error', message: msg }); return { error: msg }; }
         finally { setBanIpLoading(false); }
     };
 
@@ -391,7 +394,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                                                 <code className="text-sm font-mono font-bold text-slate-800 dark:text-slate-200 break-all">{detail.last_ip || '—'}</code>
                                             </div>
                                             {detail.last_ip && (
-                                                <button onClick={handleBanIP} disabled={banIpLoading} className="w-full sm:w-auto justify-center px-3 py-2 bg-red-600 hover:bg-red-600 text-white rounded-xl text-xs font-bold transition-colors active:scale-95 disabled:opacity-50 flex items-center gap-1.5 shrink-0">
+                                                <button onClick={() => setBanOtpOpen(true)} disabled={banIpLoading} className="w-full sm:w-auto justify-center px-3 py-2 bg-red-600 hover:bg-red-600 text-white rounded-xl text-xs font-bold transition-colors active:scale-95 disabled:opacity-50 flex items-center gap-1.5 shrink-0">
                                                     <span className="material-icons-round text-[14px]">block</span>
                                                     {banIpLoading ? 'Baneando...' : 'Banear IP'}
                                                 </button>
@@ -461,6 +464,18 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                         />
                     )}
                 </AnimatePresence>
+
+                <OtpPrompt
+                    abierto={banOtpOpen}
+                    titulo={`Banear IP de ${detail?.email || 'este usuario'}`}
+                    detalle={detail?.last_ip ? `IP: ${detail.last_ip}. Se aplicará también el baneo de la cuenta si corresponde.` : 'Sin IP registrada.'}
+                    onCancelar={() => setBanOtpOpen(false)}
+                    onVerificar={async (codigo) => {
+                        const res = await handleBanIP(codigo);
+                        if (res?.ok) setBanOtpOpen(false);
+                        return res;
+                    }}
+                />
             </motion.div>
         </div>
     );

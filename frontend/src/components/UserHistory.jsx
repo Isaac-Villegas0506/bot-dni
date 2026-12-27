@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
@@ -67,6 +67,23 @@ const FILTERS = [
     { id: 'facial', label: 'Facial', icon: 'face_retouching_natural' },
 ];
 
+function historyTypesByCategory(categoria) {
+    if (!categoria || categoria === 'todos') return [];
+    const base = Object.entries(TYPE_INFO)
+        .filter(([, info]) => info.category === categoria)
+        .map(([key]) => key);
+    if (categoria === 'delitos') {
+        for (const t of ['delitos_placa', 'delitos_medidas', 'delitos_requisitorias', 'delitos_antper',
+            'fiscalia_dni', 'fiscalia_nombre', 'fiscalia_ruc', 'caso_fiscal']) {
+            if (!base.includes(t)) base.push(t);
+        }
+    }
+    if (categoria === 'reniec') {
+        for (const t of ['dni', 'dni_premium', 'name']) if (!base.includes(t)) base.push(t);
+    }
+    return base;
+}
+
 function HistoryList() {
     const navigate = useNavigate();
     const { isLoggedIn, authLoading, openLoginModal } = useAuth();
@@ -74,44 +91,66 @@ function HistoryList() {
     const [loading, setLoading] = useState(true);
     const [search, setSearch] = useSearchParamState('q', '');
     const [activeFilter, setActiveFilter] = useSearchParamState('cat', 'todos');
+    const [statusFilter, setStatusFilter] = useState('all');
+    const [page, setPage] = useState(1);
+    const [total, setTotal] = useState(0);
+    const [errorCarga, setErrorCarga] = useState(null);
 
     useEffect(() => {
         if (authLoading) return;
-        if (isLoggedIn) {
-            fetchHistory();
-        } else {
+        if (!isLoggedIn) {
             setLoading(false);
+            return undefined;
         }
-    }, [isLoggedIn, authLoading]);
+        const t = setTimeout(() => fetchHistory(), search ? 350 : 0);
+        return () => clearTimeout(t);
+    }, [isLoggedIn, authLoading, activeFilter, search, statusFilter, page]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const fetchHistory = async () => {
         setLoading(true);
+        setErrorCarga(null);
         try {
             const token = localStorage.getItem('token');
-            const res = await fetch('/api/user/history', { headers: { 'Authorization': `Bearer ${token}` } });
-            if (res.ok) setHistory(await res.json());
-        } catch (e) { console.error(e); } finally { setLoading(false); }
+            const params = new URLSearchParams({ paged: 'true', page: String(page), limit: '20' });
+            if (search.trim()) params.set('q', search.trim());
+            if (statusFilter !== 'all') params.set('status', statusFilter);
+            const tipos = [...new Set(
+                historyTypesByCategory(activeFilter)
+            )];
+            if (activeFilter !== 'todos' && tipos.length) params.set('search_types', tipos.join(','));
+            const res = await fetch(`/api/user/history?${params}`, { headers: { 'Authorization': `Bearer ${token}` } });
+            if (!res.ok) throw new Error('No se pudo cargar tu historial.');
+            const data = await res.json();
+            setHistory(Array.isArray(data) ? data : (data.items || []));
+            setTotal(Array.isArray(data) ? data.length : Number(data.total || 0));
+        } catch (e) {
+            console.error(e);
+            setErrorCarga('No se pudo cargar tu historial. Desliza para reintentar.');
+        } finally { setLoading(false); }
     };
 
-    const filtered = useMemo(() => {
-        let list = history;
-        if (activeFilter !== 'todos') {
-            list = list.filter(item => getTypeInfo(item.search_type).category === activeFilter);
+    const filtered = history;
+    const totalPages = Math.max(1, Math.ceil(total / 20));
+    const statusInfo = (status) => {
+        switch (status) {
+            case 'failed': return { label: 'Fallida', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' };
+            case 'no_results': return { label: 'Sin resultados', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
+            case 'rejected': return { label: 'Rechazada', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300' };
+            case 'denied': return { label: 'Denegada', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300' };
+            case 'blocked': return { label: 'Bloqueada', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' };
+            default: return { label: 'Completada', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300' };
         }
-        if (search.trim()) {
-            const q = search.toLowerCase();
-            list = list.filter(item => item.search_term?.toLowerCase().includes(q) || item.search_type?.toLowerCase().includes(q));
-        }
-        return list;
-    }, [history, activeFilter, search]);
+    };
 
     const hasActiveFilters = activeFilter !== 'todos' || search.trim() !== '';
-    const isEmptyByFilter = filtered.length === 0 && history.length > 0 && hasActiveFilters;
+    const isEmptyByFilter = filtered.length === 0 && hasActiveFilters;
     const isEmptyTotal = filtered.length === 0 && history.length === 0;
 
     const clearFilters = () => {
         setSearch('');
         setActiveFilter('todos');
+        setStatusFilter('all');
+        setPage(1);
     };
 
     // Empty state para usuarios no autenticados: UI completa visible, CTA suave a login.
@@ -147,7 +186,7 @@ function HistoryList() {
                     type="search"
                     aria-label="Buscar en historial"
                     value={search}
-                    onChange={e => setSearch(e.target.value)}
+                    onChange={e => { setSearch(e.target.value); setPage(1); }}
                     placeholder="Busca por DNI, nombre o tipo de consulta"
                     className="field-input h-11 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-10 text-[14px] text-slate-900 placeholder:text-slate-400 focus:border-slate-400 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-slate-500"
                 />
@@ -176,7 +215,7 @@ function HistoryList() {
                                 key={f.id}
                                 role="tab"
                                 aria-selected={isActive}
-                                onClick={() => setActiveFilter(f.id)}
+                                onClick={() => { setActiveFilter(f.id); setPage(1); }}
                                 className={`flex min-h-9 shrink-0 snap-start items-center whitespace-nowrap rounded-full px-3 text-[12px] transition-colors ${isActive
                                         ? 'bg-slate-900 font-medium text-white dark:bg-white dark:text-slate-900'
                                         : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white'
@@ -188,8 +227,32 @@ function HistoryList() {
                     })}
                 </div>
                 <span className="shrink-0 text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
-                    {filtered.length} {filtered.length === 1 ? 'registro' : 'registros'}
+                    {total} {total === 1 ? 'registro' : 'registros'}
                 </span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    Estado
+                    <select
+                        value={statusFilter}
+                        onChange={e => { setStatusFilter(e.target.value); setPage(1); }}
+                        className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                        <option value="all">Todos</option>
+                        <option value="completed">Completadas</option>
+                        <option value="no_results">Sin resultados</option>
+                        <option value="failed">Fallidas</option>
+                        <option value="rejected">Rechazadas</option>
+                        <option value="denied">Denegadas</option>
+                        <option value="blocked">Bloqueadas</option>
+                    </select>
+                </label>
+                {errorCarga && (
+                    <button onClick={fetchHistory} className="text-[11px] font-semibold text-rose-600 underline dark:text-rose-300">
+                        {errorCarga} Reintentar
+                    </button>
+                )}
             </div>
 
             {loading ? (
@@ -262,13 +325,16 @@ function HistoryList() {
                                                     <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                                                         {info.label}
                                                     </span>
+                                                    <span className={`inline-flex rounded-full px-2 py-0.5 text-[9px] font-semibold ${statusInfo(item.status).cls}`}>
+                                                        {statusInfo(item.status).label}
+                                                    </span>
                                                     <span className="hidden sm:inline w-1 h-1 rounded-full bg-slate-300 dark:bg-slate-700" aria-hidden="true"></span>
                                                     <div className="flex items-center gap-1 text-[11px] text-slate-400 dark:text-slate-500">
                                                         <span className="material-icons-round text-[13px]" aria-hidden="true">calendar_today</span>
-                                                        {item.created_at?.split(' ')[0]}
+                                                        {item.created_at ? new Date(item.created_at).toLocaleDateString('es-PE', { timeZone: 'America/Lima' }) : '—'}
                                                         <span className="w-1 h-1 rounded-full bg-slate-200 dark:bg-slate-800 mx-1" aria-hidden="true"></span>
                                                         <span className="material-icons-round text-[13px]" aria-hidden="true">schedule</span>
-                                                        {item.created_at?.split(' ')[1]?.substring(0, 5)}
+                                                        {item.created_at ? new Date(item.created_at).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Lima' }) : ''}
                                                     </div>
                                                 </div>
                                             </div>
@@ -335,6 +401,18 @@ function HistoryList() {
                             })
                         )}
                     </AnimatePresence>
+                </div>
+            )}
+
+            {total > 0 && (
+                <div className="flex flex-col items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900 sm:flex-row">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {total} consulta{total === 1 ? '' : 's'} · página {page} de {totalPages}
+                    </p>
+                    <div className="flex items-center gap-2">
+                        <button onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1 || loading} className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300">Anterior</button>
+                        <button onClick={() => setPage(p => Math.min(totalPages, p + 1))} disabled={page >= totalPages || loading} className="h-9 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-600 disabled:opacity-40 dark:border-slate-700 dark:text-slate-300">Siguiente</button>
+                    </div>
                 </div>
             )}
         </div>
