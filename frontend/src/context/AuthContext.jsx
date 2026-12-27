@@ -1,6 +1,8 @@
 import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import { getApiUrl } from '../utils/api';
+import { auth, getRedirectResult } from '../firebaseConfig';
 
 const AuthContext = createContext(null);
 
@@ -146,7 +148,7 @@ export function AuthProvider({ children }) {
         return false;
     }, [isLoggedIn, openLoginModal]);
 
-    const login = async (userData, accessToken) => {
+    const login = useCallback(async (userData, accessToken) => {
         localStorage.setItem('token', accessToken);
         setToken(accessToken);
         setShowAuthModal(false);
@@ -187,7 +189,36 @@ export function AuthProvider({ children }) {
         } catch {
             finalize(userData);
         }
-    };
+    }, [navigate]);
+
+    // Resultado del login con Google por redirección (respaldo cuando el popup
+    // es bloqueado por el navegador). Firebase vuelve a esta página con el
+    // usuario autenticado; aquí se intercambia su token por la sesión del backend.
+    useEffect(() => {
+        let cancelado = false;
+        (async () => {
+            try {
+                const result = await getRedirectResult(auth);
+                if (!result) return;
+                const idToken = await result.user.getIdToken();
+                const referralCode = localStorage.getItem('referralCode');
+                const response = await fetch(getApiUrl('/api/auth/firebase-login'), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ id_token: idToken, referral_code: referralCode }),
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || 'Error en autenticación con Google');
+                if (!cancelado) await login(data.user, data.access_token);
+            } catch (err) {
+                if (!cancelado) {
+                    console.error('Google redirect login error:', err);
+                    toast.error('No se pudo completar el inicio de sesión con Google.');
+                }
+            }
+        })();
+        return () => { cancelado = true; };
+    }, [login]);
 
     const refreshUser = () => {
         const storedToken = localStorage.getItem('token');

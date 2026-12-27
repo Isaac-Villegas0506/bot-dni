@@ -1,6 +1,12 @@
 // Import the functions you need from the SDKs you need
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider, signInWithPopup } from "firebase/auth";
+import {
+    getAuth,
+    GoogleAuthProvider,
+    signInWithPopup,
+    signInWithRedirect,
+    getRedirectResult,
+} from "firebase/auth";
 
 // Your web app's Firebase configuration
 const firebaseConfig = {
@@ -20,4 +26,4 @@ const provider = new GoogleAuthProvider();
 
 // La analítica web ya la aporta Vercel Analytics en main.jsx. Firebase
 // Analytics no se usaba y añadía peso al bundle inicial.
-export { auth, provider, signInWithPopup };
+export { auth, provider, signInWithPopup, signInWithRedirect, getRedirectResult };

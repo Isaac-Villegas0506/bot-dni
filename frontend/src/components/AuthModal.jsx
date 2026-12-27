@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { auth, provider, signInWithPopup } from '../firebaseConfig';
+import { auth, provider, signInWithPopup, signInWithRedirect } from '../firebaseConfig';
 import { createUserWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { toast } from 'sonner';
 import Modal from './ui/Modal';
@@ -49,9 +49,35 @@ export default function AuthModal({ isOpen, onClose, initialMode = 'login', onLo
             toast.success(`¡Bienvenido ${data.user.full_name || ''}!`);
             onClose();
         } catch (err) {
-            console.error(err);
-            toast.error(ERRORES_CUENTA.googleFalló);
-            setError(ERRORES_CUENTA.googleFalló);
+            console.error('Google login error:', err?.code, err);
+            const code = err?.code || '';
+            // En móviles/tablets, Brave con shields o navegadores con bloqueo
+            // de ventanas, signInWithPopup puede fallar aunque Google esté
+            // bien configurado. Se reintenta con redirección completa.
+            if ([
+                'auth/popup-blocked',
+                'auth/popup-closed-by-user',
+                'auth/cancelled-popup-request',
+                'auth/operation-not-supported-in-this-environment',
+            ].includes(code)) {
+                try {
+                    await signInWithRedirect(auth, provider);
+                    return;
+                } catch (redirectErr) {
+                    console.error('Google redirect error:', redirectErr?.code, redirectErr);
+                }
+            }
+            const específicos = {
+                'auth/unauthorized-domain': 'El dominio no está autorizado en Firebase para iniciar con Google.',
+                'auth/operation-not-allowed': 'El inicio de sesión con Google no está habilitado en el proyecto.',
+                'auth/network-request-failed': 'No hay conexión con Google. Revisa tu internet e inténtalo de nuevo.',
+                'auth/account-exists-with-different-credential': 'Ese correo ya existe con otro método de inicio de sesión.',
+                'auth/too-many-requests': 'Demasiados intentos. Espera unos minutos antes de volver a intentarlo.',
+                'auth/internal-error': 'Firebase devolvió un error interno al iniciar con Google.',
+            };
+            const mensaje = específicos[code] || err?.message || ERRORES_CUENTA.googleFalló;
+            toast.error(mensaje);
+            setError(mensaje);
         } finally {
             setLoading(false);
         }
