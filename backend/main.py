@@ -2962,11 +2962,11 @@ async def get_titular_numero(request: Request, body: PhoneRequest, Authorization
         result = await bot_client.query_telp(phone)
         await db.deduct_credits(user_id, cost)
         await api_log_search(request, user_id, phone, 'telefono_titular')
-          return {
-              "status": "success",
-              "phone": phone,
-              "raw_text": _telp_texto_compatible(result, phone),
-          }
+        return {
+            "status": "success",
+            "phone": phone,
+            "raw_text": _telp_texto_compatible(result, phone),
+        }
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
     except Exception as e:
