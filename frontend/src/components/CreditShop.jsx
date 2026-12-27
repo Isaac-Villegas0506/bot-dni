@@ -92,84 +92,39 @@ function _PaymentMethodModalLegacy({ plan, onSelect, onClose }) {
     );
 }
 
+// ─── WhatsApp de verificación de pagos ────────────────────────────────────
+const WHATSAPP_PAGOS_NUMERO = '639550180340';
+const WHATSAPP_PAGOS_NOMBRE = 'Bot-Dni Pagos Verificación';
+
+function buildWhatsAppPagoUrl(plan, user) {
+    const esIlimitado = Boolean(plan.is_premium) || String(plan.plan_key || '').startsWith('unl_');
+    const tipo = esIlimitado ? 'Plan de acceso ilimitado' : 'Paquete de créditos';
+    const detalle = esIlimitado
+        ? (plan.unlimited_days ? `Duración: ${plan.unlimited_days} día(s)` : null)
+        : (plan.credits ? `Créditos: ${plan.credits}` : null);
+    const lineas = [
+        'Hola, vengo de Bot DNI para verificar mi pago.',
+        '',
+        `Producto: ${plan.name}`,
+        `Tipo de compra: ${tipo}`,
+        detalle,
+        `Importe: S/ ${parseFloat(plan.price_soles).toFixed(2)}`,
+        'Método de pago: Yape',
+        `Código del plan: ${plan.plan_key}`,
+        '',
+        `Cliente: ${user?.full_name || 'No indicado'}`,
+        `Correo: ${user?.email || 'No indicado'}`,
+        `ID de usuario: ${user?.id ?? 'No indicado'}`,
+        '',
+        'Te envío la captura de mi comprobante de pago a continuación.',
+    ].filter(linea => linea !== null);
+    return `https://wa.me/${WHATSAPP_PAGOS_NUMERO}?text=${encodeURIComponent(lineas.join('\n'))}`;
+}
+
 // ─── QR Payment Modal ──────────────────────────────────────────────────────
-function QRPaymentModal({ plan, method, onClose, onSuccess }) {
-    const [file, setFile] = useState(null);
-    const [preview, setPreview] = useState(null);
-    const [submitting, setSubmitting] = useState(false);
-    const [error, setError] = useState('');
+function QRPaymentModal({ plan, method, user, onClose }) {
     const [qrZoom, setQrZoom] = useState(false);
-    const [showWarning, setShowWarning] = useState(false);
-
- useEffect(() => () => {
- if (preview) URL.revokeObjectURL(preview);
- }, [preview]);
-
- const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
- const ALLOWED_RECEIPT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/bmp'];
-
- const handleFile = e => {
- const f = e.target.files[0];
- if (!f) return;
- if (!ALLOWED_RECEIPT_TYPES.includes(f.type)) {
- setError('El comprobante debe ser una imagen JPG, PNG, WEBP, GIF, AVIF o BMP.');
- setFile(null);
- setPreview(null);
- e.target.value = '';
- return;
- }
- if (f.size === 0) {
- setError('El archivo está vacío. Elige otra captura del comprobante.');
- setFile(null);
- setPreview(null);
- e.target.value = '';
- return;
- }
- if (f.size > MAX_RECEIPT_BYTES) {
- setError('El comprobante no puede superar los 5 MB. Comprime la imagen o toma una captura más liviana.');
- setFile(null);
- setPreview(null);
- e.target.value = '';
- return;
- }
- setError('');
- setFile(f);
- setPreview(URL.createObjectURL(f));
- };
-
-    const handleSubmit = async () => {
-        setSubmitting(true);
-        setError('');
-        setShowWarning(false);
-        try {
-            const token = localStorage.getItem('token');
-            const fd = new FormData();
-            fd.append('plan_key', plan.plan_key);
-            fd.append('payment_method', method);
-            fd.append('receipt', file);
-            const res = await fetch('/api/purchases/', {
-                method: 'POST',
-                headers: { Authorization: `Bearer ${token}` },
-                body: fd,
-            });
-            if (!res.ok) {
-                const d = await res.json();
-                throw new Error(d.detail || 'Error al procesar la solicitud');
-            }
-            onSuccess();
-        } catch (e) {
- setError(e instanceof TypeError
- ? 'No pudimos conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.'
- : (e.message || 'No se pudo enviar la solicitud. Inténtalo de nuevo.'));
-        } finally {
-            setSubmitting(false);
-        }
-    };
-
-    const preSubmitCheck = () => {
-        if (!file) { setError('Por favor sube el comprobante de pago.'); return; }
-        setShowWarning(true);
-    };
+    const whatsappUrl = buildWhatsAppPagoUrl(plan, user);
 
     return (
         <div className="fixed inset-0 z-[200] flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] bg-slate-950/40 backdrop-blur-md" onClick={onClose}>
@@ -204,15 +159,6 @@ function QRPaymentModal({ plan, method, onClose, onSuccess }) {
                     </p>
                 </div>
             )}
-
-            <AnimatePresence>
-                {showWarning && (
-                    <WarningModal 
-                        onConfirm={handleSubmit} 
-                        onClose={() => setShowWarning(false)} 
-                    />
-                )}
-            </AnimatePresence>
 
             <motion.div
                 initial={{ opacity: 0, scale: 0.98, y: 20 }}
@@ -257,144 +203,41 @@ function QRPaymentModal({ plan, method, onClose, onSuccess }) {
                         <div className="space-y-4 md:space-y-8">
                             <div className="p-4 md:p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
                                 <p className="text-xs md:text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-                                    Escanea el código QR desde tu aplicación y realiza el pago. Luego, adjunta la captura de pantalla del comprobante.
+                                    Escanea el código QR desde tu aplicación y realiza el pago. Después, envía tu comprobante por WhatsApp para que podamos verificarlo.
                                 </p>
                             </div>
 
-                            <div>
-                                <label className="block text-xs font-bold uppercase tracking-widest text-slate-500 mb-4">Comprobante de Pago</label>
-                                <label className="relative group flex flex-col items-center justify-center p-4 md:p-8 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 hover:border-slate-400 dark:hover:border-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-all cursor-pointer">
-                                    {preview ? (
-                                        <img src={preview} alt="Vista previa del comprobante" className="max-h-48 rounded-lg shadow-sm" />
-                                    ) : (
-                                        <div className="text-center">
-                                            <span className="material-icons-round text-3xl text-slate-300 group-hover:text-slate-400 mb-2">upload_file</span>
-                                            <p className="text-sm font-bold text-slate-400 group-hover:text-slate-500">Seleccionar imagen</p>
-                                        </div>
-                                    )}
-                                    <input type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/bmp" className="hidden" onChange={handleFile} />
-                                </label>
+                            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 md:p-5 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+                                <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-700 dark:text-emerald-400">
+                                    Verificación por WhatsApp
+                                </p>
+                                <p className="mt-1.5 text-sm font-semibold text-slate-900 dark:text-white">
+                                    {WHATSAPP_PAGOS_NOMBRE}
+                                </p>
+                                <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                                    Al continuar se abrirá WhatsApp con un mensaje ya preparado con los datos de tu compra.
+                                    Adjunta la captura de tu comprobante y envíalo.
+                                </p>
                             </div>
 
-                            {error && <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-400">{error}</p>}
-
-                            <button
-                                onClick={preSubmitCheck}
-                                disabled={submitting}
-                                className="w-full py-3 md:py-4 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold tracking-wide hover:shadow-xl hover:-translate-y-1 transition-all disabled:opacity-50"
+                            <a
+                                href={whatsappUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-[#25D366] py-3.5 font-bold tracking-wide text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-[#1ebe5b] hover:shadow-lg focus-ring md:py-4"
                             >
-                                {submitting ? 'Procesando...' : 'Confirmar Envío'}
-                            </button>
+                                <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 fill-current">
+                                    <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z" />
+                                </svg>
+                                Enviar comprobante por WhatsApp
+                            </a>
+
+                            <p className="text-center text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">
+                                Para adjuntar la imagen, usa el clip de WhatsApp dentro del chat.
+                            </p>
                         </div>
                     </div>
                 </div>
-            </motion.div>
-        </div>
-    );
-}
-
-// ─── Warning Modal ──────────────────────────────────────────────────────────
-function WarningModal({ onConfirm, onClose }) {
-    return (
-        <Modal showCloseButton={false} isOpen onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove + 1}>
-            <ModalCloseButton onClick={onClose} />
-            <div className="space-y-5 p-5 pt-6">
-                <ModalHeader
-                    title="Aviso de seguridad"
-                    description="Confirma que el comprobante corresponde al pago real y al monto indicado."
-                    tone="danger"
-                    align="center"
-                />
-                <ModalSection className="border-red-200 bg-red-50 text-sm leading-relaxed text-red-700 dark:border-red-900/60 dark:bg-red-950/25 dark:text-red-300">
-                    Los comprobantes falsos o bromas pueden causar expulsión permanente del sistema.
-                </ModalSection>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <ModalButton onClick={onClose} variant="secondary" className="w-full">Cancelar</ModalButton>
-                    <ModalButton onClick={onConfirm} variant="danger" className="w-full">Entendido, enviar</ModalButton>
-                </div>
-            </div>
-        </Modal>
-    );
-}
-
-function _WarningModalLegacy({ onConfirm, onClose }) {
-    return (
-        <div className="fixed inset-0 z-[300] flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] bg-slate-950/60 backdrop-blur-sm">
-            <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl p-8 w-full max-w-md border border-slate-200 dark:border-slate-800"
-            >
-                <div className="w-16 h-16 rounded-full bg-red-50 dark:bg-red-500/10 flex items-center justify-center mx-auto mb-6">
-                    <span className="material-icons-round text-3xl text-red-600 dark:text-red-400">gavel</span>
-                </div>
-                <h3 className="text-xl font-bold text-slate-900 dark:text-white text-center mb-4">Aviso de Seguridad</h3>
-                <div className="space-y-4 text-sm text-slate-600 dark:text-slate-400 leading-relaxed text-center mb-8">
-                    <p>
-                        Al enviar este comprobante, declaras que el pago es real y corresponde al monto indicado.
-                    </p>
-                    <div className="p-4 bg-red-50 dark:bg-red-950/20 rounded-2xl border border-red-100 dark:border-red-900/30 text-red-700 dark:text-red-400 font-medium">
-                        Cualquier intento de fraude, envío de comprobantes falsos o bromas resultará en la <strong>expulsión permanente</strong> del sistema.
-                    </div>
-                    <ul className="text-left space-y-2 inline-block mx-auto">
-                        <li className="flex items-center gap-2">
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-600"></span>
-                            Baneo permanente de su cuenta.
-                        </li>
-                        <li className="flex items-center gap-2">
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-600"></span>
-                            Bloqueo total de acceso.
-                        </li>
-                        <li className="flex items-center gap-2">
-                            <span className="w-1.5 h-1.5 rounded-full bg-red-600"></span>
-                            Bloqueo de dirección IP.
-                        </li>
-                    </ul>
-                </div>
-                <div className="flex gap-3">
-                    <button onClick={onClose} className="flex-1 py-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 font-bold hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">Cancelar</button>
-                    <button onClick={onConfirm} className="flex-1 py-3.5 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold hover:opacity-90 transition-opacity">Entendido, enviar</button>
-                </div>
-            </motion.div>
-        </div>
-    );
-}
-
-// ─── Success Modal ─────────────────────────────────────────────────────────
-function SuccessModal({ onClose }) {
-    return (
-        <Modal isOpen onClose={onClose} size="sm" panelClassName="overflow-hidden" zIndex={Z_INDEX.modalAbove}>
-            <div className="space-y-5 p-5 pt-6">
-                <ModalHeader
-                    title="Envío exitoso"
-                    description="Tu pago está siendo revisado. Recibirás una notificación cuando sea aprobado."
-                    tone="success"
-                    align="center"
-                    reserveCloseSpace={false}
-                />
-                <ModalButton onClick={onClose} variant="success" className="w-full">Entendido</ModalButton>
-            </div>
-        </Modal>
-    );
-}
-
-function _SuccessModalLegacy({ onClose }) {
-    return (
-        <div className="fixed inset-0 z-[200] flex items-center justify-center px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] bg-slate-950/40 backdrop-blur-md">
-            <motion.div
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl p-10 w-full max-w-sm text-center border border-slate-200 dark:border-slate-800"
-            >
-                <div className="w-20 h-20 rounded-full bg-emerald-50 dark:bg-emerald-500/10 flex items-center justify-center mx-auto mb-6">
-                    <span className="material-icons-round text-4xl text-emerald-600 dark:text-emerald-400">done_all</span>
-                </div>
-                <h3 className="text-2xl font-bold text-slate-900 dark:text-white mb-3">Envío Exitoso</h3>
-                <p className="text-slate-500 dark:text-slate-400 text-sm leading-relaxed mb-8">
-                    Tu pago está siendo revisado. Recibirás una notificación en cuanto sea aprobado (tiempo estimado: 5-15 min).
-                </p>
-                <button onClick={onClose} className="w-full py-4 rounded-2xl bg-emerald-600 text-white font-bold tracking-wide hover:bg-emerald-600 transition-colors shadow-lg shadow-emerald-500/20">Entendido</button>
             </motion.div>
         </div>
     );
@@ -531,7 +374,6 @@ export default function CreditShop() {
 
     const [selectedPlan, setSelectedPlan] = useState(null);
     const [paymentMethod, setPaymentMethod] = useState(null);
-    const [showSuccess, setShowSuccess] = useState(false);
     const [showHistoryModal, setShowHistoryModal] = useState(false);
 
     useEffect(() => {
@@ -571,12 +413,6 @@ export default function CreditShop() {
 
     const handleMethodSelect = (method) => {
         setPaymentMethod(method);
-    };
-
-    const handleSuccess = () => {
-        setSelectedPlan(null);
-        setPaymentMethod(null);
-        setShowSuccess(true);
     };
 
     const creditPlans = plans.filter(p => !p.is_premium).sort((a, b) => a.price_soles - b.price_soles);
@@ -743,11 +579,10 @@ export default function CreditShop() {
                     <QRPaymentModal
                         plan={selectedPlan}
                         method={paymentMethod}
+                        user={user}
                         onClose={() => { setSelectedPlan(null); setPaymentMethod(null); }}
-                        onSuccess={handleSuccess}
                     />
                 )}
-                {showSuccess && <SuccessModal onClose={() => setShowSuccess(false)} />}
                 {showHistoryModal && <PurchaseHistoryModal onClose={() => setShowHistoryModal(false)} />}
             </AnimatePresence>
         </div>
