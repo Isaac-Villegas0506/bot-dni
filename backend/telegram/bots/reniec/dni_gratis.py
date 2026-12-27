@@ -10,6 +10,11 @@ from bot_pool import BotsNoDisponiblesError
 
 _WAIT_KWS = ["procesando", "wait", "recopilando", "buscando", "cargando", "analizando", "espere", "moment"]
 
+# Turno entre cuentas gratuitas. Antes cada consulta empezaba siempre por la
+# misma (clients[0]); con una sola cuenta rota el trabajo y la otra nunca se
+# usaba. Ahora se alterna el inicio entre las cuentas habilitadas.
+_ACCOUNT_TURN = 0
+
 
 async def _liberar(bot_pool, bot: str, outcome: str, error: str | None = None,
                    segundos: int | None = None, aplicar_cooldown: bool = True) -> None:
@@ -142,9 +147,12 @@ async def query_dni_gratis(
     if not candidatos:
         raise Exception("No hay ningún bot configurado para consultas gratuitas.")
 
+    global _ACCOUNT_TURN
     last_err = None
     turno = 0
     probados = 0
+    inicio_cuenta = _ACCOUNT_TURN
+    _ACCOUNT_TURN += 1
 
     while probados < len(candidatos):
         if bot_pool:
@@ -156,7 +164,7 @@ async def query_dni_gratis(
         probados += 1
 
         try:
-            active_client = clients[turno % len(clients)]
+            active_client = clients[(inicio_cuenta + turno) % len(clients)]
             turno += 1
             print(f"🤖 Consultando DNI {dni} en {bot}...")
             texto, img = await _consultar_en(bot, active_client, dni, static_base_dir)
