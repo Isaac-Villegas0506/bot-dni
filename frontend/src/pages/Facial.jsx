@@ -19,7 +19,7 @@ export default function Facial() {
     const { user, token, refreshUser, openLoginModal } = useAuth();
     const { showLoading, hideLoading, registerAbort } = useLoading();
     const { getCost, loading: costsLoading } = useCreditCosts();
-    const cost = getCost('busqueda_facial', 3);
+    const cost = getCost('busqueda_facial', 1);
     
     const [selectedFile, setSelectedFile] = useState(null);
     const [alert, setAlert] = useState({ isOpen: false, type: 'info', message: '' });

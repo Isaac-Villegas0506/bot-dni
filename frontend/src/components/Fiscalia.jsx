@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import HelpModal from './HelpModal';
-import { useCreditCosts } from '../hooks/useCredits';
+import { formatCreditCost, useCreditCosts } from '../hooks/useCredits';
 import { useAuth } from '../context/AuthContext';
 import { useLoading } from '../context/LoadingContext';
 import AlertModal from './AlertModal';
@@ -137,7 +137,7 @@ export default function Fiscalia() {
       icon: 'badge',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Historial de casos fiscales vinculados a un DNI',
-      credits: getCost('fiscalia_dni', 2),
+      credits: getCost('fiscalia_dni', 1),
       placeholder: 'Ej: 72345678',
       helpDesc: 'Reporte completo de casos fiscales vinculados a un Documento Nacional de Identidad.',
       helpDetails: [
@@ -152,7 +152,7 @@ export default function Fiscalia() {
       icon: 'person_search',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Historial de casos fiscales buscando por nombre',
-      credits: getCost('fiscalia_nombre', 2),
+      credits: getCost('fiscalia_nombre', 1),
       placeholder: 'Ej: JUAN PEREZ',
       helpDesc: 'Reporte completo de casos fiscales vinculados a un nombre y apellidos.',
       helpDetails: [
@@ -167,7 +167,7 @@ export default function Fiscalia() {
       icon: 'domain',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Historial de casos fiscales vinculados a un RUC',
-      credits: getCost('fiscalia_ruc', 2),
+      credits: getCost('fiscalia_ruc', 1),
       placeholder: 'Ej: 10723456781',
       helpDesc: 'Reporte completo de casos fiscales vinculados a un Registro Único de Contribuyente.',
       helpDetails: [
@@ -182,7 +182,7 @@ export default function Fiscalia() {
       icon: 'gavel',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Consulta directa de un caso fiscal específico',
-      credits: getCost('caso_fiscal', 2),
+      credits: getCost('caso_fiscal', 1),
       placeholder: 'Ej: 01805114504-2023-000045-0000',
       helpDesc: 'Búsqueda de detalles de un caso fiscal utilizando su número de expediente.',
       helpDetails: [
@@ -405,7 +405,7 @@ export default function Fiscalia() {
               option={opt}
               onSelect={handleOptionClick}
               onHelp={openHelp}
-              creditsLabel={`${opt.credits} créditos`}
+              creditsLabel={formatCreditCost(opt.credits)}
               badge={opt.isNew ? 'Nuevo' : undefined}
             />
           ))}

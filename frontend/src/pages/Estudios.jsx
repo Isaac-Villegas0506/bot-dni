@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
-import { useCreditCosts } from '../hooks/useCredits';
+import { formatCreditCost, useCreditCosts } from '../hooks/useCredits';
 import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { ERRORES_CONSULTA, mensajeDeError } from '../utils/mensajes';
@@ -27,7 +27,6 @@ const OPCIONES = [
         icon: 'school',
         color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/estudios/minedu',
-        cost: 15,
         campos: ['dni'],
         helpDesc: 'Consulta el historial de matrículas registrado en el MINEDU y descarga el certificado de estudios cuando está disponible.',
         helpDetails: ['Matrículas de inicial, primaria y secundaria', 'Estado del certificado por cada matrícula', 'PDF oficial cuando el colegio lo tiene disponible'],
@@ -39,7 +38,6 @@ const OPCIONES = [
         icon: 'workspace_premium',
         color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/estudios/sunedu',
-        cost: 15,
         campos: ['dni'],
         helpDesc: 'Consulta los grados y títulos universitarios registrados en SUNEDU: universidad, carrera, diploma y resolución.',
         helpDetails: ['Grados de bachiller y títulos profesionales', 'Universidad, facultad y carrera', 'N° de diploma, fecha y resolución'],
@@ -93,7 +91,7 @@ export default function Estudios() {
     const enviandoRef = useRef(false);
 
     const opciones = useMemo(
-        () => OPCIONES.map((option) => ({ ...option, credits: getCost(option.id, option.cost) })),
+        () => OPCIONES.map((option) => ({ ...option, credits: getCost(option.id, 1) })),
         [getCost],
     );
 
@@ -267,7 +265,7 @@ export default function Estudios() {
                                 event.stopPropagation();
                                 setHelpModal({ isOpen: true, title: opt.title, description: opt.helpDesc, details: opt.helpDetails });
                             }}
-                            creditsLabel={`${option.credits} créditos`}
+                            creditsLabel={formatCreditCost(option.credits)}
                             actionLabel="Consultar"
                         />
                     ))}

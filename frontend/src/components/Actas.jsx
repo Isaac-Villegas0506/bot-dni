@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
-import { useCreditCosts } from '../hooks/useCredits';
+import { formatCreditCost, useCreditCosts } from '../hooks/useCredits';
 import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch } from '../utils/api';
 import { ERRORES_CONSULTA } from '../utils/mensajes';
@@ -110,7 +110,7 @@ export default function Actas() {
     const [fecha, setFecha] = useState('');
 
     const opciones = useMemo(
-        () => OPCIONES.map((o) => ({ ...o, credits: getCost(o.id, 3) })),
+        () => OPCIONES.map((o) => ({ ...o, credits: getCost(o.id, 1) })),
         [getCost],
     );
 
@@ -393,7 +393,7 @@ export default function Actas() {
                             option={opt}
                             onSelect={abrirOpcion}
                             onHelp={abrirAyuda}
-                            creditsLabel={`${opt.credits} créditos`}
+                            creditsLabel={formatCreditCost(opt.credits)}
                             badge={opt.isNew ? 'Nuevo' : undefined}
                         />
                     ))}

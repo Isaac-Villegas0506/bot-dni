@@ -31,12 +31,23 @@ incremental cuando se refactorizan los métodos individuales.
 #   TIENDA  @Infordata1_bot     C1+C2   ahora es mitienda_luffyventas
 #                                        (tienda de ropa, no hace consultas)
 #
-# Los tres últimos comparten formato de respuesta
-# ("[#BOT] ➾ RENIEC BASE - GRATIS"), que el parser actual ya entiende.
-# Se conservan solo los verificados: los caídos gastaban un intento completo
-# (hasta 45 s) en cada consulta antes de saltar al siguiente.
-# Solo queda el bot gratuito vigente. Los anteriores ya no se usan.
+# DNI gratis usa @InferNal_Node_bot con /dnix como principal y @SINGDATA_BOT
+# con /dni como respaldo. El orden real del pool DNI NO lo decide esta lista:
+# lo marca `bot_commands` (prioridad 10 y 20, editable desde el panel). Aquí se
+# mantiene a SINGDATA primero porque otros módulos gratuitos usan FREE_BOTS[0]
+# como destino (récord vehicular / telefonía) y no deben cambiar de bot.
+#
+# Los bots dados de alta desde el panel se añaden desde la tabla `bots`; esta
+# lista es el respaldo cuando la tabla está vacía o la BD no responde.
 FREE_BOTS: list[str] = [
+    "@SINGDATA_BOT",
+    "@InferNal_Node_bot",
+]
+
+# Orden de respaldo para DNI gratis cuando el pool no tiene comandos cargados
+# (p. ej. arranque degradado sin BD): principal InferNal, respaldo SINGDATA.
+DNI_FREE_BOTS: list[str] = [
+    "@InferNal_Node_bot",
     "@SINGDATA_BOT",
 ]
 
@@ -55,7 +66,11 @@ NAME_SEARCH_BOT: str = "@SINGDATA_BOT"
 FISCALIA_BOT: str = "@SINGDATA_BOT"
 
 # ── Comandos por tipo de consulta ─────────────────────────────────────────────
-# Mapeo de tipo de consulta → comando que se envía al bot
+# Mapeo de tipo de consulta → comando genérico que se envía al bot.
+# OJO: el DNI gratuito ya NO usa esta entrada. Su comando sale de la tabla
+# `bot_commands` (por bot, editable en el panel): InferNal /dnix {dni},
+# SINGDATA /dni {dni}. Esta clave se conserva por compatibilidad con el resto
+# de consultas gratuitas.
 BOT_COMMANDS: dict[str, str] = {
     "dni":                "/dni",
     "operadora":          "/op",

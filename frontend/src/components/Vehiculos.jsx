@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import HelpModal from './HelpModal';
-import { useCreditCosts } from '../hooks/useCredits';
+import { formatCreditCost, useCreditCosts } from '../hooks/useCredits';
 import { useAuth } from '../context/AuthContext';
 import { useLoading } from '../context/LoadingContext';
 import AlertModal from './AlertModal';
@@ -119,7 +119,7 @@ export default function Vehiculos() {
       icon: 'directions_car',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Récord vehicular de un conductor por DNI',
-      credits: getCost('record_vehicular', 7),
+      credits: getCost('record_vehicular', 1),
       placeholder: 'DNI',
       helpDesc: 'Reporte completo que detalla el récord vehicular, datos del conductor, licencias, infracciones y sanciones.',
       helpDetails: [
@@ -134,7 +134,7 @@ export default function Vehiculos() {
       icon: 'directions_car',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Datos registrales del vehículo por placa',
-      credits: getCost('vehiculo_placa', 2),
+      credits: getCost('vehiculo_placa', 1),
       placeholder: 'Ej: P2G636',
       helpDesc: 'Consulta los datos de identificación y registro del vehículo en SUNARP ingresando su número de placa.',
       helpDetails: [
@@ -149,7 +149,7 @@ export default function Vehiculos() {
       icon: 'health_and_safety',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'SOAT vigente del vehículo por placa',
-      credits: getCost('soat', 3),
+      credits: getCost('soat', 1),
       placeholder: 'Ej: P2G636',
       helpDesc: 'Verifica el Seguro Obligatorio de Accidentes de Tránsito del vehículo: compañía, estado y vigencia de la póliza.',
       helpDetails: [
@@ -165,7 +165,7 @@ export default function Vehiculos() {
       icon: 'fact_check',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Certificados de revisión técnica del vehículo',
-      credits: getCost('revitec', 3),
+      credits: getCost('revitec', 1),
       placeholder: 'Ej: P2G636',
       helpDesc: 'Historial de revisiones técnicas del vehículo registradas por el Ministerio de Transportes.',
       helpDetails: [
@@ -179,7 +179,7 @@ export default function Vehiculos() {
       icon: 'badge',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Tarjeta de identificación vehicular',
-      credits: getCost('tiveg', 3),
+      credits: getCost('tiveg', 1),
       placeholder: 'Ej: C3M-695',
       helpDesc: 'Tarjeta de Identificación Vehicular (TIVE): datos técnicos del vehículo y propietarios registrados.',
       helpDetails: [
@@ -423,7 +423,7 @@ export default function Vehiculos() {
               option={opt}
               onSelect={handleOptionClick}
               onHelp={openHelp}
-              creditsLabel={`${opt.credits} créditos`}
+              creditsLabel={formatCreditCost(opt.credits)}
             />
           ))}
         </motion.div>

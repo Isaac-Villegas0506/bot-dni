@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
-import { useCreditCosts } from '../hooks/useCredits';
+import { formatCreditCost, useCreditCosts } from '../hooks/useCredits';
 import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch } from '../utils/api';
 import { ERRORES_CONSULTA, mensajeDeError } from '../utils/mensajes';
@@ -102,7 +102,7 @@ export default function Sunat() {
     const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: '', message: '' });
 
     const opciones = useMemo(
-        () => OPCIONES.map((o) => ({ ...o, credits: getCost(o.id, 5) })),
+        () => OPCIONES.map((o) => ({ ...o, credits: getCost(o.id, 1) })),
         [getCost],
     );
 
@@ -315,7 +315,7 @@ export default function Sunat() {
                             option={opt}
                             onSelect={abrirOpcion}
                             onHelp={abrirAyuda}
-                            creditsLabel={`${opt.credits} créditos`}
+                            creditsLabel={formatCreditCost(opt.credits)}
                         />
                     ))}
                 </motion.div>

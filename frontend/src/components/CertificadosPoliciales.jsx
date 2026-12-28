@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import html2canvas from 'html2canvas';
 import HelpModal from './HelpModal';
-import { useCreditCosts } from '../hooks/useCredits';
+import { formatCreditCost, useCreditCosts } from '../hooks/useCredits';
 import { useAuth } from '../context/AuthContext';
 import { useLoading } from '../context/LoadingContext';
 import AlertModal from './AlertModal';
@@ -58,7 +58,7 @@ export default function CertificadosPoliciales() {
       icon: 'policy',
       color: 'bg-slate-700',
       desc: 'Consulta de antecedentes en la Policía Nacional',
-      credits: getCost('antecedentes_policiales', 2),
+      credits: getCost('antecedentes_policiales', 1),
       helpDesc: 'Documento oficial que muestra si la persona tiene o no antecedentes registrados ante la Policía Nacional.',
       helpDetails: [
         'Verificación en base de datos PNP',
@@ -72,7 +72,7 @@ export default function CertificadosPoliciales() {
       icon: 'gavel',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Acredita condenas por delitos penales',
-      credits: getCost('antecedentes_penales', 2),
+      credits: getCost('antecedentes_penales', 1),
       helpDesc: 'Documento que acredita si la persona ha sido procesada o condenada por delitos penales.',
       helpDetails: [
         'Registro Nacional de Condenas',
@@ -86,7 +86,7 @@ export default function CertificadosPoliciales() {
       icon: 'account_balance',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Procesos judiciales activos o sentencias',
-      credits: getCost('antecedentes_judiciales', 2),
+      credits: getCost('antecedentes_judiciales', 1),
       helpDesc: 'Documento emitido por el Poder Judicial que indica si la persona tiene procesos judiciales activos o sentencias registradas.',
       helpDetails: [
         'Procesos en curso o archivados',
@@ -358,7 +358,7 @@ export default function CertificadosPoliciales() {
               option={opt}
               onSelect={handleOptionClick}
               onHelp={openHelp}
-              creditsLabel={`${opt.credits} créditos`}
+              creditsLabel={formatCreditCost(opt.credits)}
             />
           ))}
         </motion.div>

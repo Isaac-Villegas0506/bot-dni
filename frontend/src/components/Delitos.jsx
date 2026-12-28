@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import HelpModal from './HelpModal';
-import { useCreditCosts } from '../hooks/useCredits';
+import { formatCreditCost, useCreditCosts } from '../hooks/useCredits';
 import { useAuth } from '../context/AuthContext';
 import { useLoading } from '../context/LoadingContext';
 import AlertModal from './AlertModal';
@@ -150,7 +150,7 @@ export default function Delitos() {
       icon: 'badge',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Historial de denuncias registradas por DNI',
-      credits: getCost('dni', 2),
+      credits: getCost('dni', 1),
       placeholder: 'Ej: 72345678',
       helpDesc: 'Reporte completo que detalla si la persona cuenta con denuncias en las comisarías del país.',
       helpDetails: [
@@ -165,7 +165,7 @@ export default function Delitos() {
       icon: 'directions_car',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Denuncias y reportes asociados al vehículo',
-      credits: getCost('placa', 2),
+      credits: getCost('placa', 1),
       placeholder: 'Ej: ABC123',
       helpDesc: 'Reporte que detalla denuncias vehiculares como robo, choques u otros incidentes vinculados a una placa.',
       helpDetails: [
@@ -180,7 +180,7 @@ export default function Delitos() {
       icon: 'shield',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Medidas de protección judicial registradas en SIDPOL',
-      credits: getCost('medidas', 2),
+      credits: getCost('medidas', 1),
       placeholder: 'Ej: 74733022',
       helpDesc:
         'Consulta el historial de medidas de protección dictadas por un juez y registradas en el sistema SIDPOL de la Policía Nacional del Perú.',
@@ -197,7 +197,7 @@ export default function Delitos() {
       icon: 'gavel',
       color: 'bg-slate-800 dark:bg-slate-700',
       desc: 'Verifica si una persona tiene requisitoria vigente',
-      credits: getCost('requisitorias', 2),
+      credits: getCost('requisitorias', 1),
       placeholder: 'Ej: 41018827',
       helpDesc: 'Consulta si el DNI figura en el registro de requisitorias de la Policía Nacional del Perú.',
       helpDetails: [
@@ -441,7 +441,7 @@ export default function Delitos() {
               option={opt}
               onSelect={handleOptionClick}
               onHelp={openHelp}
-              creditsLabel={`${opt.credits} créditos`}
+              creditsLabel={formatCreditCost(opt.credits)}
               badge={opt.isNew ? 'Nuevo' : undefined}
             />
           ))}

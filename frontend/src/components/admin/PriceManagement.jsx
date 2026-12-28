@@ -1,5 +1,7 @@
 import SkeletonSection from './Skeleton';
 import { useState, useEffect, useCallback } from 'react';
+import { invalidateCreditCosts } from '../../hooks/useCredits';
+import { PRICE_LABELS, PRICE_CATEGORIES } from './priceLabels';
 import AlertModal from '../AlertModal';
 import Modal from '../ui/Modal';
 import { ModalButton, ModalCloseButton } from '../ui/ModalElements';
@@ -7,53 +9,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { getApiUrl } from '../../utils/api';
 import { ERRORES_RED } from '../../utils/mensajes';
 import OtpPrompt from './OtpPrompt';
-
-const PRICE_LABELS = {
-    c4_azul: { label: 'Ficha C4 Azul', cat: 'RENIEC', icon: 'article' },
-    inscripcion: { label: 'Ficha de Inscripción', cat: 'RENIEC', icon: 'assignment' },
-    virtual_azul: { label: 'DNI Azul Virtual', cat: 'RENIEC', icon: 'credit_card' },
-    virtual_electronico: { label: 'DNI Electrónico Virtual', cat: 'RENIEC', icon: 'contact_page' },
-    amarillo: { label: 'DNI Amarillo Virtual', cat: 'RENIEC', icon: 'credit_card' },
-    familiares_pdf: { label: 'Familiares PDF + Fotos (Antiguo)', cat: 'Familiares',icon: 'family_restroom' },
-    familiares_arbol_visual: { label: 'Ver Familiares (PDF + Fotos)', cat: 'Familiares', icon: 'account_tree' },
-    familiares_texto:{ label: 'Familiares Texto', cat: 'Familiares',icon: 'family_restroom' },
-    numeros_dni: { label: 'Ver Números de un DNI', cat: 'Teléfonos', icon: 'phone_in_talk' },
-    info_linea: { label: 'Información Completa Línea',cat:'Teléfonos', icon: 'sim_card' },
-    verificador_op: { label: 'Verificador de Operadora', cat: 'Teléfonos', icon: 'wifi_calling' },
-    titular_numero: { label: 'Consulta Titular del Número',cat:'Teléfonos',icon: 'contact_phone' },
-    dni_premium: { label: 'RENIEC Premium (C4 + Biometría)', cat: 'RENIEC', icon: 'verified' },
-    busqueda_nombres:{ label: 'Búsqueda por Nombres', cat: 'RENIEC', icon: 'person_search' },
-    dni_gratis: { label: 'Búsqueda por DNI (Gratis)', cat: 'RENIEC', icon: 'badge' },
-    fiscalia_dni: { label: 'Fiscalía por DNI', cat: 'Denuncias', icon: 'gavel' },
-    fiscalia_nombre: { label: 'Fiscalía por Nombres', cat: 'Denuncias', icon: 'gavel' },
-    fiscalia_ruc: { label: 'Fiscalía por RUC', cat: 'Denuncias', icon: 'gavel' },
-    fiscalia_caso: { label: 'Información Caso Fiscal',cat: 'Denuncias', icon: 'gavel' },
-    busqueda_facial: { label: 'Búsqueda Facial IA', cat: 'Facial', icon: 'face' },
-    antecedentes_policiales: { label: 'Certificado de Antecedentes Policiales', cat: 'Certificados', icon: 'policy' },
-    antecedentes_penales: { label: 'Certificado de Antecedentes Penales', cat: 'Certificados', icon: 'gavel' },
-    antecedentes_judiciales: { label: 'Certificado de Antecedentes Judiciales', cat: 'Certificados', icon: 'account_balance' },
-    dni: { label: 'Denuncias por DNI', cat: 'Denuncias', icon: 'badge' },
-    antper: { label: 'Antecedentes Global', cat: 'Denuncias', icon: 'gavel' },
-    placa: { label: 'Denuncias por Placa', cat: 'Vehículos', icon: 'directions_car' },
-    record_vehicular:{ label: 'Récord Vehicular', cat: 'Vehículos', icon: 'directions_car' },
-    voucher_yape: { label: 'Voucher Yape HD', cat: 'Pagos reales', icon: 'payments' },
-    voucher_plin: { label: 'Voucher Plin HD', cat: 'Pagos reales', icon: 'payments' },
-    voucher_bcp: { label: 'Voucher BCP HD', cat: 'Pagos reales', icon: 'account_balance' },
-    voucher_ibk: { label: 'Voucher Interbank HD', cat: 'Pagos reales', icon: 'account_balance' },
-    voucher_sco: { label: 'Voucher Scotiabank HD', cat: 'Pagos reales', icon: 'account_balance' },
-    voucher_agora: { label: 'Voucher Ágora HD', cat: 'Pagos reales', icon: 'payments' },
-    voucher_sipe: { label: 'Vouchers Múltiples Sipe', cat: 'Pagos reales', icon: 'payments' },
-    nombres_venezuela: { label: 'Búsqueda por Nombres Venezuela', cat: 'Venezolanos', icon: 'person_search' },
-    cedula_venezolana: { label: 'Cédula Venezolana', cat: 'Venezolanos', icon: 'badge' },
-    notas_minedu: { label: 'Notas MINEDU', cat: 'Estudios', icon: 'school' },
-    titulos_sunedu: { label: 'Títulos SUNEDU', cat: 'Estudios', icon: 'workspace_premium' },
-    compras_sunat: { label: 'Compras SUNAT', cat: 'Gastos', icon: 'receipt_long' },
-    historial_trabajos: { label: 'Historial laboral', cat: 'Gastos', icon: 'work_history' },
-    descanso_essalud: { label: 'Descanso EsSalud', cat: 'Descansos', icon: 'medical_services' },
-    descanso_laluz: { label: 'Descanso La Luz', cat: 'Descansos', icon: 'local_hospital' },
-    descanso_minsa: { label: 'Descanso MINSA', cat: 'Descansos', icon: 'health_and_safety' },
-    daily_reward: { label: 'Créditos Gratuitos Diarios',cat: 'Sistema', icon: 'card_giftcard' },
-};
 
 const CAT_COLORS = {
 RENIEC: 'text-slate-400 dark:text-slate-500',
@@ -83,9 +38,13 @@ const CAT_ICONS = {
     Venezolanos: 'flag',
     Estudios: 'school',
     Gastos: 'receipt_long',
-    Descansos: 'medical_services'
+    Descansos: 'medical_services',
+    Actas: 'article',
+    SUNAT: 'receipt_long',
+    Recetas: 'medical_services',
+    Propiedades: 'description',
 };
-const CATEGORIES = ['Sistema', 'RENIEC', 'Familiares', 'Teléfonos', 'Denuncias', 'Vehículos', 'Facial', 'Certificados', 'Pagos reales', 'Venezolanos', 'Estudios', 'Gastos', 'Descansos'];
+const CATEGORIES = PRICE_CATEGORIES;
 
 /**
  * Tarjeta de un paquete de créditos.
@@ -246,6 +205,7 @@ function PackageEditModal({ pkg, onClose, onSave, guardando }) {
 
 export default function PriceManagement() {
     const [costs, setCosts] = useState({});
+    const [costsOriginal, setCostsOriginal] = useState({});
         
     const [savingCost, setSavingCost] = useState({});
     const [packages, setPackages] = useState([]);
@@ -259,7 +219,7 @@ export default function PriceManagement() {
     const loadCosts = useCallback(async () => {
         try {
             const res = await fetch(getApiUrl('/api/credits/costs'));
-            if (res.ok) { const d = await res.json(); setCosts(d.costs || {}); }
+            if (res.ok) { const d = await res.json(); const valores = d.costs || {}; setCosts(valores); setCostsOriginal(valores); }
         } catch {
             setAlert({ isOpen: true, type: 'error', title: 'No se pudo cargar', message: ERRORES_RED.sinConexion });
         }
@@ -286,7 +246,18 @@ export default function PriceManagement() {
     const handleCostChange = (id, val) => setCosts(prev => ({ ...prev, [id]: { ...prev[id], cost: Number(val) } }));
 
     const handleSaveCost = async (optionId, codigo = '') => {
+        if (PRICE_LABELS[optionId]?.free) return { ok: true };
+        const actual = costs[optionId]?.cost;
+        const original = costsOriginal[optionId]?.cost;
         if (!codigo) {
+            // Solo pedir OTP si el administrador cambió realmente el valor.
+            if (actual === undefined || Number(actual) === Number(original)) {
+                return { ok: true, sinCambios: true };
+            }
+            if (!Number.isInteger(Number(actual)) || Number(actual) < 0) {
+                setAlert({ isOpen: true, type: 'warning', title: 'Valor inválido', message: 'El costo debe ser un número entero mayor o igual a 0.' });
+                return { error: 'Valor inválido' };
+            }
             setOtpPendiente({ tipo: 'cost', optionId });
             return { abrioOtp: true };
         }
@@ -300,7 +271,12 @@ export default function PriceManagement() {
             });
             if (res.ok) {
                 setOtpPendiente(null);
-                setAlert({ isOpen: true, type: 'success', title: 'Precio Actualizado', message: `El costo de "${PRICE_LABELS[optionId]?.label || optionId}" ahora es ${costs[optionId]?.cost} cr.` });
+                const nuevo = Number(costs[optionId]?.cost);
+                setCostsOriginal(prev => ({ ...prev, [optionId]: { ...(prev[optionId] || {}), cost: nuevo } }));
+                // El hook de precios cachea la tarifa en memoria: se invalida
+                // para que la siguiente pantalla use el valor recién guardado.
+                invalidateCreditCosts();
+                setAlert({ isOpen: true, type: 'success', title: 'Precio actualizado', message: `El costo de "${PRICE_LABELS[optionId]?.label || optionId}" ahora es ${nuevo} crédito${nuevo === 1 ? '' : 's'}.` });
                 return { ok: true };
             }
             const data = await res.json().catch(() => ({}));
@@ -467,7 +443,9 @@ export default function PriceManagement() {
                                                         min="0"
                                                         max="99"
                                                         aria-label={`Créditos de ${meta.label}`}
-                                                        value={costs[id]?.cost ?? ''}
+                                                        value={meta.free ? '' : (costs[id]?.cost ?? 1)}
+                                                        disabled={Boolean(meta.free)}
+                                                        placeholder={meta.free ? 'Gratis' : '1'}
                                                         onChange={e => handleCostChange(id, e.target.value)}
                                                         onBlur={() => handleSaveCost(id)}
                                                         className="w-8 bg-transparent text-center text-sm font-bold text-slate-900 outline-none tabular-nums dark:text-white"

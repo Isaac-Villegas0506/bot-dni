@@ -136,8 +136,73 @@ export default function BotManagement() {
     const [newAccountIds, setNewAccountIds] = useState([]);
     const [editAccountIds, setEditAccountIds] = useState([]);
     const [editType, setEditType] = useState('dni');
+    // Comandos configurables por bot (tabla bot_commands): comando y prioridad.
+    const [comandos, setComandos] = useState({});
+    const [comandoEdit, setComandoEdit] = useState(null);
+    const [comandoPlantilla, setComandoPlantilla] = useState('');
+    const [comandoPrioridad, setComandoPrioridad] = useState(100);
+    const [guardandoComando, setGuardandoComando] = useState(false);
 
-    useEffect(() => { loadBots(); loadAccounts(); }, []);
+    useEffect(() => { loadBots(); loadAccounts(); loadComandos(); }, []);
+
+    const loadComandos = async () => {
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(getApiUrl('/api/admin/bots/commands?kind=dni'), {
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            const mapa = {};
+            (data.commands || []).forEach((c) => {
+                mapa[c.bot_username.replace(/^@/, '').toLowerCase()] = c;
+            });
+            setComandos(mapa);
+        } catch { /* la tarjeta muestra el comando histórico si no hay configuración */ }
+    };
+
+    const abrirComando = (bot) => {
+        const clave = bot.username.replace(/^@/, '').toLowerCase();
+        const actual = comandos[clave];
+        setComandoEdit(bot.username);
+        setComandoPlantilla(actual?.command_template || (clave === 'infernal_node_bot' ? '/dnix {dni}' : '/dni {dni}'));
+        setComandoPrioridad(actual?.priority ?? 100);
+    };
+
+    const guardarComando = async (bot) => {
+        setGuardandoComando(true);
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(
+                getApiUrl(`/api/admin/bots/commands/${encodeURIComponent(bot.username.replace(/^@/, ''))}`),
+                {
+                    method: 'PUT',
+                    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        kind: 'dni',
+                        command_template: comandoPlantilla.trim(),
+                        priority: Number(comandoPrioridad),
+                        enabled: true,
+                    }),
+                },
+            );
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                setAlert({
+                    isOpen: true, type: 'error', title: 'No se pudo guardar el comando',
+                    message: typeof data.detail === 'string' ? data.detail : `Error ${res.status}.`,
+                });
+                return;
+            }
+            setComandoEdit(null);
+            await loadComandos();
+            setAlert({ isOpen: true, type: 'success', title: 'Comando guardado', message: data.message || 'Aplicado al pool.' });
+        } catch {
+            setAlert({ isOpen: true, type: 'error', title: 'Sin conexión', message: ERRORES_RED.sinConexion });
+        } finally {
+            setGuardandoComando(false);
+        }
+    };
 
     // Sondeo periódico: el estado y el cooldown los manda el servidor.
     useEffect(() => {
@@ -506,6 +571,71 @@ export default function BotManagement() {
                                             onChange={setEditAccountIds}
                                             idPrefix={`editar-${bot.username}`}
                                         />
+                                        {/* Comando de DNI gratuito (tabla bot_commands) */}
+                                        <div className="space-y-1.5 border-t border-slate-100 pt-3 dark:border-slate-700/50">
+                                            <label htmlFor={`cmd-${bot.username}`} className="text-[10px] font-semibold text-slate-400">
+                                                Comando de DNI gratuito (usa {'{dni}'})
+                                            </label>
+                                            {comandoEdit === bot.username ? (
+                                                <>
+                                                    <input
+                                                        id={`cmd-${bot.username}`}
+                                                        type="text"
+                                                        value={comandoPlantilla}
+                                                        onChange={(e) => setComandoPlantilla(e.target.value)}
+                                                        placeholder="/dnix {dni}"
+                                                        maxLength={120}
+                                                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-mono font-bold dark:text-white outline-none focus:border-slate-300"
+                                                    />
+                                                    <label htmlFor={`prio-${bot.username}`} className="block text-[10px] font-semibold text-slate-400">
+                                                        Prioridad (menor se intenta primero)
+                                                    </label>
+                                                    <input
+                                                        id={`prio-${bot.username}`}
+                                                        type="number"
+                                                        min="0"
+                                                        max="10000"
+                                                        value={comandoPrioridad}
+                                                        onChange={(e) => setComandoPrioridad(e.target.value)}
+                                                        className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs font-bold dark:text-white outline-none focus:border-slate-300"
+                                                    />
+                                                    <div className="flex items-center gap-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => guardarComando(bot)}
+                                                            disabled={guardandoComando || !comandoPlantilla.trim()}
+                                                            className="h-9 flex-1 bg-slate-900 text-white rounded-xl text-xs font-semibold disabled:opacity-40"
+                                                        >
+                                                            {guardandoComando ? 'Guardando…' : 'Guardar comando'}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setComandoEdit(null)}
+                                                            className="h-9 px-3 bg-slate-100 dark:bg-slate-700 rounded-xl text-xs font-semibold text-slate-600 dark:text-white"
+                                                        >
+                                                            Cancelar
+                                                        </button>
+                                                    </div>
+                                                </>
+                                            ) : (
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className="text-[11px] font-mono font-bold text-slate-600 dark:text-slate-300">
+                                                        {comandos[bot.username.replace(/^@/, '').toLowerCase()]?.command_template
+                                                            || (bot.username.replace(/^@/, '').toLowerCase() === 'infernal_node_bot' ? '/dnix {dni}' : '/dni {dni}')}
+                                                        <span className="ml-2 font-sans font-normal text-slate-400">
+                                                            prioridad {comandos[bot.username.replace(/^@/, '').toLowerCase()]?.priority ?? 100}
+                                                        </span>
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => abrirComando(bot)}
+                                                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                                                    >
+                                                        Editar
+                                                    </button>
+                                                </div>
+                                            )}
+                                        </div>
                                         <div className="flex items-center gap-2">
                                             <button
                                                 type="button"

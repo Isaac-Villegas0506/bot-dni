@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
+import { useCreditCosts } from '../hooks/useCredits';
 import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { mensajeDeError , ERRORES_CONSULTA} from '../utils/mensajes';
@@ -23,6 +24,7 @@ const option = {
 };
 
 export default function InfoGlobal() {
+    const { getCost } = useCreditCosts();
     const { user, token, openLoginModal } = useAuth();
     const { showLoading, hideLoading, registerAbort } = useLoading();
     const [view, setView] = useState('selection');
@@ -192,7 +194,7 @@ export default function InfoGlobal() {
                             option={option}
                             onSelect={handleOptionClick}
                             onHelp={openHelp}
-                            creditsLabel="1 crédito"
+                            creditsLabel={`${getCost('metadata', 1)} crédito${getCost('metadata', 1) === 1 ? '' : 's'}`}
                             actionLabel="Generar"
                             accent="blue"
                         />

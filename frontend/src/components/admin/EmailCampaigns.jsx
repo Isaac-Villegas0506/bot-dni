@@ -17,12 +17,42 @@ export default function EmailCampaigns() {
     const [trabajando, setTrabajando] = useState(false);
     const [plantilla, setPlantilla] = useState('visual');
     const [segmento, setSegmento] = useState('todos');
-    const [pausa, setPausa] = useState(1);
+    const [pausa, setPausa] = useState(3);
     const [correoPrueba, setCorreoPrueba] = useState('');
+    const [asunto, setAsunto] = useState('');
+    const [contenido, setContenido] = useState('');
+    const [destinatarios, setDestinatarios] = useState([]);
+    const [listaCargada, setListaCargada] = useState([]);
+    const [cargandoLista, setCargandoLista] = useState(false);
     const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: '', message: '' });
     const sondeo = useRef(null);
 
     const avisar = (title, message, type = 'info') => setAlert({ isOpen: true, title, message, type });
+
+    const cargarDestinatarios = useCallback(async (seg) => {
+        setCargandoLista(true);
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(
+                getApiUrl(`/api/admin/email/campaign/recipients?segmento=${encodeURIComponent(seg)}&limit=200`),
+                { headers: { Authorization: `Bearer ${token}` } },
+            );
+            if (res.ok) {
+                const data = await res.json();
+                setListaCargada(data.usuarios || []);
+            }
+        } catch {
+            /* silencioso: la lista es opcional para enviar */
+        } finally {
+            setCargandoLista(false);
+        }
+    }, []);
+
+    const alternarDestinatario = (email) => setDestinatarios((prev) => (
+        prev.includes(email) ? prev.filter((e) => e !== email) : [...prev, email]
+    ));
+
+    const limpiarSeleccion = () => setDestinatarios([]);
 
     const cargarEstado = useCallback(async () => {
         try {
@@ -41,6 +71,11 @@ export default function EmailCampaigns() {
     useEffect(() => {
         cargarEstado();
     }, [cargarEstado]);
+
+    useEffect(() => {
+        cargarDestinatarios(segmento);
+        setDestinatarios([]);
+    }, [cargarDestinatarios, segmento]);
 
     // Sondeo mientras hay un envío en curso.
     useEffect(() => {
@@ -64,7 +99,14 @@ export default function EmailCampaigns() {
             const res = await fetch(getApiUrl('/api/admin/email/campaign/start'), {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ plantilla, segmento, pausa: Number(pausa) || 1 }),
+                body: JSON.stringify({
+                    plantilla,
+                    segmento,
+                    pausa: Number(pausa) || 3,
+                    emails: destinatarios.length ? destinatarios : undefined,
+                    asunto: asunto.trim() ? asunto.trim() : undefined,
+                    contenido: contenido.trim() ? contenido.trim() : undefined,
+                }),
             });
             const data = await res.json();
             avisar(
@@ -138,7 +180,7 @@ export default function EmailCampaigns() {
     const pendientes = estado?.pendientes ?? 0;
     const porcentaje = total > 0 ? Math.min(100, Math.round((enviados / total) * 100)) : 0;
     const restantesHoy = estado?.restantes_hoy ?? 0;
-    const limiteDia = estado?.limite_dia ?? 300;
+    const limiteDia = estado?.limite_dia ?? 450;
     const sinCupo = restantesHoy < pendientes && pendientes > 0;
 
     return (
@@ -233,6 +275,97 @@ export default function EmailCampaigns() {
                     </label>
                 </div>
 
+                {/* Redacción propia (opcional): si se rellenan, sustituyen la plantilla */}
+                <div className="mt-4 grid grid-cols-1 gap-4">
+                    <label className="block">
+                        <span className="mb-1.5 block text-xs font-bold text-slate-600 dark:text-slate-300">
+                            Asunto propio (opcional)
+                        </span>
+                        <input
+                            type="text"
+                            value={asunto}
+                            maxLength={200}
+                            onChange={(e) => setAsunto(e.target.value)}
+                            disabled={estado?.corriendo}
+                            placeholder="Ej: Nuevas consultas disponibles en Info DNI"
+                            className="w-full rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-semibold text-slate-900 outline-none focus:border-slate-300 focus:ring-2 focus:ring-slate-400/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                    </label>
+                    <label className="block">
+                        <span className="mb-1.5 block text-xs font-bold text-slate-600 dark:text-slate-300">
+                            Contenido propio (opcional, acepta {`{nombre}`})
+                        </span>
+                        <textarea
+                            value={contenido}
+                            rows={3}
+                            maxLength={20000}
+                            onChange={(e) => setContenido(e.target.value)}
+                            disabled={estado?.corriendo}
+                            placeholder="Escribe el mensaje. Si rellenas asunto y contenido se envía este texto en vez de la plantilla."
+                            className="w-full rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-300 focus:ring-2 focus:ring-slate-400/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                        />
+                    </label>
+                    <p className="text-[11px] text-slate-400">
+                        Si dejas asunto y contenido vacíos se usa la plantilla elegida arriba.
+                    </p>
+                </div>
+
+                {/* Destinatarios concretos (opcional): si no se marca ninguno se usa el segmento */}
+                <div className="mt-4">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                            Destinatarios concretos (opcional)
+                            {destinatarios.length > 0 && (
+                                <span className="ml-2 rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white dark:bg-white dark:text-slate-900">
+                                    {destinatarios.length} elegidos
+                                </span>
+                            )}
+                        </span>
+                        {destinatarios.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={limpiarSeleccion}
+                                className="text-[11px] font-bold text-slate-500 underline hover:text-slate-700 dark:text-slate-400"
+                            >
+                                Limpiar selección
+                            </button>
+                        )}
+                    </div>
+                    {cargandoLista ? (
+                        <div className="h-16 animate-pulse rounded-lg bg-slate-100 dark:bg-slate-800" />
+                    ) : listaCargada.length === 0 ? (
+                        <p className="text-[11px] text-slate-400">
+                            No hay usuarios registrados con correo en este segmento.
+                        </p>
+                    ) : (
+                        <div className="max-h-44 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
+                            {listaCargada.map((u) => (
+                                <label
+                                    key={u.email}
+                                    className="flex cursor-pointer items-center gap-2 border-b border-slate-100 px-3 py-2 text-xs last:border-b-0 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-800/60"
+                                >
+                                    <input
+                                        type="checkbox"
+                                        checked={destinatarios.includes(u.email)}
+                                        onChange={() => alternarDestinatario(u.email)}
+                                        disabled={estado?.corriendo}
+                                        className="size-3.5"
+                                    />
+                                    <span className="min-w-0 flex-1 truncate font-semibold text-slate-700 dark:text-slate-200">
+                                        {u.email}
+                                    </span>
+                                    <span className="shrink-0 text-[10px] text-slate-400">
+                                        {u.nombre || '—'}
+                                    </span>
+                                </label>
+                            ))}
+                        </div>
+                    )}
+                    <p className="mt-1.5 text-[11px] text-slate-400">
+                        Si no marcas ninguno se envían al segmento seleccionado arriba.
+                    </p>
+                </div>
+
                 <div className="mt-4 flex flex-wrap gap-2">
                     <button
                         onClick={iniciar}
@@ -304,6 +437,37 @@ export default function EmailCampaigns() {
                     </p>
                 )}
             </div>
+
+            {/* Últimos errores registrados (diagnóstico) */}
+            {((estado?.errores?.length ?? 0) > 0 || (estado?.suprimidos ?? 0) > 0) && (
+                <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-4 dark:border-slate-700 dark:bg-slate-800">
+                    <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                            Últimos errores
+                        </span>
+                        {estado?.suprimidos > 0 && (
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                                {estado.suprimidos} direcciones suprimidas (bajas/rebotes)
+                            </span>
+                        )}
+                    </div>
+                    {estado?.errores?.length ? (
+                        <div className="space-y-1.5">
+                            {estado.errores.map((e, i) => (
+                                <div
+                                    key={`${e.email}-${i}`}
+                                    className="rounded-lg bg-red-50 px-3 py-2 text-[11px] text-red-700 dark:bg-red-950/30 dark:text-red-300"
+                                >
+                                    <p className="font-bold break-all">{e.email}</p>
+                                    <p className="break-words">{e.error}</p>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <p className="text-[11px] text-slate-400">Sin errores registrados.</p>
+                    )}
+                </div>
+            )}
 
             {/* Prueba */}
             <div className="rounded-xl border border-slate-200 bg-white dark:bg-slate-900 p-4 dark:border-slate-700 dark:bg-slate-800">

@@ -2,7 +2,7 @@ from fastapi import FastAPI, HTTPException, Depends, status, Form, Body, Query, 
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel
 from typing import Optional
 import re
@@ -783,6 +783,15 @@ async def _sincronizar_pool_bots():
     except Exception as exc:
         logger.warning(f"No se pudieron leer cuentas por bot: {exc}")
     pool.bind_db(db)
+    # Comandos configurables por bot (tabla bot_commands): se cargan al pool en
+    # memoria para que DNI gratuito use /dnix en InferNal y /dni en SINGDATA y
+    # respete el orden/edición del panel. Si la BD no responde se conservan los
+    # comandos por defecto de bot_commands.default_command_template.
+    try:
+        import bot_commands
+        await bot_commands.sync_pool(pool, db)
+    except Exception as exc:
+        logger.warning(f"No se pudieron cargar los comandos de bots: {exc}")
     bot_client.bot_pool = pool
     try:
         await pool.restore()
@@ -888,6 +897,15 @@ async def startup_event():
         # Las cuentas de Telegram se cargan DESPUÉS de la base: la primera vez
         # se siembran desde el .env y luego mandan las del panel de admin.
         await bot_client.accounts.load(db)
+        # Asegura que InferNal_Node_bot y SINGDATA_BOT existan en `bots` (tipo dni)
+        # y que la tabla bot_commands tenga su semilla inicial. Es idempotente y
+        # nunca reactiva un bot que el admin haya desactivado.
+        try:
+            import bot_commands
+            await bot_commands.ensure_default_bots(db)
+            await bot_commands.seed_defaults(db)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Semilla de bots/comandos omitida: {exc}")
         # El pool se construye con los bots activos de PostgreSQL (altas del
         # panel incluidas) y sus tipos/cuentas autorizadas. Si la tabla está
         # vacía se usa FREE_BOTS como respaldo.
@@ -1429,7 +1447,7 @@ async def search_fiscalia(req: FiscaliaSearchRequest, request: Request, user: di
             bot_target = "|".join([p for p in target.split(" ") if p])
 
         cost = await db.get_cost_for_option(option_type)
-        cost = cost if cost is not None else 2
+        cost = cost if cost is not None else 1
         
         eligible, user_credits = await db.check_credits_for_option(user_id, cost)
         if not eligible:
@@ -3051,7 +3069,7 @@ async def search_delitos_api(request: Request, data: dict = Body(...), user: dic
     try:
         user_id = user['id']
         cost = await db.get_cost_for_option(query_type)
-        cost = cost if cost is not None else (1 if query_type == 'antper' else 2)
+        cost = cost if cost is not None else 1
         eligible, user_credits = await db.check_credits_for_option(user_id, cost)
         if not eligible:
             raise HTTPException(
@@ -3130,7 +3148,7 @@ async def search_facial_api(
     try:
         user_id = user['id']
         cost = await db.get_cost_for_option('busqueda_facial')
-        cost = cost if cost is not None else 5
+        cost = cost if cost is not None else 1
         eligible, user_credits = await db.check_credits_for_option(user_id, cost)
         if not eligible:
             raise HTTPException(402, detail="Créditos insuficientes")
@@ -3246,7 +3264,7 @@ async def get_familiares_arbol_visual(request: Request, body: DniRequest, Author
 
     user_id = user['id']
     cost = await db.get_cost_for_option('familiares_arbol_visual')
-    cost = cost if cost is not None else 2 # default cost
+    cost = cost if cost is not None else 1 # default cost: 1 crédito
     eligible, user_credits = await db.check_credits_for_option(user_id, cost)
     if not eligible:
         raise HTTPException(402, detail={
@@ -3670,7 +3688,7 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
         # Check eligibility (Credits)
         try:
             user_id = user['id']
-            cost = await db.get_cost_for_option('dni_premium', 5)
+            cost = await db.get_cost_for_option('dni_premium', 1)
             eligible, user_credits = await db.check_credits_for_option(user_id, cost)
             
             if not eligible:
@@ -4405,7 +4423,7 @@ async def generate_record_api(request: Request, body_data: dict = Body(...), use
     try:
         user_id = user['id']
         cost = await db.get_cost_for_option('record_vehicular')
-        cost = cost if cost is not None else 2
+        cost = cost if cost is not None else 1
 
         es_admin = user.get('role') == 'admin'
         es_ilimitado = bool(user.get('is_premium')) or bool(user.get('unlimited_until'))
@@ -4482,7 +4500,7 @@ async def _consulta_vehiculo(
     try:
         user_id = user["id"]
         cost = await db.get_cost_for_option(opcion)
-        cost = cost if cost is not None else 2
+        cost = cost if cost is not None else 1
 
         es_admin = user.get("role") == "admin"
         es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
@@ -4608,7 +4626,7 @@ async def _consulta_acta(
     try:
         user_id = user["id"]
         cost = await db.get_cost_for_option(opcion)
-        cost = cost if cost is not None else 3
+        cost = cost if cost is not None else 1
 
         es_admin = user.get("role") == "admin"
         es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
@@ -4732,7 +4750,7 @@ async def _consulta_sunat(
     try:
         user_id = user["id"]
         cost = await db.get_cost_for_option(opcion)
-        cost = cost if cost is not None else 10
+        cost = cost if cost is not None else 1
 
         es_admin = user.get("role") == "admin"
         es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
@@ -4859,7 +4877,7 @@ async def _consulta_propiedad(
     try:
         user_id = user["id"]
         cost = await db.get_cost_for_option(opcion)
-        cost = cost if cost is not None else 15
+        cost = cost if cost is not None else 1
 
         es_admin = user.get("role") == "admin"
         es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
@@ -5007,7 +5025,7 @@ async def _consulta_receta(
     try:
         user_id = user["id"]
         cost = await db.get_cost_for_option(opcion)
-        cost = cost if cost is not None else 25
+        cost = cost if cost is not None else 1
 
         es_admin = user.get("role") == "admin"
         es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
@@ -5313,7 +5331,7 @@ async def _consulta_voucher(
     try:
         user_id = user["id"]
         cost = await db.get_cost_for_option(opcion)
-        cost = cost if cost is not None else 5
+        cost = cost if cost is not None else 1
 
         es_admin = user.get("role") == "admin"
         es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
@@ -5545,7 +5563,7 @@ async def _consulta_venezuela(
     try:
         user_id = user["id"]
         cost = await db.get_cost_for_option(opcion)
-        cost = cost if cost is not None else 10
+        cost = cost if cost is not None else 1
 
         es_admin = user.get("role") == "admin"
         es_ilimitado = bool(user.get("is_premium")) or bool(user.get("unlimited_until"))
@@ -6795,9 +6813,26 @@ async def start_email_campaign(request: Request, admin: dict = Depends(get_curre
     return await email_campaign.iniciar(
         plantilla=body.get("plantilla", "visual"),
         segmento=body.get("segmento", "todos"),
-        pausa=float(body.get("pausa", 1.0)),
+        pausa=float(body.get("pausa", 3.0)),
         campaña=body.get("campana") or None,
+        emails=body.get("emails") or None,
+        asunto=body.get("asunto") or None,
+        contenido=body.get("contenido") or None,
     )
+
+
+@app.get("/api/admin/email/campaign/recipients")
+async def email_campaign_recipients(
+    segmento: str = "todos",
+    limit: int = 200,
+    admin: dict = Depends(get_current_admin),
+):
+    """Destinatarios que recibirían una campaña (para elegirlos en el panel)."""
+    try:
+        return await email_campaign.listar_destinatarios(segmento=segmento, limite=limit)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("No se pudieron listar destinatarios: %s", exc)
+        raise HTTPException(500, "No se pudieron cargar los destinatarios")
 
 
 @app.post("/api/admin/email/campaign/test")
@@ -6825,3 +6860,71 @@ async def email_campaign_status(admin: dict = Depends(get_current_admin)):
 @app.post("/api/admin/email/campaign/stop")
 async def stop_email_campaign(admin: dict = Depends(get_current_admin)):
     return await email_campaign.detener()
+
+
+# ─── API admin de comandos de bots gratuitos ─────────────────────────────────
+# El router vive en bot_admin_api.py (factory para no importar `main`). Se
+# registra aquí con la misma dependencia get_current_admin del resto del panel.
+import bot_admin_api  # noqa: E402
+
+app.include_router(bot_admin_api.create_router(db, get_current_admin))
+
+
+# ─── Baja de promociones (RFC 8058 + confirmación por navegador) ───────────────
+@app.post("/api/promo/unsubscribe")
+async def promo_unsubscribe_one_click(request: Request):
+    """Baja en un clic: Gmail llama a esta URL (List-Unsubscribe-Post) sin sesión.
+
+    Verifica la firma HMAC del enlace para que nadie pueda dar de baja a terceros.
+    Responde 200 aunque la dirección ya estuviera de baja (idempotente).
+    """
+    from urllib.parse import parse_qs
+
+    try:
+        datos = parse_qs((await request.body()).decode("utf-8", errors="replace"))
+    except Exception:
+        return JSONResponse({"ok": False, "detail": "Solicitud inválida"}, status_code=400)
+    email = (datos.get("email") or [""])[0]
+    campana = (datos.get("c") or [""])[0]
+    token = (datos.get("t") or [""])[0]
+    if not email or not email_campaign.verificar_firma_baja(email, campana, token):
+        return JSONResponse({"ok": False, "detail": "Enlace inválido"}, status_code=400)
+    try:
+        await asyncio.to_thread(email_campaign.registrar_baja, email, "baja_un_clic")
+    except Exception as exc:  # noqa: BLE001
+        logger.error("No se pudo registrar la baja de %s: %s", email[:3] + "***", exc)
+        return JSONResponse({"ok": False, "detail": "No se pudo registrar la baja"}, status_code=503)
+    return JSONResponse({"ok": True, "detail": "Baja registrada"})
+
+
+@app.get("/api/promo/unsubscribe")
+async def promo_unsubscribe_confirm(email: str = "", c: str = "", t: str = ""):
+    """Enlace del pie del correo: confirma la baja con firma HMAC (una sola petición)."""
+    from urllib.parse import quote
+
+    if not email or not email_campaign.verificar_firma_baja(email, c, t):
+        return HTMLResponse(
+            "<!doctype html><meta charset='utf-8'><title>Enlace inválido</title>"
+            "<body style='font-family:system-ui;padding:32px'>"
+            "<h1>Enlace inválido</h1><p>El enlace de baja no es válido o está incompleto.</p></body>",
+            status_code=400,
+        )
+    try:
+        await asyncio.to_thread(email_campaign.registrar_baja, email, "baja_voluntaria")
+    except Exception as exc:  # noqa: BLE001
+        logger.error("No se pudo registrar la baja: %s", exc)
+        return HTMLResponse(
+            "<!doctype html><meta charset='utf-8'><title>No se pudo procesar</title>"
+            "<body style='font-family:system-ui;padding:32px'>"
+            "<h1>No se pudo procesar la baja</h1>"
+            "<p>Inténtalo de nuevo en unos minutos.</p></body>",
+            status_code=503,
+        )
+    return HTMLResponse(
+        "<!doctype html><meta charset='utf-8'><title>Baja confirmada</title>"
+        "<body style='font-family:system-ui;padding:32px'>"
+        "<h1>Te diste de baja</h1>"
+        "<p>Ya no recibirás promociones de Info DNI en "
+        f"{quote(email)}.</p></body>",
+        status_code=200,
+    )

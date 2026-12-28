@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
-import { useCreditCosts } from '../hooks/useCredits';
+import { formatCreditCost, useCreditCosts } from '../hooks/useCredits';
 import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { ERRORES_CONSULTA, mensajeDeError } from '../utils/mensajes';
@@ -49,7 +49,6 @@ const OPCIONES = [
         icon: 'medical_services',
         color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/descansos/essalud',
-        cost: 25,
         campos: ['hospital', 'nombre', 'dni', 'motivo', 'inicio', 'fin'],
         ejemplo: 'HOSPITAL REBAGLIATI | JUAN PEREZ | 12345678 | GRIPE | 14-09-2026 | 20-09-2026',
         helpDesc: 'Genera el descanso médico de EsSalud en PDF, listo para imprimir o presentar.',
@@ -62,7 +61,6 @@ const OPCIONES = [
         icon: 'local_hospital',
         color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/descansos/laluz',
-        cost: 25,
         campos: ['nombre', 'dni', 'provincia', 'diagnostico', 'especialidad', 'dias', 'fecha', 'hora'],
         ejemplo: 'JORGE LUIS BORGES | 09876543 | AREQUIPA | FIEBRE Y TOS | MEDICINA INTERNA | 3 | 30-01-2026 | 10:30',
         helpDesc: 'Genera el descanso médico de la Clínica La Luz en PDF, con diagnóstico, especialidad y días de reposo.',
@@ -75,7 +73,6 @@ const OPCIONES = [
         icon: 'health_and_safety',
         color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/descansos/minsa',
-        cost: 25,
         campos: ['hospital', 'nombre', 'dni', 'motivo', 'inicio', 'fin'],
         ejemplo: 'HOSP. LOAYZA | JUAN PEREZ | 12345678 | GRIPE | 14-09-2026 | 20-09-2026',
         helpDesc: 'Genera el descanso médico del MINSA en PDF para presentar ante el empleador o la entidad.',
@@ -163,7 +160,7 @@ export default function Descansos() {
     const enviandoRef = useRef(false);
 
     const opciones = useMemo(
-        () => OPCIONES.map((option) => ({ ...option, credits: getCost(option.id, option.cost) })),
+        () => OPCIONES.map((option) => ({ ...option, credits: getCost(option.id, 1) })),
         [getCost],
     );
 
@@ -303,7 +300,7 @@ export default function Descansos() {
                                     event.stopPropagation();
                                     setHelpModal({ isOpen: true, title: opt.title, description: opt.helpDesc, details: opt.helpDetails });
                                 }}
-                                creditsLabel={`${option.credits} créditos`}
+                                creditsLabel={formatCreditCost(option.credits)}
                                 actionLabel="Generar"
                             />
                         ))}

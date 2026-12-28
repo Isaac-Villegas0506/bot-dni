@@ -22,17 +22,27 @@ que devuelve (asunto, preheader, html) o (asunto, html).
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import os
 import time
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 import psycopg2
 from dotenv import load_dotenv
 from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from email.header import Header
 
-from email_utils import _send_email_sync
+from email_utils import (
+    CLASE_AUTH,
+    CLASE_CONFIG,
+    CLASE_PERMANENTE,
+    GmailMarketingTransport,
+    _send_email_sync,
+    construir_mensaje_marketing,
+    clasificar_error_smtp,
+    gmail_marketing_config,
+)
 import brevo_client
 
 load_dotenv()
@@ -40,12 +50,20 @@ load_dotenv()
 APP_URL = os.getenv("APP_URL", "https://bot-dni.vercel.app")
 SMTP_USER = os.getenv("SMTP_USER") or ""
 
-BATCH_SIZE = 50          # correos por tanda antes de soltar el proceso
-PAUSA_DEFECTO = 1.0      # segundos entre envíos (Brevo no necesita 5 s)
+BATCH_SIZE = 20          # correos por tanda antes de soltar el proceso
+PAUSA_DEFECTO = 3.0      # segundos entre envíos: Gmail gratuito penaliza ráfagas
 
-# Límite diario del plan free de Brevo. Se deja margen para no chocar.
-LIMITE_BREVO_DIA = 300
-MARGEN_SEGURIDAD = 10
+# Límite real de Gmail para una cuenta gratuita: 500 destinatarios/día y no más
+# de 500 destinatarios por mensaje (support.google.com/mail/answer/22839). Se
+# deja margen para no chocar con el tope y provocar un bloqueo de la cuenta.
+LIMITE_GMAIL_DIA = 500
+MARGEN_SEGURIDAD = 50
+LIMITE_DIA = LIMITE_GMAIL_DIA - MARGEN_SEGURIDAD      # 450 correos/día
+
+# Compatibilidad con el nombre anterior usado por estado_actual/paneles.
+LIMITE_BREVO_DIA = LIMITE_DIA
+
+_TOKEN_BAJA_RE = "hmac-sha256"
 
 # ── Plantillas disponibles ───────────────────────────────────────────────────
 # clave -> (etiqueta para el panel, nombre del módulo, id de campaña)
@@ -121,7 +139,38 @@ def asegurar_tabla(con) -> None:
             CREATE UNIQUE INDEX IF NOT EXISTS idx_email_log_unico
             ON email_log (email, campaign)
         """)
+        # Supresión: bajas voluntarias y rebotes permanentes. Una dirección en
+        # esta tabla no vuelve a recibir promociones (protege la reputación).
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS promo_suppression (
+                email TEXT PRIMARY KEY,
+                motivo TEXT NOT NULL,
+                creado_at TIMESTAMPTZ DEFAULT NOW()
+            )
+        """)
     con.commit()
+
+
+def _suprimir(con, email: str, motivo: str) -> None:
+    with con.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO promo_suppression (email, motivo)
+            VALUES (%s, %s)
+            ON CONFLICT (email) DO NOTHING
+            """,
+            (email.strip().lower(), motivo[:200]),
+        )
+    con.commit()
+
+
+def _suprimido(con, email: str) -> bool:
+    with con.cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM promo_suppression WHERE email = lower(%s) LIMIT 1",
+            (email.strip(),),
+        )
+        return cur.fetchone() is not None
 
 
 # ── Destinatarios ────────────────────────────────────────────────────────────
@@ -133,15 +182,36 @@ _FILTROS = {
 }
 
 
-def contar(con, campaña: str, segmento: str = "todos") -> dict:
+def _filtro_emails(emails) -> tuple[str, list[str]]:
+    """Cláusula SQL parametrizada para destinatarios explícitos.
+
+    Devuelve ``(fragmento_sql, parametros)``. Si no se pasó lista se usa el
+    segmento (fragmento vacío). Las direcciones viajan como parámetro ``%s``
+    (``= ANY(%s)``), nunca interpoladas en el texto de la consulta.
+    """
+    if not emails:
+        return "", []
+    limpios = []
+    for e in emails:
+        texto = str(e or "").strip().lower()
+        if "@" in texto and len(texto) <= 320 and not any(c.isspace() for c in texto):
+            limpios.append(texto)
+    if not limpios:
+        return "AND FALSE", []
+    return "AND lower(u.email) = ANY(%s)", [list(dict.fromkeys(limpios))]
+
+
+def contar(con, campaña: str, segmento: str = "todos", emails=None) -> dict:
     filtro = _FILTROS.get(segmento, "")
+    fragmento_email, params_email = _filtro_emails(emails)
     with con.cursor() as cur:
         cur.execute(f"""
             SELECT COUNT(*) FROM users u
             WHERE u.email IS NOT NULL AND u.email <> '' AND u.email LIKE '%%@%%'
               AND COALESCE(u.status, 'active') = 'active'
               {filtro}
-        """)
+              {fragmento_email}
+        """, tuple(params_email))
         total = cur.fetchone()[0]
         cur.execute("""
             SELECT COUNT(*) FROM email_log WHERE campaign = %s AND estado = 'ok'
@@ -159,8 +229,9 @@ def contar(con, campaña: str, segmento: str = "todos") -> dict:
     }
 
 
-def _pendientes(con, campaña: str, segmento: str, limite: int) -> list[tuple]:
+def _pendientes(con, campaña: str, segmento: str, limite: int, emails=None) -> list[tuple]:
     filtro = _FILTROS.get(segmento, "")
+    fragmento_email, params_email = _filtro_emails(emails)
     with con.cursor() as cur:
         cur.execute(f"""
             SELECT u.email, u.full_name, u.credits, u.is_premium
@@ -168,13 +239,18 @@ def _pendientes(con, campaña: str, segmento: str, limite: int) -> list[tuple]:
             WHERE u.email IS NOT NULL AND u.email <> '' AND u.email LIKE '%%@%%'
               AND COALESCE(u.status, 'active') = 'active'
               {filtro}
+              {fragmento_email}
               AND NOT EXISTS (
                   SELECT 1 FROM email_log l
                   WHERE l.email = u.email AND l.campaign = %s AND l.estado = 'ok'
               )
+              AND NOT EXISTS (
+                  SELECT 1 FROM promo_suppression s
+                  WHERE s.email = lower(u.email)
+              )
             ORDER BY u.created_at DESC
             LIMIT %s
-        """, (campaña, limite))
+        """, (campaña, *params_email, limite))
         return cur.fetchall()
 
 
@@ -187,6 +263,51 @@ def _registrar(con, email: str, campaña: str, estado: str, error: str | None = 
             SET estado = EXCLUDED.estado, error = EXCLUDED.error, enviado_at = NOW()
         """, (email, campaña, estado, error))
     con.commit()
+
+
+def _secreto_baja() -> bytes:
+    """Secreto para firmar el enlace de baja (nunca se expone al navegador ni en logs).
+
+    Prioridad: UNSUBSCRIBE_SECRET → SECRET_KEY → JWT_SECRET_KEY. Si ninguno está
+    configurado se usa una clave derivada para que la baja local siga funcionando;
+    en producción hay que definir UNSUBSCRIBE_SECRET propio.
+    """
+    base = (
+        os.getenv("UNSUBSCRIBE_SECRET")
+        or os.getenv("SECRET_KEY")
+        or os.getenv("JWT_SECRET_KEY")
+        or "infodni-promo-baja-local"
+    )
+    return hashlib.sha256(base.encode("utf-8")).digest()
+
+
+def firma_baja(email: str, campana: str) -> str:
+    """Firma HMAC-SHA256 corta usada en el enlace de baja (verificable por el backend)."""
+    return hmac.new(
+        _secreto_baja(), f"{email.strip().lower()}|{campana}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:32]
+
+
+def verificar_firma_baja(email: str, campana: str, token: str) -> bool:
+    """Comparación en tiempo constante de la firma."""
+    return hmac.compare_digest(firma_baja(email, campana), str(token or ""))
+
+
+def registrar_baja(email: str, motivo: str = "baja_voluntaria") -> bool:
+    """Registra la dirección en promo_suppression (baja o rebote permanente)."""
+    if "@" not in (email or ""):
+        return False
+    con = _conectar()
+    try:
+        asegurar_tabla(con)
+        _suprimir(con, email, motivo)
+        return True
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
 
 
 # ── Plantillas ───────────────────────────────────────────────────────────────
@@ -214,18 +335,73 @@ def _asunto_html(nombre: str, creditos: int, premium: bool, clave: str) -> tuple
     return asunto, html
 
 
-def construir_msg(email: str, subject: str, html: str) -> MIMEMultipart:
-    """MIMEMultipart listo para _send_email_sync (que extrae el HTML)."""
-    msg = MIMEMultipart("alternative")
-    remitente = SMTP_USER
-    msg["From"] = f"Bot DNI <{remitente}>"
-    msg["To"] = email
-    msg["Subject"] = Header(subject, "utf-8")
-    msg.attach(MIMEText(html, "html", "utf-8"))
-    return msg
+def _correo_personalizado(nombre: str, asunto: str, html: str) -> tuple[str, str]:
+    """Redacción propia del admin con saludo e identidad de Info DNI.
+
+    Sustituye ``{nombre}`` si aparece; si no, se usa tal cual. Devuelve
+    ``(asunto, html)`` como las plantillas.
+    """
+    saludo = f"Hola {nombre}," if nombre else "Hola,"
+    cuerpo = str(html or "").replace("{nombre}", saludo)
+    return str(asunto or ""), cuerpo
+
+
+def _enlace_baja(email: str, campana: str) -> str:
+    """Enlace de baja con token HMAC: el buzón decide y la baja es verificable."""
+    token = firma_baja(email, campana)
+    return f"{APP_URL.rstrip('/')}/api/promo/unsubscribe?email={quote(email)}&c={quote(campana)}&t={token}"
+
+
+def construir_msg(email: str, subject: str, html: str, campana: str = "") -> MIMEMultipart:
+    """MIMEMultipart de promoción con el remitente de marketing y cabecera de baja.
+
+    Reutiliza ``construir_mensaje_marketing`` de email_utils: el remitente es
+    siempre GMAIL_EMAIL (PromosInfodni@gmail.com), nunca SMTP_USER, y añade
+    List-Unsubscribe / List-Unsubscribe-Post (RFC 8058) para la baja.
+    """
+    return construir_mensaje_marketing(
+        destinatario=email,
+        asunto=subject,
+        html=html,
+        unsubscribe_url=_enlace_baja(email, campana or "promo"),
+    )
+
+
+class _FalloEnvio(RuntimeError):
+    """Fallo de envío ya clasificado por el servicio local (para reusar el trato)."""
+
+    def __init__(self, clase: dict):
+        super().__init__(clase.get("mensaje") or "Fallo de envío")
+        self.clase = clase
 
 
 # ── Bucle de envío ───────────────────────────────────────────────────────────
+def _proveedor_activo() -> str:
+    """'gmail' (por defecto) o 'brevo' si el dueño lo pide con EMAIL_PROVIDER."""
+    return (os.getenv("EMAIL_PROVIDER") or "gmail").strip().lower()
+
+
+def _enviar_uno(transporte, msg, destinatario: str = "", asunto: str = "",
+                html: str = "", unsubscribe_url: str | None = None) -> dict | None:
+    """Envía un MIME por la sesión Gmail abierta, por Brevo o por el servicio local.
+
+    Si ``EMAIL_SERVICE_URL`` está configurado (Render gratuito no puede hablar
+    con SMTP), el correo se delega por HTTP al servicio local de envío. En ese
+    caso se devuelve la respuesta del servicio para clasificar el error.
+    """
+    import email_service_client
+
+    if email_service_client.disponible():
+        return email_service_client.enviar(
+            destinatario, asunto, html, unsubscribe_url
+        )
+    if _proveedor_activo() == "brevo":
+        _send_email_sync(msg)
+        return None
+    transporte.send(msg)
+    return None
+
+
 def _correos_enviados_hoy() -> int:
     try:
         con = _conectar()
@@ -238,9 +414,18 @@ def _correos_enviados_hoy() -> int:
         return 0
 
 
-async def _bucle_envio(campaña: str, plantilla: str, segmento: str, pausa: float) -> None:
+async def _bucle_envio(
+    campaña: str,
+    plantilla: str,
+    segmento: str,
+    pausa: float,
+    emails: list[str] | None = None,
+    asunto_clave: str = "",
+    html_clave: str = "",
+) -> None:
     global _estado
     con = None
+    transporte = None
     try:
         con = _conectar()
         asegurar_tabla(con)
@@ -248,16 +433,28 @@ async def _bucle_envio(campaña: str, plantilla: str, segmento: str, pausa: floa
         _estado["terminado"] = False
         _estado["motivo_parada"] = None
 
-        tope = LIMITE_BREVO_DIA - MARGEN_SEGURIDAD
+        import email_service_client
+
+        proveedor = _proveedor_activo()
+        if proveedor == "brevo" or email_service_client.disponible():
+            # Brevo (HTTPS) o servicio local de envío (Render gratuito no puede
+            # abrir SMTP): no hace falta sesión SMTP en este proceso.
+            transporte = None
+        else:
+            # Sesión SMTP reutilizable de Gmail con la cuenta de promociones y su
+            # contraseña de aplicación (nunca SMTP_USER si es otra cuenta).
+            transporte = GmailMarketingTransport()
+
+        tope = LIMITE_DIA
         while _estado["corriendo"]:
-            # Cortar si ya se alcanzó el tope diario de Brevo.
+            # Cortar si ya se alcanzó el tope diario de Gmail.
             if _correos_enviados_hoy() >= tope:
                 _estado["motivo_parada"] = (
                     f"Alcanzado el límite diario ({tope}). Continúa mañana con el mismo botón."
                 )
                 break
 
-            lote = _pendientes(con, campaña, segmento, BATCH_SIZE)
+            lote = _pendientes(con, campaña, segmento, BATCH_SIZE, emails)
             if not lote:
                 _estado["motivo_parada"] = "No quedan destinatarios pendientes."
                 break
@@ -272,19 +469,55 @@ async def _bucle_envio(campaña: str, plantilla: str, segmento: str, pausa: floa
                     break
 
                 try:
-                    asunto, html = _asunto_html(nombre or "", creditos or 0, bool(premium), plantilla)
-                    msg = construir_msg(email, asunto, html)
-                    await asyncio.to_thread(_send_email_sync, msg)
+                    if asunto_clave or html_clave:
+                        asunto, html = _correo_personalizado(
+                            nombre or "", asunto_clave, html_clave
+                        )
+                    else:
+                        asunto, html = _asunto_html(
+                            nombre or "", creditos or 0, bool(premium), plantilla
+                        )
+                    msg = construir_msg(email, asunto, html, campaña)
+                    respuesta = await asyncio.to_thread(
+                        _enviar_uno, transporte, msg, email, asunto, html,
+                        _enlace_baja(email, campaña),
+                    )
+                    if isinstance(respuesta, dict) and not respuesta.get("ok"):
+                        raise _FalloEnvio({
+                            "tipo": respuesta.get("clase") or CLASE_TRANSITORIO,
+                            "codigo": respuesta.get("codigo"),
+                            "mensaje": (
+                                respuesta.get("mensaje") or "El servicio de envío rechazó el correo"
+                            ),
+                            "retry_after": respuesta.get("retry_after"),
+                        })
                     _registrar(con, email, campaña, "ok")
                     _estado["enviados"] += 1
                     _estado["ultimo"] = email
                 except Exception as e:
-                    _registrar(con, email, campaña, "error", str(e)[:500])
+                    clase = e.clase if isinstance(e, _FalloEnvio) else clasificar_error_smtp(e)
+                    # Rebote permanente (5xx de destinatario): se suprime la
+                    # dirección para no volver a escribirle ni dañar la reputación.
+                    if clase["tipo"] == CLASE_PERMANENTE:
+                        try:
+                            _suprimir(con, email, f"rebote_permanente: {clase['codigo']}")
+                            _estado["suprimidos"] = _estado.get("suprimidos", 0) + 1
+                        except Exception:
+                            pass
+                    _registrar(con, email, campaña, "error", clase["mensaje"][:500])
                     _estado["fallidos"] += 1
+                    # Credenciales/reputación: detener la campaña en vez de
+                    # seguir generando rechazos en cascada.
+                    if clase["tipo"] in (CLASE_AUTH, CLASE_CONFIG):
+                        _estado["motivo_parada"] = (
+                            f"Envío detenido ({clase['tipo']}): {clase['mensaje'][:160]}"
+                        )
+                        _estado["corriendo"] = False
+                        break
 
                 await asyncio.sleep(max(0.2, pausa))
 
-            _estado["total"] = contar(con, campaña, segmento)["total"]
+            _estado["total"] = contar(con, campaña, segmento, emails)["total"]
     except Exception as e:
         _estado["motivo_parada"] = f"Error: {e}"
     finally:
@@ -297,14 +530,90 @@ async def _bucle_envio(campaña: str, plantilla: str, segmento: str, pausa: floa
         _estado["terminado"] = True
 
 
+async def listar_destinatarios(
+    segmento: str = "todos", limite: int = 200
+) -> dict:
+    """Lista los usuarios registrados que recibirían la campaña (para el panel).
+
+    Excluye ya enviados en la campaña en curso, bajas y direcciones suprimidas.
+    Devuelve ``{"ok", "total", "usuarios": [{email, nombre, creditos, premium}]}``.
+    """
+    if segmento not in SEGMENTOS:
+        return {"ok": False, "mensaje": f"Segmento desconocido: {segmento}", "usuarios": []}
+    try:
+        limite = max(1, min(int(limite), 500))
+    except (TypeError, ValueError):
+        limite = 200
+
+    filtro = _FILTROS.get(segmento, "")
+    con = _conectar()
+    try:
+        asegurar_tabla(con)
+        with con.cursor() as cur:
+            cur.execute(f"""
+                SELECT u.email, u.full_name, u.credits, u.is_premium
+                FROM users u
+                WHERE u.email IS NOT NULL AND u.email <> '' AND u.email LIKE '%%@%%'
+                  AND COALESCE(u.status, 'active') = 'active'
+                  {filtro}
+                  AND NOT EXISTS (
+                      SELECT 1 FROM promo_suppression s WHERE s.email = lower(u.email)
+                  )
+                ORDER BY u.created_at DESC
+                LIMIT %s
+            """, (limite,))
+            filas = cur.fetchall() or []
+            cur.execute(f"""
+                SELECT COUNT(*) FROM users u
+                WHERE u.email IS NOT NULL AND u.email <> '' AND u.email LIKE '%%@%%'
+                  AND COALESCE(u.status, 'active') = 'active'
+                  {filtro}
+                  AND NOT EXISTS (
+                      SELECT 1 FROM promo_suppression s WHERE s.email = lower(u.email)
+                  )
+            """)
+            total = int(cur.fetchone()[0] or 0)
+    except Exception as exc:  # noqa: BLE001
+        logger = __import__("logging").getLogger(__name__)
+        logger.error("Error listando destinatarios: %s", exc)
+        return {"ok": False, "mensaje": "No se pudieron cargar los destinatarios", "usuarios": []}
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+    return {
+        "ok": True,
+        "total": total,
+        "usuarios": [
+            {
+                "email": f[0],
+                "nombre": f[1] or "",
+                "creditos": int(f[2] or 0),
+                "premium": bool(f[3]),
+            }
+            for f in filas
+        ],
+    }
+
+
 # ── API pública ──────────────────────────────────────────────────────────────
 async def iniciar(
     plantilla: str = "visual",
     segmento: str = "todos",
     pausa: float = PAUSA_DEFECTO,
     campaña: str | None = None,
+    emails: list[str] | None = None,
+    asunto: str | None = None,
+    contenido: str | None = None,
 ) -> dict:
-    """Arranca (o reanuda) el envío. Idempotente: si ya corre, no duplica."""
+    """Arranca (o reanuda) el envío. Idempotente: si ya corre, no duplica.
+
+    ``emails``: destinatarios concretos (lista de direcciones). Si se omite se
+    usa el ``segmento``. ``asunto``/``contenido``: redacción propia; si se omiten
+    se usa la plantilla elegida.
+    """
     async with _lock:
         if _estado["corriendo"]:
             return {"ok": False, "mensaje": "Ya hay un envío en curso", **_estado}
@@ -314,24 +623,77 @@ async def iniciar(
         if segmento not in SEGMENTOS:
             return {"ok": False, "mensaje": f"Segmento desconocido: {segmento}"}
 
-        campaña = campaña or f"admin_{plantilla}_{datetime.now().strftime('%Y%m')}"
+        # Con servicio local configurado no se exige configuración Gmail local:
+        # el envío lo hace ese proceso, que es el dueño de las credenciales.
+        import email_service_client
+
+        if email_service_client.disponible():
+            pass
+        elif proveedor in ("gmail", "smtp"):
+            cfg = gmail_marketing_config()
+            if not cfg["configurado"]:
+                return {
+                    "ok": False,
+                    "mensaje": " ; ".join(cfg["errores"])
+                    or "Configuración de Gmail incompleta",
+                }
+        elif proveedor == "brevo":
+            if not brevo_client.brevo_configurado():
+                return {"ok": False, "mensaje": "Falta BREVO_API_KEY para enviar con Brevo"}
+        else:
+            return {"ok": False, "mensaje": f"EMAIL_PROVIDER inválido: {proveedor}"}
+
+        asunto_clave = " ".join(str(asunto or "").split())[:200]
+        html_clave = str(contenido or "").strip()[:20000]
+        if bool(asunto_clave) != bool(html_clave):
+            return {
+                "ok": False,
+                "mensaje": "Para una redacción propia indica asunto y contenido.",
+            }
+        if html_clave and "<" not in html_clave:
+            html_clave = html_clave.replace("&", "&amp;").replace("<", "&lt;")
+            html_clave = "<p>" + html_clave.replace("\n", "<br>") + "</p>"
+
+        lista_emails = None
+        if emails is not None:
+            fragmento, params = _filtro_emails(emails)
+            if fragmento == "AND FALSE":
+                return {"ok": False, "mensaje": "No hay destinatarios válidos en la lista."}
+            lista_emails = list(params[0]) if params else []
+            if not lista_emails:
+                return {"ok": False, "mensaje": "No hay destinatarios válidos en la lista."}
+
+        if not campaña:
+            # Nombre único por envío: así dos campañas con la misma plantilla no
+            # se mezclan en `email_log` ni se saltan destinatarios ya enviados.
+            etiqueta = "personal" if (html_clave or lista_emails) else plantilla
+            campaña = f"admin_{etiqueta}_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
 
         con = _conectar()
         asegurar_tabla(con)
-        progreso = contar(con, campaña, segmento)
+        progreso = contar(con, campaña, segmento, lista_emails)
         con.close()
 
         if progreso["pendientes"] == 0:
             return {"ok": False, "mensaje": "No quedan destinatarios pendientes", **progreso}
 
-        # Aviso claro si no hay transporte.
-    proveedor = (os.getenv("EMAIL_PROVIDER") or "gmail").strip().lower()
-    if proveedor in ("gmail", "smtp") and not (SMTP_USER and (os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS"))):
-        return {"ok": False, "mensaje": "Faltan SMTP_USER y SMTP_PASSWORD para enviar con Gmail"}
-    if proveedor == "brevo" and not brevo_client.brevo_configurado():
-        return {"ok": False, "mensaje": "Falta BREVO_API_KEY para enviar con Brevo"}
-    if proveedor not in ("gmail", "smtp", "brevo"):
-        return {"ok": False, "mensaje": f"EMAIL_PROVIDER inválido: {proveedor}"}
+        # Aviso claro si no hay transporte. Las promociones salen SIEMPRE con
+        # Gmail + contraseña de aplicación (GMAIL_EMAIL / GMAIL_APP_PASSWORD);
+        # nunca con SMTP_USER si es otra cuenta. Brevo solo si se pide aquí.
+        proveedor = (os.getenv("EMAIL_PROVIDER") or "gmail").strip().lower()
+        if proveedor in ("gmail", "smtp"):
+            cfg = gmail_marketing_config()
+            if not cfg["configurado"]:
+                return {
+                    "ok": False,
+                    "mensaje": " ; ".join(cfg["errores"])
+                    or "Configuración de Gmail incompleta",
+                }
+        elif proveedor == "brevo":
+            if not brevo_client.brevo_configurado():
+                return {"ok": False, "mensaje": "Falta BREVO_API_KEY para enviar con Brevo"}
+        else:
+            return {"ok": False, "mensaje": f"EMAIL_PROVIDER inválido: {proveedor}"}
 
         _estado.update({
             "corriendo": True,
@@ -344,8 +706,14 @@ async def iniciar(
             "segmento": segmento,
             "pausa": pausa,
             "motivo_parada": None,
+            "campaña": campaña,
+            "personalizado": bool(html_clave),
+            "destinatarios_lista": len(lista_emails or []),
         })
-        asyncio.create_task(_bucle_envio(campaña, plantilla, segmento, pausa))
+        asyncio.create_task(_bucle_envio(
+            campaña, plantilla, segmento, pausa,
+            emails=lista_emails, asunto_clave=asunto_clave, html_clave=html_clave,
+        ))
         return {
             "ok": True,
             "mensaje": f"Envío iniciado: {progreso['pendientes']} pendientes",
@@ -398,8 +766,15 @@ async def probar(
 
     try:
         asunto, html = _asunto_html(nombre, creditos, premium, plantilla)
-        msg = construir_msg(email, f"[PRUEBA] {asunto}", html)
-        await asyncio.to_thread(_send_email_sync, msg)
+        msg = construir_msg(email, f"[PRUEBA] {asunto}", html, "prueba")
+        if _proveedor_activo() == "brevo":
+            await asyncio.to_thread(_send_email_sync, msg)
+        else:
+            transporte = GmailMarketingTransport()
+            try:
+                await asyncio.to_thread(transporte.send, msg)
+            finally:
+                transporte.close()
         return {"ok": True, "mensaje": f"Correo de prueba enviado a {email}"}
     except Exception as e:
         return {"ok": False, "mensaje": f"No se pudo enviar: {e}"}
@@ -412,24 +787,74 @@ async def detener() -> dict:
 
 
 def estado_actual() -> dict:
-    """Progreso actual + información del transporte."""
-    campaña = f"admin_{_estado.get('plantilla') or 'visual'}_{datetime.now().strftime('%Y%m')}"
+    """Progreso actual + información del transporte + últimos errores."""
+    campaña = _estado.get("campaña")
     try:
         con = _conectar()
         asegurar_tabla(con)
-        progreso = contar(con, campaña, _estado.get("segmento") or "todos")
+        if campaña:
+            progreso = contar(con, campaña, _estado.get("segmento") or "todos")
+        else:
+            progreso = {"total": 0, "enviados": 0, "fallidos": 0, "pendientes": 0}
+        # Últimos errores registrados (para diagnosticar sin abrir la BD).
+        with con.cursor() as cur:
+            cur.execute("""
+                SELECT email, campaign, error, enviado_at
+                FROM email_log
+                WHERE estado = 'error' AND error IS NOT NULL AND error <> ''
+                ORDER BY enviado_at DESC
+                LIMIT 20
+            """)
+            filas = cur.fetchall() or []
+        errores = [
+            {
+                "email": f[0],
+                "campana": f[1],
+                "error": (f[2] or "")[:300],
+                "fecha": f[3].isoformat() if hasattr(f[3], "isoformat") else str(f[3] or ""),
+            }
+            for f in filas
+        ]
+        with con.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM promo_suppression")
+            suprimidos = int(cur.fetchone()[0] or 0)
         con.close()
     except Exception:
         progreso = {"total": 0, "enviados": 0, "fallidos": 0, "pendientes": 0}
+        errores = []
+        suprimidos = 0
+
+    import email_service_client
+
+    if email_service_client.disponible():
+        servicio = email_service_client.estado()
+        cfg_gmail = {
+            "configurado": bool(servicio.get("configurado")),
+            "email": servicio.get("remitente") or "",
+            "errores": servicio.get("errores") or [],
+        }
+        transporte_nombre = "Servicio local (Gmail SMTP)"
+    else:
+        servicio = None
+        cfg_gmail = gmail_marketing_config()
+        transporte_nombre = (
+            "Brevo (API)" if _proveedor_activo() == "brevo" else "Gmail (SMTP)"
+        )
 
     hoy = _correos_enviados_hoy()
     return {
         **_estado,
         **progreso,
         "hoy": hoy,
-        "limite_dia": LIMITE_BREVO_DIA,
-        "restantes_hoy": max(0, LIMITE_BREVO_DIA - hoy),
-        "transporte": "Brevo (API)" if (os.getenv("EMAIL_PROVIDER") or "gmail").strip().lower() == "brevo" else "Gmail (SMTP)",
+        "limite_dia": LIMITE_DIA,
+        "restantes_hoy": max(0, LIMITE_DIA - hoy),
+        "transporte": transporte_nombre,
+        "remitente": cfg_gmail.get("email"),
+        "gmail_configurado": bool(cfg_gmail.get("configurado")),
+        "servicio_local": servicio,
+        "usa_servicio_local": servicio is not None,
+        "errores": errores,
+        "suprimidos": suprimidos,
         "plantillas": {k: v["etiqueta"] for k, v in PLANTILLAS.items()},
         "segmentos": SEGMENTOS,
     }

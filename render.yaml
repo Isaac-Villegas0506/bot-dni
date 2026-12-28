@@ -68,9 +68,10 @@ services:
       - key: FIREBASE_CREDENTIALS
         sync: false
       # ── Email (notificaciones de compra) ──
-      # Brevo va por HTTPS (443), así que funciona en Render, donde los
-      # puertos SMTP están bloqueados. Si BREVO_API_KEY está vacío, el código
-      # usa SMTP_USER/SMTP_PASS como respaldo.
+      # Brevo va por HTTPS (443), así que funciona en Render, donde en el plan
+      # gratuito los puertos SMTP (25, 465 y 587) están bloqueados
+      # (https://render.com/articles/can-i-send-email-over-smtp-from-render).
+      # Si BREVO_API_KEY está vacío, el código usa SMTP_USER/SMTP_PASS como respaldo.
       - key: BREVO_API_KEY
         sync: false
       - key: BREVO_REMITENTE
@@ -80,6 +81,29 @@ services:
       - key: SMTP_PASS
         sync: false
       - key: ADMIN_NOTIFICATION_EMAILS
+        sync: false
+      # ── Campañas de email: Gmail SMTP + contraseña de aplicación ──
+      # GMAIL_EMAIL es el remitente de promociones (PromosInfodni@gmail.com) y
+      # GMAIL_APP_PASSWORD su contraseña de aplicación (16 caracteres).
+      # OJO: en el plan gratuito de Render NO se puede enviar por SMTP (puertos
+      # 25/465/587 bloqueados). Las campañas salen del worker local
+      # (backend/email_worker_service.py): define aquí EMAIL_SERVICE_URL y
+      # EMAIL_SERVICE_TOKEN para que el backend de Render delegue en él.
+      - key: GMAIL_EMAIL
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
+      - key: GMAIL_FROM_NAME
+        value: "Info DNI"
+      - key: GMAIL_SMTP_PORT
+        value: "587"
+      - key: UNSUBSCRIBE_SECRET
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: gmail
+      - key: EMAIL_SERVICE_URL
+        sync: false
+      - key: EMAIL_SERVICE_TOKEN
         sync: false
       # ── Receipts / banners ──
       - key: IMGBB_API_KEY

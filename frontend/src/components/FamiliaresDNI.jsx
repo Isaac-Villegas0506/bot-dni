@@ -24,7 +24,7 @@ const options = [
     icon: 'family_restroom',
     color: 'bg-slate-800 dark:bg-slate-700',
     colorShadow: 'shadow-slate-900/10',
-    credits: 3,
+    credits: 1,
     badgeColor: 'bg-rose-100 dark:bg-rose-900/30 text-rose-700 dark:text-rose-300',
     desc: 'Reporte detallado con árbol genealógico y fotos.',
     helpDesc: 'Genera un documento PDF exhaustivo que incluye el árbol genealógico completo y las fotografías de cada familiar encontrado.',

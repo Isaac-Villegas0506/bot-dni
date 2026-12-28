@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
-import { useCreditCosts } from '../hooks/useCredits';
+import { formatCreditCost, useCreditCosts } from '../hooks/useCredits';
 import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { ERRORES_CONSULTA, mensajeDeError } from '../utils/mensajes';
@@ -25,7 +25,6 @@ const OPCIONES = [
         icon: 'receipt_long',
         color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/gastos/compras',
-        cost: 25,
         campos: ['dni'],
         helpDesc: 'Consulta los consumos declarados ante SUNAT: comprobantes electrónicos, montos y emisores. El detalle llega del más reciente al más antiguo y puedes descargarlo en PDF.',
         helpDetails: ['Total consumido, promedio y montos máximo y mínimo', 'Top de emisores por monto', 'Detalle de cada comprobante con fecha, emisor y categoría'],
@@ -37,7 +36,6 @@ const OPCIONES = [
         icon: 'work_history',
         color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/gastos/historial',
-        cost: 25,
         campos: ['dni'],
         helpDesc: 'Consulta el historial laboral registrado en SUNAT: meses aportados, trabajos, RUC del empleador, plan y código de seguro. Se muestra del trabajo más reciente al más antiguo.',
         helpDetails: ['Total de meses aportados y trabajos registrados', 'Estado de cada trabajo: activo o cancelado', 'Descarga el informe completo en PDF con publicidad'],
@@ -250,7 +248,7 @@ export default function Gastos() {
     const enviandoRef = useRef(false);
 
     const opciones = useMemo(
-        () => OPCIONES.map((option) => ({ ...option, credits: getCost(option.id, option.cost) })),
+        () => OPCIONES.map((option) => ({ ...option, credits: getCost(option.id, 1) })),
         [getCost],
     );
 
@@ -401,7 +399,7 @@ export default function Gastos() {
                                 event.stopPropagation();
                                 setHelpModal({ isOpen: true, title: opt.title, description: opt.helpDesc, details: opt.helpDetails });
                             }}
-                            creditsLabel={`${option.credits} créditos`}
+                            creditsLabel={formatCreditCost(option.credits)}
                             actionLabel="Consultar"
                         />
                     ))}

@@ -27,6 +27,12 @@ import time
 from datetime import datetime, timezone
 from typing import Iterable, List, Optional
 
+from bot_commands import (
+    DEFAULT_PRIORITY,
+    default_command_template,
+    default_priority,
+)
+
 # Cooldown por defecto tras una consulta exitosa (segundos). Configurable por
 # entorno para poder bajarlo en pruebas sin tocar código.
 COOLDOWN_SEGUNDOS = int(os.getenv("BOT_COOLDOWN_SECONDS", "5"))
@@ -88,6 +94,11 @@ class BotPool:
         # habilitadas (comportamiento histórico).
         self._bot_types: dict[str, str] = {bot: "todas" for bot in self.orden}
         self._bot_accounts: dict[str, set[int]] = {}
+        # Comandos por tipo y bot: {kind: {username_normalizado: {...}}}.
+        # Solo DNI usa esta configuración; nombre/operadora/etc. siguen con su
+        # selección histórica por tipo. Se carga desde la BD con
+        # bot_commands.sync_pool(pool, db) / pool.load_bot_commands().
+        self._bot_commands: dict[str, dict[str, dict]] = {}
         self._lock = asyncio.Lock()
         self._cursor = 0
         self._db = None
@@ -131,18 +142,151 @@ class BotPool:
             next((b for b in self.orden if self._clave(b) == self._clave(bot)), ""), "todas"
         )
 
+    # ── Comandos configurables (solo DNI) ────────────────────────────────
+
+    @staticmethod
+    def _kind(kind: str | None) -> str:
+        k = str(kind or "").strip().lower()
+        return "dni" if k == "dni_gratis" else k
+
+    def set_bot_commands(self, commands: dict[str, dict[str, dict]] | None) -> None:
+        """Carga la configuración de comandos que devuelve ``bot_commands``.
+
+        Formato: ``{kind: {username_normalizado: {bot_username,
+        command_template, priority, enabled}}}``. Se normalizan las claves de
+        bot (sin '@' y en minúsculas) para que da igual cómo venga el username.
+        """
+        mapa: dict[str, dict[str, dict]] = {}
+        for kind, por_bot in (commands or {}).items():
+            k = self._kind(kind)
+            if not k or not isinstance(por_bot, dict):
+                continue
+            for clave, cfg in por_bot.items():
+                if not isinstance(cfg, dict):
+                    continue
+                nombre_bot = cfg.get("bot_username") or clave
+                nombre = self._clave(nombre_bot)
+                if not nombre:
+                    continue
+                try:
+                    prioridad = int(cfg.get("priority", DEFAULT_PRIORITY))
+                except (TypeError, ValueError):
+                    prioridad = DEFAULT_PRIORITY
+                enabled = cfg.get("enabled", True)
+                if isinstance(enabled, str):
+                    enabled = enabled.strip().lower() not in ("0", "false", "no", "off", "")
+                mapa.setdefault(k, {})[nombre] = {
+                    "bot_username": str(nombre_bot).strip().lstrip("@"),
+                    "command_template": str(cfg.get("command_template") or ""),
+                    "priority": prioridad,
+                    "enabled": bool(enabled),
+                }
+        self._bot_commands = mapa
+
+    async def load_bot_commands(self) -> dict[str, dict[str, dict]]:
+        """Recarga los comandos desde la BD asociada (``bind_db``)."""
+        if self._db is None:
+            return {}
+        try:
+            import bot_commands
+            mapa = await bot_commands.load_command_map(self._db)
+        except Exception as exc:  # la BD no debe tumbar una consulta
+            print(f"[POOL] No se pudieron cargar los comandos de bots: {exc}")
+            return {}
+        self.set_bot_commands(mapa)
+        return mapa
+
+    def command_config(self, bot: str, kind: str = "dni") -> dict | None:
+        """Fila de configuración del comando del bot, o None si no tiene."""
+        k = self._kind(kind)
+        cfg = (self._bot_commands.get(k) or {}).get(self._clave(bot))
+        return dict(cfg) if cfg else None
+
+    def command_for(self, bot: str, kind: str = "dni") -> str | None:
+        """Plantilla del comando del bot (con ``{dni}``/``{valor}``).
+
+        Si el bot no tiene fila en ``bot_commands`` se devuelve la plantilla
+        histórica de DNI (InferNal → ``/dnix {dni}``; resto → ``/dni {dni}``)
+        para que ``solo_bot`` y arranques sin semilla sigan funcionando. Para
+        tipos distintos de DNI no hay comandos configurables: devuelve None.
+        """
+        k = self._kind(kind)
+        cfg = (self._bot_commands.get(k) or {}).get(self._clave(bot))
+        if cfg is not None:
+            return cfg.get("command_template") or None
+        if k == "dni":
+            return default_command_template(bot, k)
+        return None
+
+    def command_priority(self, bot: str, kind: str = "dni") -> int:
+        """Prioridad efectiva del bot (menor = primero)."""
+        k = self._kind(kind)
+        cfg = (self._bot_commands.get(k) or {}).get(self._clave(bot))
+        if cfg is not None:
+            try:
+                return int(cfg.get("priority", DEFAULT_PRIORITY))
+            except (TypeError, ValueError):
+                return DEFAULT_PRIORITY
+        if k == "dni":
+            return default_priority(bot, k)
+        return DEFAULT_PRIORITY
+
+    def command_enabled(self, bot: str, kind: str = "dni") -> bool:
+        """False solo si la fila de ``bot_commands`` existe y está deshabilitada."""
+        k = self._kind(kind)
+        cfg = (self._bot_commands.get(k) or {}).get(self._clave(bot))
+        if cfg is None:
+            return True
+        return bool(cfg.get("enabled", True))
+
+    def _dni_candidates(self) -> List[str]:
+        """Candidatos DNI en orden de prioridad (menor primero).
+
+        Con comandos cargados, SOLO participan los bots que tienen fila DNI
+        habilitada en ``bot_commands``; un bot deshabilitado no se usa y los
+        bots de tipo ``dni``/``todas`` sin fila no entran. Si no hay ninguna
+        configuración cargada se mantiene la selección histórica por tipo
+        (bots ``dni``; si no hay, los ``todas``), ordenada solo para DNI por su
+        prioridad histórica (InferNal antes que SINGDATA).
+        """
+        configs = self._bot_commands.get("dni") or {}
+        if configs:
+            ordenados: list[tuple[int, int, str]] = []
+            for indice, bot in enumerate(self.orden):
+                cfg = configs.get(self._clave(bot))
+                if not cfg or not cfg.get("enabled", True):
+                    continue
+                try:
+                    prioridad = int(cfg.get("priority", DEFAULT_PRIORITY))
+                except (TypeError, ValueError):
+                    prioridad = DEFAULT_PRIORITY
+                ordenados.append((prioridad, indice, bot))
+            ordenados.sort(key=lambda t: (t[0], t[1]))
+            return [bot for _, _, bot in ordenados]
+
+        especificos = [b for b in self.orden if self.type_of(b) == "dni"]
+        if not especificos:
+            especificos = [b for b in self.orden if self.type_of(b) == "todas"]
+        return sorted(
+            especificos,
+            key=lambda b: (default_priority(b, "dni"), self.orden.index(b)),
+        )
+
     def candidates_for(self, kind: str | None) -> List[str]:
         """Bots del pool aptos para un tipo de consulta.
 
         Los bots asignados explícitamente a ese tipo tienen prioridad. Los
         bots ``todas`` son el respaldo cuando no existe ninguno específico;
         así un bot de nombre no se usa para DNI ni al revés.
+
+        Solo DNI aplica la prioridad de ``bot_commands``; el resto de tipos
+        conserva intacta la selección histórica.
         """
         if not kind:
             return list(self.orden)
-        k = str(kind).lower()
-        if k == "dni_gratis":
-            k = "dni"
+        k = self._kind(kind)
+        if k == "dni":
+            return self._dni_candidates()
         especificos = [b for b in self.orden if self.type_of(b) == k]
         if especificos:
             return especificos

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
-import { useCreditCosts } from '../hooks/useCredits';
+import { formatCreditCost, useCreditCosts } from '../hooks/useCredits';
 import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { ERRORES_CONSULTA, mensajeDeError } from '../utils/mensajes';
@@ -41,49 +41,49 @@ const CAMPOS = {
 const OPCIONES = [
     {
         id: 'voucher_yape', title: 'Voucher Yape', logo: `${LOGOS}/yapelogo.avif`,
-        desc: 'Generador de voucher Yape HD', endpoint: '/api/pagos/yape', cost: 3,
+        desc: 'Generador de voucher Yape HD', endpoint: '/api/pagos/yape',
         campos: ['nombre', 'celular', 'tipo', 'monto'], defaults: { tipo: 'YAPE' },
         helpDesc: 'Genera un voucher Yape en imagen HD con el nombre, número, tipo de operación y monto indicados.',
         helpDetails: ['Voucher Yape en HD', 'Opciones Yape o Plin', 'Descarga de la imagen generada'],
     },
     {
         id: 'voucher_plin', title: 'Voucher Plin', logo: `${LOGOS}/promo-plin.avif`,
-        desc: 'Generador de voucher Plin HD', endpoint: '/api/pagos/plin', cost: 3,
+        desc: 'Generador de voucher Plin HD', endpoint: '/api/pagos/plin',
         campos: ['nombre', 'celular', 'tipo', 'monto'], defaults: { tipo: 'PLIN' },
         helpDesc: 'Genera un voucher Plin en imagen HD con el nombre, número, tipo de operación y monto indicados.',
         helpDetails: ['Voucher Plin en HD', 'Opciones Yape o Plin', 'Descarga de la imagen generada'],
     },
     {
         id: 'voucher_bcp', title: 'Voucher BCP', logo: `${LOGOS}/bcp-logo.avif`,
-        desc: 'Generador de voucher BCP oficial', endpoint: '/api/pagos/bcp', cost: 5,
+        desc: 'Generador de voucher BCP oficial', endpoint: '/api/pagos/bcp',
         campos: ['monto', 'nombres', 'apellidos', 'operacion', 'tipo'], defaults: { tipo: 'YAPE' },
         helpDesc: 'Genera el voucher BCP con los nombres, apellidos, código de operación, tipo y monto indicados.',
         helpDetails: ['Voucher BCP oficial', 'Nombres y apellidos por separado', 'Imagen lista para descargar'],
     },
     {
         id: 'voucher_ibk', title: 'Voucher Interbank', logo: `${LOGOS}/Interbank_logo_2019_con_fondo.avif`,
-        desc: 'Generador de voucher Interbank oficial', endpoint: '/api/pagos/interbank', cost: 5,
+        desc: 'Generador de voucher Interbank oficial', endpoint: '/api/pagos/interbank',
         campos: ['monto', 'nombre', 'operacion', 'tipo'], defaults: { tipo: 'YAPE' },
         helpDesc: 'Genera el voucher Interbank con el nombre, código de operación, tipo y monto indicados.',
         helpDetails: ['Voucher Interbank oficial', 'Código de operación', 'Imagen lista para descargar'],
     },
     {
         id: 'voucher_sco', title: 'Voucher Scotiabank', logo: `${LOGOS}/logo-scotiabank-anterior.avif`,
-        desc: 'Generador de voucher Scotiabank oficial', endpoint: '/api/pagos/scotiabank', cost: 5,
+        desc: 'Generador de voucher Scotiabank oficial', endpoint: '/api/pagos/scotiabank',
         campos: ['monto', 'nombre', 'operacion', 'tipo'], defaults: { tipo: 'YAPE' },
         helpDesc: 'Genera el voucher Scotiabank con el nombre, código de operación, tipo y monto indicados.',
         helpDetails: ['Voucher Scotiabank oficial', 'Código de operación', 'Imagen lista para descargar'],
     },
     {
         id: 'voucher_agora', title: 'Voucher Ágora', logo: `${LOGOS}/agora.avif`,
-        desc: 'Generador de voucher Ágora', endpoint: '/api/pagos/agora', cost: 5,
+        desc: 'Generador de voucher Ágora', endpoint: '/api/pagos/agora',
         campos: ['monto', 'nombre', 'operacion', 'opcion'], defaults: { opcion: '1' },
         helpDesc: 'Genera un voucher Ágora con el nombre, código de operación, monto y el tipo seleccionado.',
         helpDetails: ['Yape, Plin, Sip, Bim o Dale', 'Voucher Ágora en imagen', 'Descarga del resultado'],
     },
     {
         id: 'voucher_sipe', title: 'Voucher Sipe', logo: `${LOGOS}/sipe.avif`,
-        desc: 'Generador de vouchers múltiples', endpoint: '/api/pagos/sipe', cost: 5,
+        desc: 'Generador de vouchers múltiples', endpoint: '/api/pagos/sipe',
         campos: ['monto', 'nombre', 'operacion', 'opcion'], defaults: { opcion: '1' },
         helpDesc: 'Genera vouchers múltiples de Sipe con el nombre, código de operación, monto y el tipo seleccionado.',
         helpDetails: ['Yape, Plin, Sip, Bim o Dale', 'Generador de vouchers múltiples', 'Descarga de las imágenes'],
@@ -107,7 +107,7 @@ export default function PagosReales() {
     const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: '', message: '' });
 
     const opciones = useMemo(
-        () => OPCIONES.map((option) => ({ ...option, credits: getCost(option.id, option.cost) })),
+        () => OPCIONES.map((option) => ({ ...option, credits: getCost(option.id, 1) })),
         [getCost],
     );
 
@@ -261,7 +261,7 @@ export default function PagosReales() {
                                 event.stopPropagation();
                                 setHelpModal({ isOpen: true, title: opt.title, description: opt.helpDesc, details: opt.helpDetails });
                             }}
-                            creditsLabel={`${option.credits} créditos`}
+                            creditsLabel={formatCreditCost(option.credits)}
                             actionLabel="Generar"
                         />
                     ))}

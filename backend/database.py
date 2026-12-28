@@ -8,6 +8,15 @@ import time
 from datetime import datetime, timedelta
 import pytz
 from time_utils import iso, iso_lista
+from price_catalog import (
+    ALIASES,
+    FREE_OPTION_IDS,
+    LEGACY_COST_DEFAULTS,
+    PRICE_CATALOG,
+    SYSTEM_OPTION_IDS,
+    catalog_defaults,
+    canonical_option_id,
+)
 
 # Cifrado de los secretos que viven en la tabla (Telegram, etc.). Import
 # perezoso desde un módulo que no importa `database`, así que no hay ciclo.
@@ -424,41 +433,86 @@ class Database:
             )
 
 
-            # Seed defaults (ON CONFLICT DO NOTHING so existing values aren't overwritten)
-            defaults = [
-                ('daily_reward',   5, 'Créditos Gratuitos Diarios'),
-                ('c4_azul',        1, 'Ficha C4 Azul'),
-                ('inscripcion',    1, 'Ficha de Inscripción'),
-                ('virtual_azul',   1, 'DNI Azul Virtual'),
-                ('amarillo',       1, 'DNI Amarillo Virtual'),
-                ('familiares_pdf', 3, 'Familiares PDF + Fotos'),
-                ('familiares_arbol_visual', 2, 'Familiares Arbol Visual (PDF + Fotos)'),
-                ('familiares_texto', 1, 'Familiares Texto'),
-                ('numeros_dni',    2, 'Ver Números de un DNI'),
-                ('info_linea',     2, 'Información Completa de la Línea'),
-                ('verificador_op', 0, 'Verificador de Operadora'),
-                ('titular_numero', 2, 'Consulta Titular del Número'),
-                ('dni_premium',    5, 'RENIEC Premium (C4 + Biometría)'),
-                ('dni',            2, 'Denuncias por DNI'),
-                ('placa',          2, 'Denuncias por Placa'),
-                ('record_vehicular',2, 'Récord Vehicular'),
-                ('voucher_yape',   3, 'Voucher Yape HD'),
-                ('voucher_plin',   3, 'Voucher Plin HD'),
-                ('voucher_bcp',    5, 'Voucher BCP HD'),
-                ('voucher_ibk',    5, 'Voucher Interbank HD'),
-                ('voucher_sco',    5, 'Voucher Scotiabank HD'),
-                ('voucher_agora',  5, 'Voucher Ágora HD'),
-                ('voucher_sipe',   5, 'Vouchers Múltiples Sipe'),
-                ('nombres_venezuela', 10, 'Búsqueda por Nombres Venezuela'),
-                ('cedula_venezolana', 15, 'Cédula Venezolana (foto + huella + firma)'),
-                ('notas_minedu', 15, 'Notas MINEDU (certificados de estudio)'),
-                ('titulos_sunedu', 15, 'Títulos SUNEDU (grados y títulos)'),
-                ('compras_sunat', 25, 'Compras SUNAT (consumos de una persona)'),
-                ('historial_trabajos', 25, 'Historial laboral (trabajos registrados)'),
-                ('descanso_essalud', 25, 'Descanso médico EsSalud'),
-                ('descanso_laluz', 25, 'Descanso médico La Luz'),
-                ('descanso_minsa', 25, 'Descanso médico MINSA'),
-            ]
+            # Unificación de tarifas (una sola vez por base).
+            #
+            # Se ejecuta ANTES de sembrar las opciones que falten para poder
+            # distinguir una fila existente (que puede tener un precio puesto
+            # por el admin) de una que aún no existe. Reglas:
+            #   · `daily_reward` no es una consulta: se deja intacto (default 5).
+            #   · Las gratuitas quedan siempre en 0.
+            #   · Una consulta de pago solo pasa a 1 crédito si conserva su
+            #     tarifa heredada; si el admin ya la había cambiado, se respeta.
+            #   · Los alias históricos se fusionan con su ID canónico.
+            # Después de aplicada, la migración no vuelve a correr y los
+            # cambios posteriores del admin sobreviven a los reinicios.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS app_migrations (
+                    name VARCHAR(80) PRIMARY KEY,
+                    applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cursor.execute(
+                "SELECT 1 FROM app_migrations WHERE name = 'precios_unificados_v1'"
+            )
+            if cursor.fetchone() is None:
+                # 1) Alias históricos: si el ID canónico no existe, se renombra
+                #    la fila (conservando el precio configurado); si ya existe,
+                #    manda el canónico y se descarta el alias.
+                for alias, canonico in ALIASES.items():
+                    cursor.execute(
+                        "SELECT 1 FROM credit_costs WHERE option_id = %s", (alias,)
+                    )
+                    if cursor.fetchone() is None:
+                        continue
+                    cursor.execute(
+                        "SELECT 1 FROM credit_costs WHERE option_id = %s", (canonico,)
+                    )
+                    if cursor.fetchone() is None:
+                        cursor.execute(
+                            "UPDATE credit_costs SET option_id = %s WHERE option_id = %s",
+                            (canonico, alias),
+                        )
+                    else:
+                        cursor.execute(
+                            "DELETE FROM credit_costs WHERE option_id = %s", (alias,)
+                        )
+
+                # 2) Normalizar solo tarifas heredadas; nunca precios ya
+                #    configurados ni el bono diario.
+                for option_id, item in PRICE_CATALOG.items():
+                    if option_id in SYSTEM_OPTION_IDS:
+                        continue
+                    cursor.execute(
+                        "SELECT cost FROM credit_costs WHERE option_id = %s",
+                        (option_id,),
+                    )
+                    fila = cursor.fetchone()
+                    if fila is None:
+                        continue  # se sembrará abajo con el valor por defecto
+                    actual = int(fila[0])
+                    nuevo = int(item["cost"])
+                    if item["free"]:
+                        cursor.execute(
+                            "UPDATE credit_costs SET cost = 0, label = %s "
+                            "WHERE option_id = %s",
+                            (item["label"], option_id),
+                        )
+                        continue
+                    heredado = LEGACY_COST_DEFAULTS.get(option_id)
+                    if heredado is not None and actual == int(heredado) and actual != nuevo:
+                        cursor.execute(
+                            "UPDATE credit_costs SET cost = %s, label = %s "
+                            "WHERE option_id = %s",
+                            (nuevo, item["label"], option_id),
+                        )
+                cursor.execute(
+                    "INSERT INTO app_migrations (name) VALUES ('precios_unificados_v1') "
+                    "ON CONFLICT (name) DO NOTHING"
+                )
+
+            # 3) Altas nuevas: un único catálogo (price_catalog.py). Nunca pisa
+            #    un precio ya configurado.
+            defaults = catalog_defaults()
             cursor.executemany(
                 "INSERT INTO credit_costs (option_id, cost, label) VALUES (%s, %s, %s) ON CONFLICT (option_id) DO NOTHING",
                 defaults
@@ -3678,11 +3732,13 @@ class Database:
         await self._ensure_connection()
         try:
             cursor = self.conn.cursor()
+            option_id = canonical_option_id(option_id)
+            label = (PRICE_CATALOG.get(option_id) or {}).get("label") or option_id
             cursor.execute(
-                """INSERT INTO credit_costs (option_id, cost, label) 
+                """INSERT INTO credit_costs (option_id, cost, label)
                    VALUES (%s, %s, %s)
-                   ON CONFLICT (option_id) DO UPDATE SET cost = EXCLUDED.cost""",
-                (option_id, cost, option_id)
+                   ON CONFLICT (option_id) DO UPDATE SET cost = EXCLUDED.cost, label = EXCLUDED.label""",
+                (option_id, cost, label)
             )
             self.conn.commit()
             affected = cursor.rowcount
@@ -3693,9 +3749,20 @@ class Database:
             return False
 
     async def get_cost_for_option(self, option_id, default=1):
-        """Returns the integer cost for a single option_id."""
+        """Devuelve la tarifa real configurada para la opción.
+
+        - Las opciones gratuitas siempre cuestan 0 (no dependen de la tabla).
+        - Si la fila existe, manda el valor configurado por el admin.
+        - Si no existe, se usa el valor por defecto del catálogo (1 crédito
+          para consultas de pago, 5 para `daily_reward`).
+        """
+        option_id = canonical_option_id(option_id)
+        if option_id in FREE_OPTION_IDS:
+            return 0
         costs = await self.get_credit_costs()
-        return costs.get(option_id, {}).get('cost', default)
+        if option_id in costs:
+            return costs[option_id].get('cost', default)
+        return int((PRICE_CATALOG.get(option_id) or {}).get('cost', 1))
 
     # -- Reservas de crédito de consultas en curso ---------------------- #
 
@@ -3812,43 +3879,7 @@ class Database:
         await self._ensure_connection()
         try:
             cursor = self.conn.cursor()
-            defaults = [
-                ('c4_azul',        1, 'Ficha C4 Azul'),
-                ('inscripcion',    1, 'Ficha de Inscripción'),
-                ('virtual_azul',   1, 'DNI Azul Virtual'),
-                ('amarillo',       1, 'DNI Amarillo Virtual'),
-                ('familiares_pdf', 3, 'Familiares PDF + Fotos'),
-                ('familiares_texto', 1, 'Familiares Texto'),
-                ('numeros_dni',    2, 'Ver Números de un DNI'),
-                ('info_linea',     2, 'Información Completa de la Línea'),
-                ('verificador_op', 0, 'Verificador de Operadora'),
-                ('titular_numero', 2, 'Consulta Titular del Número'),
-                ('dni_premium',    5, 'RENIEC Premium (C4 + Biometría)'),
-                ('busqueda_facial', 5, 'Búsqueda Facial Premium'),
-                ('dni',            2, 'Denuncias por DNI'),
-                ('placa',          2, 'Denuncias por Placa'),
-                ('antecedentes_policiales', 2, 'Certificado de Antecedentes Policiales'),
-                ('antecedentes_penales',    2, 'Certificado de Antecedentes Penales'),
-                ('antecedentes_judiciales', 2, 'Certificado de Antecedentes Judiciales'),
-                ('familiares_arbol_visual', 2, 'Ver Familiares (PDF + Fotos)'),
-                ('metadata',       1, 'Info Global (Metadata)'),
-                ('voucher_yape',   3, 'Voucher Yape HD'),
-                ('voucher_plin',   3, 'Voucher Plin HD'),
-                ('voucher_bcp',    5, 'Voucher BCP HD'),
-                ('voucher_ibk',    5, 'Voucher Interbank HD'),
-                ('voucher_sco',    5, 'Voucher Scotiabank HD'),
-                ('voucher_agora',  5, 'Voucher Ágora HD'),
-                ('voucher_sipe',   5, 'Vouchers Múltiples Sipe'),
-                ('nombres_venezuela', 10, 'Búsqueda por Nombres Venezuela'),
-                ('cedula_venezolana', 15, 'Cédula Venezolana (foto + huella + firma)'),
-                ('notas_minedu', 15, 'Notas MINEDU (certificados de estudio)'),
-                ('titulos_sunedu', 15, 'Títulos SUNEDU (grados y títulos)'),
-                ('compras_sunat', 25, 'Compras SUNAT (consumos de una persona)'),
-                ('historial_trabajos', 25, 'Historial laboral (trabajos registrados)'),
-                ('descanso_essalud', 25, 'Descanso médico EsSalud'),
-                ('descanso_laluz', 25, 'Descanso médico La Luz'),
-                ('descanso_minsa', 25, 'Descanso médico MINSA'),
-            ]
+            defaults = catalog_defaults()
             cursor.executemany(
                 "INSERT INTO credit_costs (option_id, cost, label) VALUES (%s, %s, %s) ON CONFLICT (option_id) DO NOTHING",
                 defaults

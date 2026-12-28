@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/settingsContextValue';
-import { useCreditCosts } from '../hooks/useCredits';
+import { formatCreditCost, useCreditCosts } from '../hooks/useCredits';
 import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import { ERRORES_CONSULTA, mensajeDeError } from '../utils/mensajes';
@@ -28,7 +28,6 @@ const OPCIONES = [
         icon: 'person_search',
         color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/venezolanos/nombres',
-        cost: 10,
         campos: ['nombres', 'apellido1', 'apellido2'],
         helpDesc: 'Busca personas en Venezuela por nombres y apellidos.',
         helpDetails: ['Nombres y dos apellidos', 'Muestra las primeras 5 coincidencias', 'Listado completo descargable (.txt)'],
@@ -40,7 +39,6 @@ const OPCIONES = [
         icon: 'badge',
         color: 'bg-slate-800 dark:bg-slate-700',
         endpoint: '/api/venezolanos/cedula',
-        cost: 15,
         campos: ['cedula'],
         helpDesc: 'Consulta los datos de una cédula venezolana: información, foto, huella y firma.',
         helpDetails: ['Datos personales y del documento', 'Foto, huella y firma', 'Descarga de las imágenes'],
@@ -85,7 +83,7 @@ export default function Venezolanos() {
     const enviandoRef = useRef(false);
 
     const opciones = useMemo(
-        () => OPCIONES.map((option) => ({ ...option, credits: getCost(option.id, option.cost) })),
+        () => OPCIONES.map((option) => ({ ...option, credits: getCost(option.id, 1) })),
         [getCost],
     );
 
@@ -342,7 +340,7 @@ export default function Venezolanos() {
                                 event.stopPropagation();
                                 setHelpModal({ isOpen: true, title: opt.title, description: opt.helpDesc, details: opt.helpDetails });
                             }}
-                            creditsLabel={`${option.credits} créditos`}
+                            creditsLabel={formatCreditCost(option.credits)}
                             actionLabel={option.id === 'cedula_venezolana' ? 'Consultar' : 'Buscar'}
                         />
                     ))}
