@@ -55,11 +55,11 @@ function doGet(e) {
 /** POST: envía un lote de promociones. */
 function doPost(e) {
   try {
-    var fallo = verificarPeticion_(e);
+    var cuerpo = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var fallo = verificarPeticion_(cuerpo);
     if (fallo) {
       return json_({ ok: false, clase: 'auth', mensaje: fallo });
     }
-    var cuerpo = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var correos = cuerpo.correos || (cuerpo.to ? [cuerpo] : []);
     if (!correos.length) {
       return json_({ ok: false, clase: 'config', mensaje: 'No vino ningún correo.' });
@@ -136,15 +136,21 @@ function destinatarioValido_(to) {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(texto);
 }
 
-/** Verifica token, timestamp y firma. Devuelve null si pasa, o el motivo. */
-function verificarPeticion_(e) {
+/**
+ * Verifica token, timestamp y firma. Devuelve null si pasa, o el motivo.
+ *
+ * Apps Script NO expone las cabeceras HTTP en `doPost(e)`: `e` solo trae
+ * `postData`, `parameter` y `pathInfo`. Por eso la autenticación viaja en el
+ * CUERPO JSON, en `auth: {token, ts, sign}`, y no en cabeceras.
+ */
+function verificarPeticion_(cuerpo) {
   var token = PropertiesService.getScriptProperties().getProperty(PROP_TOKEN);
   if (!token) return 'Falta SHARED_TOKEN en las propiedades del script.';
-  var h = (e && e.headers) || {};
-  var recibido = h['X-Infodni-Token'] || h['x-infodni-token'] || '';
-  var ts = h['X-Infodni-Ts'] || h['x-infodni-ts'] || '';
-  var firma = h['X-Infodni-Sign'] || h['x-infodni-sign'] || '';
-  if (!recibido || !ts || !firma) return 'Cabeceras de autenticación incompletas.';
+  var auth = (cuerpo && cuerpo.auth) || {};
+  var recibido = String(auth.token || '');
+  var ts = String(auth.ts || '');
+  var firma = String(auth.sign || '');
+  if (!recibido || !ts || !firma) return 'Faltan datos de autenticación.';
   if (!iguales_(recibido, token)) return 'Token inválido.';
   var ahora = Math.floor(Date.now() / 1000);
   var tsNum = parseInt(ts, 10);

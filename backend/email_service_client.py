@@ -61,14 +61,18 @@ def _firma(token: str, ts: str) -> str:
     ).hexdigest()
 
 
-def _cabeceras_firmadas() -> dict[str, str]:
+def _auth_firmada() -> dict[str, str]:
+    """Bloque de autenticación que viaja DENTRO del cuerpo JSON.
+
+    Apps Script no expone las cabeceras HTTP en doPost(e) (solo postData,
+    parameter y pathInfo), así que la firma va en `auth: {token, ts, sign}`.
+    """
     token = _token()
     ts = str(int(time.time()))
     return {
-        "X-Infodni-Token": token,
-        "X-Infodni-Ts": ts,
-        "X-Infodni-Sign": _firma(token, ts),
-        "Content-Type": "application/json",
+        "token": token,
+        "ts": ts,
+        "sign": _firma(token, ts),
     }
 
 
@@ -105,6 +109,7 @@ def enviar(destinatario: str, asunto: str, html: str,
     if not base:
         raise RuntimeError("EMAIL_SERVICE_URL no configurado")
     cuerpo = {
+        "auth": _auth_firmada(),
         "correos": [{
             "to": destinatario,
             "subject": asunto,
@@ -114,8 +119,7 @@ def enviar(destinatario: str, asunto: str, html: str,
     }
     try:
         res = requests.post(
-            base, json=cuerpo, headers=_cabeceras_firmadas(),
-            timeout=TIMEOUT_SEGUNDOS, allow_redirects=True,
+            base, json=cuerpo, timeout=TIMEOUT_SEGUNDOS, allow_redirects=True,
         )
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"Servicio de promociones inaccesible: {exc}") from exc
