@@ -10,11 +10,14 @@ export const TEST_ENCRYPTION_KEY = 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=
 export const TEST_DATABASE_URL = 'postgresql://wa_test:wa_test@127.0.0.1:5432/wa_alerts_test';
 export const TEST_ADMIN_PHONE = '+51 999 888 777';
 export const TEST_ADMIN_DIGITS = '51999888777';
+export const TEST_SENDER_PHONE = '+63 917 555 0101';
+export const TEST_SENDER_DIGITS = '639175550101';
 
 export function testEnv(overrides = {}) {
   return {
     NODE_ENV: 'test',
     ADMIN_PHONE: TEST_ADMIN_PHONE,
+    SENDER_PHONE: TEST_SENDER_PHONE,
     ALERTS_TOKEN: TEST_TOKEN,
     SESSION_ENCRYPTION_KEY: TEST_ENCRYPTION_KEY,
     DATABASE_URL: TEST_DATABASE_URL,

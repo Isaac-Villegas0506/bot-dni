@@ -197,7 +197,7 @@ class Database:
             CREATE TABLE IF NOT EXISTS search_history (
                 id SERIAL PRIMARY KEY,
                 user_id INT NULL,
-                search_term VARCHAR(255) NOT NULL,
+                search_term VARCHAR(500) NOT NULL,
                 search_type VARCHAR(20) NOT NULL,
                 ip_address VARCHAR(45),
                 device VARCHAR(100),
@@ -245,6 +245,20 @@ class Database:
                     )
             except Exception as e:
                 print(f"Error ampliando search_history.search_type: {e}")
+            try:
+                cursor.execute("""
+                    SELECT character_maximum_length
+                      FROM information_schema.columns
+                     WHERE table_name = 'search_history'
+                       AND column_name = 'search_term'
+                """)
+                col = cursor.fetchone()
+                if col and col[0] is not None and int(col[0]) < 500:
+                    cursor.execute(
+                        "ALTER TABLE search_history ALTER COLUMN search_term TYPE VARCHAR(500)"
+                    )
+            except Exception as e:
+                print(f"Error ampliando search_history.search_term: {e}")
 
             cursor.execute("""
                 ALTER TABLE search_history
@@ -993,6 +1007,158 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_alert_outbox_pending
                     ON alert_outbox (status, next_attempt_at)
             """)
+            cursor.execute(
+                "ALTER TABLE alert_outbox ADD COLUMN IF NOT EXISTS occurred_at TIMESTAMPTZ"
+            )
+
+            # ── Historial detallado (3.5) ─────────────────────────────────
+            # Se conserva la respuesta real del proveedor y los metadatos de
+            # ejecución. Los campos se añaden de forma aditiva.
+            cursor.execute("""
+                ALTER TABLE search_history
+                    ADD COLUMN IF NOT EXISTS result JSONB,
+                    ADD COLUMN IF NOT EXISTS response_raw TEXT,
+                    ADD COLUMN IF NOT EXISTS query_payload JSONB,
+                    ADD COLUMN IF NOT EXISTS bot_username VARCHAR(80),
+                    ADD COLUMN IF NOT EXISTS account_label VARCHAR(120),
+                    ADD COLUMN IF NOT EXISTS account_id INTEGER,
+                    ADD COLUMN IF NOT EXISTS free_search_consumed BOOLEAN NOT NULL DEFAULT FALSE,
+                    ADD COLUMN IF NOT EXISTS free_search_kind VARCHAR(24),
+                    ADD COLUMN IF NOT EXISTS free_search_remaining INTEGER,
+                    ADD COLUMN IF NOT EXISTS free_search_limit INTEGER,
+                    ADD COLUMN IF NOT EXISTS geo_country VARCHAR(2),
+                    ADD COLUMN IF NOT EXISTS geo_proxy BOOLEAN,
+                    ADD COLUMN IF NOT EXISTS geo_hosting BOOLEAN,
+                    ADD COLUMN IF NOT EXISTS geo_provider VARCHAR(40),
+                    ADD COLUMN IF NOT EXISTS geo_note VARCHAR(200)
+            """)
+            cursor.execute(
+                "ALTER TABLE search_history ALTER COLUMN error_message TYPE TEXT"
+            )
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_search_history_bot
+                    ON search_history (bot_username, created_at DESC)
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_search_history_free
+                    ON search_history (free_search_consumed, created_at DESC)
+            """)
+
+            # ── Bots ↔ cuentas autorizadas ────────────────────────────────
+            # Si un bot no tiene filas aquí se mantiene el comportamiento
+            # histórico (todas las cuentas gratuitas habilitadas). En cuanto el
+            # panel guarda una selección, el backend usa EXCLUSIVAMENTE esas
+            # cuentas para ese bot.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS bot_accounts (
+                    bot_username VARCHAR(80) NOT NULL,
+                    account_id INTEGER NOT NULL REFERENCES telegram_accounts(id) ON DELETE CASCADE,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (bot_username, account_id)
+                )
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_bot_accounts_bot
+                    ON bot_accounts (bot_username)
+            """)
+
+            # ── Búsquedas gratuitas: cuota y reservas ─────────────────────
+            # used = consultas exitosas consumidas. Las reservas en curso viven
+            # en otra tabla y caducan; así una caída del proceso no bloquea al
+            # usuario ni descuenta una búsqueda fallida.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS free_search_usage (
+                    subject_type VARCHAR(24) NOT NULL,
+                    subject_key VARCHAR(120) NOT NULL,
+                    period_key VARCHAR(40) NOT NULL,
+                    used INTEGER NOT NULL DEFAULT 0,
+                    limit_count INTEGER NOT NULL,
+                    window_start TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    window_end TIMESTAMPTZ,
+                    blocked_until TIMESTAMPTZ,
+                    last_success_at TIMESTAMPTZ,
+                    user_id INTEGER,
+                    ip VARCHAR(64),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (subject_type, subject_key, period_key)
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS free_search_reservations (
+                    id BIGSERIAL PRIMARY KEY,
+                    token UUID NOT NULL UNIQUE,
+                    subject_type VARCHAR(24) NOT NULL,
+                    subject_key VARCHAR(120) NOT NULL,
+                    period_key VARCHAR(40) NOT NULL,
+                    user_id INTEGER,
+                    ip VARCHAR(64),
+                    search_type VARCHAR(64),
+                    state VARCHAR(16) NOT NULL DEFAULT 'reserved',
+                    expires_at TIMESTAMPTZ NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    finalized_at TIMESTAMPTZ
+                )
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_free_reservations_subject
+                    ON free_search_reservations
+                    (subject_type, subject_key, period_key, state, expires_at)
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS ip_account_links (
+                    ip VARCHAR(64) NOT NULL,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY (ip, user_id)
+                )
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_ip_account_links_user
+                    ON ip_account_links (user_id, last_seen_at DESC)
+            """)
+
+            # ── Geolocalización de IP (caché + auditoría de bloqueos) ─────
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS ip_geo_cache (
+                    ip VARCHAR(64) PRIMARY KEY,
+                    country_code VARCHAR(2),
+                    country VARCHAR(100),
+                    is_proxy BOOLEAN,
+                    is_hosting BOOLEAN,
+                    connection_type VARCHAR(40),
+                    provider VARCHAR(40),
+                    ok BOOLEAN NOT NULL DEFAULT FALSE,
+                    error VARCHAR(200),
+                    checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    expires_at TIMESTAMPTZ
+                )
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS geo_events (
+                    id BIGSERIAL PRIMARY KEY,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    ip VARCHAR(64) NOT NULL,
+                    user_id INTEGER,
+                    country_code VARCHAR(2),
+                    country VARCHAR(100),
+                    allowed BOOLEAN,
+                    action VARCHAR(32) NOT NULL,
+                    reason VARCHAR(300),
+                    is_proxy BOOLEAN,
+                    is_hosting BOOLEAN,
+                    provider VARCHAR(40),
+                    user_agent VARCHAR(500)
+                )
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_geo_events_time
+                    ON geo_events (created_at DESC)
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_geo_events_ip
+                    ON geo_events (ip, created_at DESC)
+            """)
 
             self.conn.commit()
             cursor.close()
@@ -1621,7 +1787,13 @@ class Database:
     async def log_search(self, user_id, term, type, ip, device=None, browser=None,
                          os=None, user_agent=None, status='completed', provider=None,
                          operation_id=None, error_code=None, error_message=None,
-                         duration_ms=None, attempted=True):
+                         duration_ms=None, attempted=True, result=None,
+                         response_raw=None, query_payload=None, bot_username=None,
+                         account_label=None, account_id=None,
+                         free_search_consumed=False, free_search_kind=None,
+                         free_search_remaining=None, free_search_limit=None,
+                         geo_country=None, geo_proxy=None, geo_hosting=None,
+                         geo_provider=None, geo_note=None):
         """Registra una consulta y devuelve su id (o None si no se guardó).
 
         Un fallo de base de datos ya no se silencia: se anota en stdout para
@@ -1636,19 +1808,34 @@ class Database:
             status = (str(status) if status is not None else 'completed')[:20]
             provider = (str(provider)[:80] if provider else None)
             error_code = (str(error_code)[:64] if error_code else None)
-            error_message = (str(error_message)[:500] if error_message else None)
+            error_message = (str(error_message)[:4000] if error_message else None)
+            if response_raw is not None:
+                response_raw = str(response_raw)[:200_000]
             cursor = self.conn.cursor()
             cursor.execute("""
             INSERT INTO search_history
                 (user_id, search_term, search_type, ip_address, device, browser, os,
                  user_agent, status, provider, operation_id, error_code, error_message,
-                 duration_ms, attempted)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                 duration_ms, attempted, result, response_raw, query_payload,
+                 bot_username, account_label, account_id,
+                 free_search_consumed, free_search_kind, free_search_remaining,
+                 free_search_limit, geo_country, geo_proxy, geo_hosting, geo_provider,
+                 geo_note)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                    %s::jsonb, %s, %s::jsonb, %s, %s, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s)
             ON CONFLICT (operation_id) DO NOTHING
             RETURNING id
             """, (user_id, term, search_type, ip, device, browser, os, user_agent,
                   status, provider, operation_id, error_code, error_message,
-                  int(duration_ms) if duration_ms is not None else None, bool(attempted)))
+                  int(duration_ms) if duration_ms is not None else None, bool(attempted),
+                  json.dumps(result, default=str) if result is not None else None,
+                  response_raw,
+                  json.dumps(query_payload, default=str) if query_payload is not None else None,
+                  bot_username, account_label, account_id,
+                  bool(free_search_consumed), free_search_kind,
+                  free_search_remaining, free_search_limit,
+                  geo_country, geo_proxy, geo_hosting, geo_provider, geo_note))
             row = cursor.fetchone()
             self.conn.commit()
             return row[0] if row else None
@@ -1670,7 +1857,9 @@ class Database:
             if search_type:
                 cursor.execute("""
                 SELECT id, search_term, search_type, ip_address, device, browser, os,
-                       status, provider, operation_id, error_code, error_message, duration_ms,
+                       status, operation_id, error_code, error_message, duration_ms,
+                       free_search_consumed,
+                       free_search_kind, free_search_remaining, free_search_limit,
                        created_at
                 FROM search_history
                 WHERE user_id = %s AND search_type = %s
@@ -1679,7 +1868,9 @@ class Database:
             else:
                 cursor.execute("""
                 SELECT id, search_term, search_type, ip_address, device, browser, os,
-                       status, provider, operation_id, error_code, error_message, duration_ms,
+                       status, operation_id, error_code, error_message, duration_ms,
+                       free_search_consumed,
+                       free_search_kind, free_search_remaining, free_search_limit,
                        created_at
                 FROM search_history
                 WHERE user_id = %s
@@ -1720,7 +1911,9 @@ class Database:
             total = int(cursor.fetchone()["total"] or 0)
             cursor.execute(f"""
                 SELECT id, search_term, search_type, ip_address, device, browser, os,
-                       status, provider, operation_id, error_code, error_message, duration_ms,
+                       status, operation_id, error_code, error_message, duration_ms,
+                       free_search_consumed,
+                       free_search_kind, free_search_remaining, free_search_limit,
                        created_at
                 FROM search_history
                 WHERE {where}
@@ -2586,6 +2779,11 @@ class Database:
                 SELECT sh.id, sh.user_id, sh.search_term, sh.search_type, sh.ip_address,
                        sh.device, sh.browser, sh.os, sh.status, sh.provider, sh.operation_id,
                        sh.error_code, sh.error_message, sh.duration_ms, sh.attempted, sh.created_at,
+                       sh.result, sh.response_raw, sh.query_payload, sh.bot_username,
+                       sh.account_label, sh.account_id, sh.free_search_consumed,
+                       sh.free_search_kind, sh.free_search_remaining, sh.free_search_limit,
+                       sh.geo_country, sh.geo_proxy, sh.geo_hosting, sh.geo_provider,
+                       sh.geo_note,
                        u.email as user_email, u.full_name as user_name
                 FROM search_history sh
                 LEFT JOIN users u ON sh.user_id = u.id
@@ -3149,8 +3347,16 @@ class Database:
         finally:
             cursor.close()
 
-    async def guardar_totp(self, user_id, secret_cifrado, activo=False):
-        """Guarda (o reemplaza) el secreto TOTP cifrado de un administrador."""
+    async def guardar_totp(self, user_id, secret_cifrado, activo=False, reset_state=True):
+        """Guarda (o reemplaza) el secreto TOTP cifrado de un administrador.
+
+        Al generar un secreto nuevo se reinician el último paso aceptado y los
+        intentos fallidos. Sin esto, un administrador que desactivaba y volvía
+        a configurar el OTP en el mismo periodo de 30 s podía recibir «código
+        ya utilizado» porque el `ultimo_paso` del secreto anterior seguía
+        guardado. La activación llama con ``reset_state=False`` para conservar
+        el paso que se acaba de validar.
+        """
         await self._ensure_connection()
         cursor = self.conn.cursor()
         try:
@@ -3161,9 +3367,13 @@ class Database:
                 ON CONFLICT (user_id) DO UPDATE
                     SET secret_cifrado = EXCLUDED.secret_cifrado,
                         activo = EXCLUDED.activo,
-                        activado_at = CASE WHEN EXCLUDED.activo THEN NOW() ELSE NULL END
+                        activado_at = CASE WHEN EXCLUDED.activo THEN NOW() ELSE NULL END,
+                        ultimo_paso = CASE WHEN %s THEN NULL ELSE admin_totp.ultimo_paso END,
+                        intentos_fallidos = CASE WHEN %s THEN 0 ELSE admin_totp.intentos_fallidos END,
+                        bloqueado_hasta = CASE WHEN %s THEN NULL ELSE admin_totp.bloqueado_hasta END
                 """,
-                (int(user_id), secret_cifrado, bool(activo), bool(activo)),
+                (int(user_id), secret_cifrado, bool(activo), bool(activo),
+                 bool(reset_state), bool(reset_state), bool(reset_state)),
             )
             self.conn.commit()
             return True
@@ -5002,7 +5212,7 @@ class Database:
             return 0
 
     # ── Outbox de alertas WhatsApp ───────────────────────────────────────
-    async def enqueue_alert(self, event_type, payload, event_id=None):
+    async def enqueue_alert(self, event_type, payload, event_id=None, occurred_at=None):
         import uuid as _uuid
         event_id = str(event_id or _uuid.uuid4())
         await self._ensure_connection()
@@ -5010,12 +5220,13 @@ class Database:
             cursor = self.conn.cursor()
             cursor.execute(
                 """
-                INSERT INTO alert_outbox (event_id, event_type, payload, status)
-                VALUES (%s, %s, %s::jsonb, 'pending')
+                  INSERT INTO alert_outbox (event_id, event_type, payload, status, occurred_at)
+                  VALUES (%s, %s, %s::jsonb, 'pending', %s::timestamptz)
                 ON CONFLICT (event_id) DO NOTHING
                 RETURNING id
                 """,
-                (event_id, event_type, json.dumps(payload or {}, default=str)),
+                  (event_id, event_type, json.dumps(payload or {}, default=str),
+                   occurred_at),
             )
             row = cursor.fetchone()
             self.conn.commit()
@@ -5055,7 +5266,7 @@ class Database:
                     UPDATE alert_outbox
                        SET status = 'sending', attempts = attempts + 1, claimed_at = NOW()
                      WHERE id = ANY(%s)
-                    RETURNING id, event_id, event_type, payload, attempts, last_error, created_at
+                    RETURNING id, event_id, event_type, payload, attempts, last_error, created_at, occurred_at
                     """,
                     (ids,),
                 )
@@ -5816,3 +6027,555 @@ class Database:
         except Exception as e:
             print(f"Error auto_ban_test_dni: {e}")
             return {"ok": False, "error": "No se pudo aplicar el baneo automático", "status": 500}
+
+    # ═══════════════════════════════════════════════════════════════════════
+    # BOTS ↔ CUENTAS AUTORIZADAS
+    # ═══════════════════════════════════════════════════════════════════════
+
+    async def get_all_bot_accounts(self):
+        """{username_normalizado_sin_@: [account_id, ...]}"""
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute("SELECT bot_username, account_id FROM bot_accounts ORDER BY bot_username, account_id")
+            filas = cursor.fetchall()
+            cursor.close()
+            salida: dict[str, list[int]] = {}
+            for f in filas:
+                salida.setdefault(self._nombre_bot(f["bot_username"]).lower(), []).append(int(f["account_id"]))
+            return salida
+        except Exception as e:
+            print(f"Error get_all_bot_accounts: {e}")
+            return {}
+
+    async def get_bot_account_ids(self, username):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "SELECT account_id FROM bot_accounts WHERE lower(bot_username) = lower(%s) ORDER BY account_id",
+                (self._nombre_bot(username),),
+            )
+            ids = [int(r[0]) for r in cursor.fetchall()]
+            cursor.close()
+            return ids
+        except Exception:
+            return []
+
+    async def set_bot_accounts(self, username, account_ids):
+        """Reemplaza la selección de cuentas de un bot (transaccional).
+
+        La selección debe contener al menos una cuenta existente. Antes una
+        lista vacía (o con IDs inexistentes) se guardaba como «sin filas» y el
+        pool caía a usar TODAS las cuentas, justo lo contrario de lo pedido.
+        Las llamadas nuevas exigen una selección explícita; los bots antiguos
+        sin filas mantienen el comportamiento histórico hasta que se editen.
+        """
+        await self._ensure_connection()
+        cursor = None
+        try:
+            clean = []
+            for v in account_ids or []:
+                try:
+                    clean.append(int(v))
+                except (TypeError, ValueError):
+                    continue
+            clean = sorted(set(clean))
+            if not clean:
+                return False
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "SELECT id FROM telegram_accounts WHERE id = ANY(%s)", (clean,)
+            )
+            existentes = {int(r[0]) for r in cursor.fetchall()}
+            if existentes != set(clean):
+                self.conn.rollback()
+                return False
+            cursor.execute(
+                "DELETE FROM bot_accounts WHERE lower(bot_username) = lower(%s)",
+                (self._nombre_bot(username),),
+            )
+            cursor.execute(
+                "INSERT INTO bot_accounts (bot_username, account_id) "
+                "SELECT %s, id FROM telegram_accounts WHERE id = ANY(%s) "
+                "ON CONFLICT DO NOTHING",
+                (self._nombre_bot(username), clean),
+            )
+            self.conn.commit()
+            return True
+        except Exception as e:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            print(f"Error set_bot_accounts: {e}")
+            return False
+        finally:
+            if cursor:
+                cursor.close()
+
+    async def get_active_bots(self):
+        """Bots no desactivados, con su tipo."""
+        filas = await self.get_all_bots()
+        return [b for b in filas if str(b.get("status") or "").lower() != "disabled"]
+
+    async def get_bots_with_only_account(self, account_id):
+        """Bots activos cuya única cuenta autorizada es `account_id`.
+
+        Se usa para impedir que borrar una cuenta deje al bot sin ninguna fila
+        en `bot_accounts` (lo que haría que el pool volviera a «todas»).
+        """
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                """
+                SELECT ba.bot_username
+                  FROM bot_accounts ba
+                  JOIN bots b
+                    ON lower(b.username) = lower(ba.bot_username)
+                  AND b.status <> 'disabled'
+                 WHERE ba.bot_username IN (
+                       SELECT bot_username FROM bot_accounts
+                        WHERE account_id = %s
+                 )
+                 GROUP BY ba.bot_username
+                HAVING COUNT(*) = 1
+                   AND MAX(ba.account_id::int) = %s
+                """,
+                (int(account_id), int(account_id)),
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            return [f["bot_username"] for f in filas]
+        except Exception as e:
+            print(f"Error get_bots_with_only_account: {e}")
+            return []
+
+    # ═══════════════════════════════════════════════════════════════════════
+    # BÚSQUEDAS GRATUITAS — cuota atómica
+    # ═══════════════════════════════════════════════════════════════════════
+
+    async def reserve_free_quota(self, subjects, *, token, user_id=None, ip=None,
+                                 search_type=None, now=None):
+        """Reserva una consulta gratuita para uno o varios sujetos.
+
+        Cada sujeto es {subject_type, subject_key, period_key, limit_count,
+        window_end, kind}. Los sujetos de un usuario registrado son su cuenta y
+        la IP (ambos deben tener cupo). Devuelve {ok, reason, remaining, limit,
+        next_available_at, subjects}.
+        """
+        from datetime import timezone as _tz
+        now = now or datetime.now(_tz.utc)
+        async with self._admin_tx_lock:
+            await self._ensure_connection()
+            anterior = self.conn.autocommit
+            cursor = None
+            try:
+                self.conn.autocommit = False
+                cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+                # Limpieza oportunista de reservas viejas.
+                cursor.execute(
+                    "DELETE FROM free_search_reservations "
+                    "WHERE (state <> 'reserved' AND finalized_at < NOW() - INTERVAL '7 days') "
+                    "   OR (state = 'reserved' AND expires_at < NOW() - INTERVAL '1 day')"
+                )
+                estados = []
+                for s in subjects:
+                    st, sk, pk = s["subject_type"], s["subject_key"], s["period_key"]
+                    limit = int(s["limit_count"])
+                    window_end = s.get("window_end")
+                    reset = False
+                    # `ON CONFLICT DO NOTHING` + SELECT FOR UPDATE elimina la
+                    # carrera cuando dos instancias intentan crear la misma
+                    # fila a la vez (antes una recibía error de clave única y
+                    # la otra continuaba). La fila queda bloqueada hasta el
+                    # COMMIT, así que las reservas se serializan por sujeto.
+                    cursor.execute(
+                        "INSERT INTO free_search_usage "
+                        "(subject_type, subject_key, period_key, used, limit_count, "
+                        " window_start, window_end, user_id, ip) "
+                        "VALUES (%s,%s,%s,0,%s,%s,%s,%s,%s) "
+                        "ON CONFLICT (subject_type, subject_key, period_key) DO NOTHING",
+                        (st, sk, pk, limit, now, window_end, user_id, ip),
+                    )
+                    cursor.execute(
+                        "SELECT * FROM free_search_usage "
+                        "WHERE subject_type=%s AND subject_key=%s AND period_key=%s FOR UPDATE",
+                        (st, sk, pk),
+                    )
+                    row = cursor.fetchone()
+                    if st in ("anonymous", "anon_ip"):
+                        if row.get("window_end") and row["window_end"] <= now:
+                            reset = True
+                    else:
+                        if row.get("blocked_until") and row["blocked_until"] <= now:
+                            reset = True
+                    if reset:
+                        cursor.execute(
+                            "UPDATE free_search_usage SET used=0, blocked_until=NULL, "
+                            "window_start=%s, window_end=%s, updated_at=NOW() "
+                            "WHERE subject_type=%s AND subject_key=%s AND period_key=%s RETURNING *",
+                            (now, window_end, st, sk, pk),
+                        )
+                        row = cursor.fetchone()
+                    cursor.execute(
+                        "SELECT COUNT(*) AS n FROM free_search_reservations "
+                        "WHERE subject_type=%s AND subject_key=%s AND period_key=%s "
+                        "AND state='reserved' AND expires_at > %s",
+                        (st, sk, pk, now),
+                    )
+                    activas = int((cursor.fetchone() or {}).get("n") or 0)
+                    usadas = int(row.get("used") or 0)
+                    restantes = max(0, limit - usadas - activas)
+                    next_at = None
+                    if usadas >= limit:
+                        next_at = row.get("window_end") if st in ("anonymous", "anon_ip") else row.get("blocked_until")
+                        if next_at is None and st not in ("anonymous", "anon_ip"):
+                            next_at = now + timedelta(hours=float(s.get("window_hours") or 5.0))
+                    elif usadas + activas >= limit:
+                        next_at = now + timedelta(seconds=15)
+                    estados.append({
+                        "subject_type": st, "subject_key": sk, "period_key": pk,
+                        "used": usadas, "active": activas, "limit": limit,
+                        "remaining": restantes, "next_available_at": next_at,
+                        "kind": s.get("kind"),
+                    })
+                # Todos los sujetos deben tener cupo; si alguno está lleno, no
+                # se reserva ninguno (rollback total).
+                bloqueado = [e for e in estados if e["used"] + e["active"] >= e["limit"]]
+                if bloqueado:
+                    self.conn.rollback()
+                    remaining = min(e["remaining"] for e in estados)
+                    next_candidates = [e["next_available_at"] for e in estados if e["next_available_at"]]
+                    next_at = max(next_candidates) if next_candidates else None
+                    in_flight = all(e["active"] > 0 and e["used"] < e["limit"] for e in bloqueado)
+                    return {
+                        "ok": False,
+                        "reason": "in_flight" if in_flight else "quota_exhausted",
+                        "remaining": remaining,
+                        "limit": min(e["limit"] for e in estados),
+                        "next_available_at": next_at,
+                        "subjects": estados,
+                        "kind": subjects[0].get("kind") if subjects else None,
+                    }
+                import uuid as _uuid
+                tokens = []
+                for e in estados:
+                    # Una fila por sujeto, cada una con su propio token (la
+                    # columna token es UNIQUE). El middleware finaliza todas.
+                    tok = str(_uuid.uuid4())
+                    tokens.append(tok)
+                    cursor.execute(
+                        "INSERT INTO free_search_reservations "
+                        "(token, subject_type, subject_key, period_key, user_id, ip, "
+                        " search_type, expires_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (tok, e["subject_type"], e["subject_key"], e["period_key"],
+                         user_id, ip, (search_type or "")[:64], now + timedelta(minutes=10)),
+                    )
+                self.conn.commit()
+                return {
+                    "ok": True, "token": str(token), "tokens": tokens,
+                    "remaining": min(e["remaining"] for e in estados),
+                    "limit": min(e["limit"] for e in estados),
+                    "next_available_at": None,
+                    "subjects": estados,
+                    "kind": subjects[0].get("kind") if subjects else None,
+                }
+            except Exception as e:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                print(f"Error reserve_free_quota: {e}")
+                return {"ok": False, "reason": "error", "error": "No se pudo verificar la cuota gratuita.",
+                        "remaining": 0, "limit": 0, "next_available_at": None}
+            finally:
+                if cursor:
+                    cursor.close()
+                try:
+                    self.conn.autocommit = anterior
+                except Exception:
+                    pass
+
+    async def finalize_free_quota(self, token, *, now=None, consume=True,
+                                  window_hours=5.0):
+        """Confirma (consume=True) o libera las reservas de una búsqueda gratuita.
+
+        `token` puede ser un token o una lista (los sujetos de un usuario
+        registrado son su cuenta y la IP). Devuelve el cupo mínimo restante y
+        la próxima disponibilidad más lejana.
+
+        La operación es atómica para TODOS los sujetos: si falta una reserva o
+        una fila de uso, no se consume ni libera ninguna a medias. Antes, con
+        una cuenta registrada (dos sujetos), una finalización parcial podía
+        descontar solo uno de los dos cupos.
+        """
+        from datetime import timezone as _tz
+        now = now or datetime.now(_tz.utc)
+        tokens = [str(x) for x in (token if isinstance(token, (list, tuple, set)) else [token]) if x]
+        if not tokens:
+            return {"ok": False, "error": "sin_reservas"}
+        async with self._admin_tx_lock:
+            await self._ensure_connection()
+            anterior = self.conn.autocommit
+            cursor = None
+            try:
+                self.conn.autocommit = False
+                cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+                reservas = []
+                errores = []
+                for tok in tokens:
+                    cursor.execute(
+                        "SELECT * FROM free_search_reservations WHERE token=%s FOR UPDATE",
+                        (tok,),
+                    )
+                    reserva = cursor.fetchone()
+                    if not reserva:
+                        errores.append(tok)
+                    else:
+                        reservas.append(reserva)
+                if errores or len(reservas) != len(tokens):
+                    self.conn.rollback()
+                    return {
+                        "ok": False, "found": len(reservas),
+                        "consumed": False, "released": False,
+                        "error": "reserva_no_encontrada", "errores": errores,
+                        "remaining": None, "next_available_at": None,
+                    }
+
+                if not consume:
+                    for reserva in reservas:
+                        if reserva["state"] == "reserved":
+                            cursor.execute(
+                                "UPDATE free_search_reservations SET state='released', "
+                                "finalized_at=NOW() WHERE id=%s", (reserva["id"],),
+                            )
+                    self.conn.commit()
+                    return {
+                        "ok": True, "found": len(reservas),
+                        "consumed": False, "released": True,
+                        "remaining": None, "next_available_at": None,
+                        "tokens": tokens, "errores": [],
+                    }
+
+                min_restantes = None
+                max_next = None
+                for reserva in reservas:
+                    if reserva["state"] not in ("consumed", "reserved"):
+                        self.conn.rollback()
+                        return {
+                            "ok": False, "found": len(reservas),
+                            "consumed": False, "released": False,
+                            "error": "reserva_no_disponible",
+                            "remaining": None, "next_available_at": None,
+                        }
+                    cursor.execute(
+                        "SELECT * FROM free_search_usage WHERE subject_type=%s AND subject_key=%s "
+                        "AND period_key=%s FOR UPDATE",
+                        (reserva["subject_type"], reserva["subject_key"], reserva["period_key"]),
+                    )
+                    uso = cursor.fetchone()
+                    if not uso:
+                        self.conn.rollback()
+                        return {
+                            "ok": False, "found": len(reservas),
+                            "consumed": False, "released": False,
+                            "error": "uso_no_encontrado",
+                            "remaining": None, "next_available_at": None,
+                        }
+                    usadas = int(uso.get("used") or 0)
+                    limit = int(uso.get("limit_count") or 0)
+                    blocked = None
+                    if reserva["state"] == "reserved":
+                        if usadas < limit:
+                            usadas += 1
+                            if (uso["subject_type"] not in ("anonymous", "anon_ip")
+                                    and usadas >= limit):
+                                blocked = now + timedelta(hours=float(window_hours or 5.0))
+                            cursor.execute(
+                                "UPDATE free_search_usage SET used=%s, last_success_at=%s, "
+                                "blocked_until=COALESCE(%s, blocked_until), "
+                                "window_end=COALESCE(%s, window_end), updated_at=NOW() "
+                                "WHERE subject_type=%s AND subject_key=%s AND period_key=%s",
+                                (usadas, now, blocked, blocked, reserva["subject_type"],
+                                 reserva["subject_key"], reserva["period_key"]),
+                            )
+                        cursor.execute(
+                            "UPDATE free_search_reservations SET state='consumed', "
+                            "finalized_at=NOW() WHERE id=%s", (reserva["id"],),
+                        )
+                    restantes = max(0, limit - usadas)
+                    min_restantes = (restantes if min_restantes is None
+                                     else min(min_restantes, restantes))
+                    if usadas >= limit:
+                        next_at = (uso.get("window_end")
+                                   if uso["subject_type"] in ("anonymous", "anon_ip")
+                                   else blocked or uso.get("blocked_until"))
+                        if next_at:
+                            max_next = next_at if max_next is None else max(max_next, next_at)
+                self.conn.commit()
+                return {
+                    "ok": True, "found": len(reservas),
+                    "consumed": True,
+                    "released": False,
+                    "remaining": min_restantes,
+                    "next_available_at": max_next,
+                    "tokens": tokens, "errores": [],
+                }
+            except Exception as e:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                print(f"Error finalize_free_quota: {e}")
+                return {"ok": False, "error": "No se pudo confirmar la cuota gratuita."}
+            finally:
+                if cursor:
+                    cursor.close()
+                try:
+                    self.conn.autocommit = anterior
+                except Exception:
+                    pass
+
+    async def get_free_quota_rows(self, subjects):
+        """Lee (sin reservar) el estado de los sujetos para /free-search/status."""
+        await self._ensure_connection()
+        salida = []
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            for s in subjects:
+                cursor.execute(
+                    "SELECT * FROM free_search_usage WHERE subject_type=%s "
+                    "AND subject_key=%s AND period_key=%s",
+                    (s["subject_type"], s["subject_key"], s["period_key"]),
+                )
+                row = cursor.fetchone()
+                salida.append({"subject": s, "row": row})
+            cursor.close()
+        except Exception as e:
+            print(f"Error get_free_quota_rows: {e}")
+            return None
+        return salida
+
+    async def count_active_free_reservations(self, subject_type, subject_key, period_key, now):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "SELECT COUNT(*) FROM free_search_reservations WHERE subject_type=%s "
+                "AND subject_key=%s AND period_key=%s AND state='reserved' AND expires_at > %s",
+                (subject_type, subject_key, period_key, now),
+            )
+            n = int(cursor.fetchone()[0] or 0)
+            cursor.close()
+            return n
+        except Exception:
+            return 0
+
+    async def record_ip_account_link(self, ip, user_id):
+        if not ip or not user_id:
+            return False
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "INSERT INTO ip_account_links (ip, user_id, first_seen_at, last_seen_at) "
+                "VALUES (%s,%s,NOW(),NOW()) ON CONFLICT (ip, user_id) DO UPDATE "
+                "SET last_seen_at=NOW()",
+                (str(ip)[:64], int(user_id)),
+            )
+            self.conn.commit()
+            cursor.close()
+            return True
+        except Exception:
+            return False
+
+    # ═══════════════════════════════════════════════════════════════════════
+    # GEOLOCALIZACIÓN DE IP
+    # ═══════════════════════════════════════════════════════════════════════
+
+    async def get_geo_cache(self, ip):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute("SELECT * FROM ip_geo_cache WHERE ip=%s", (str(ip)[:64],))
+            row = cursor.fetchone()
+            cursor.close()
+            return row
+        except Exception:
+            return None
+
+    async def save_geo_cache(self, ip, *, country_code=None, country=None,
+                             is_proxy=None, is_hosting=None, connection_type=None,
+                             provider=None, ok=False, error=None, expires_at=None):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO ip_geo_cache
+                    (ip, country_code, country, is_proxy, is_hosting, connection_type,
+                     provider, ok, error, checked_at, expires_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW(),%s)
+                ON CONFLICT (ip) DO UPDATE SET
+                    country_code=EXCLUDED.country_code, country=EXCLUDED.country,
+                    is_proxy=EXCLUDED.is_proxy, is_hosting=EXCLUDED.is_hosting,
+                    connection_type=EXCLUDED.connection_type, provider=EXCLUDED.provider,
+                    ok=EXCLUDED.ok, error=EXCLUDED.error, checked_at=NOW(),
+                    expires_at=EXCLUDED.expires_at
+                """,
+                (str(ip)[:64], country_code, country, is_proxy, is_hosting,
+                 connection_type, provider, bool(ok), (str(error)[:200] if error else None),
+                 expires_at),
+            )
+            self.conn.commit()
+            cursor.close()
+            return True
+        except Exception as e:
+            print(f"Error save_geo_cache: {e}")
+            return False
+
+    async def insert_geo_event(self, *, ip, action, allowed, reason=None,
+                               country_code=None, country=None, user_id=None,
+                               is_proxy=None, is_hosting=None, provider=None,
+                               user_agent=None):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO geo_events
+                    (ip, user_id, country_code, country, allowed, action, reason,
+                     is_proxy, is_hosting, provider, user_agent)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                """,
+                (str(ip)[:64], user_id, country_code, country, bool(allowed), action,
+                 (str(reason)[:300] if reason else None), is_proxy, is_hosting,
+                 provider, (str(user_agent)[:500] if user_agent else None)),
+            )
+            self.conn.commit()
+            cursor.close()
+            return True
+        except Exception as e:
+            print(f"Error insert_geo_event: {e}")
+            return False
+
+    async def update_search_history_free(self, history_id, *, consumed,
+                                         remaining=None, limit=None, kind=None):
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "UPDATE search_history SET free_search_consumed=%s, "
+                "free_search_remaining=COALESCE(%s, free_search_remaining), "
+                "free_search_limit=COALESCE(%s, free_search_limit), "
+                "free_search_kind=COALESCE(%s, free_search_kind) WHERE id=%s",
+                (bool(consumed), remaining, limit, kind, int(history_id)),
+            )
+            self.conn.commit()
+            cursor.close()
+            return True
+        except Exception as e:
+            print(f"Error update_search_history_free: {e}")
+            return False

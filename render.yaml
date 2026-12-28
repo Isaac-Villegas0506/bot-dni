@@ -41,6 +41,17 @@ services:
       # ── Seguridad ──
       - key: SECRET_KEY
         sync: false
+      # Cifrado del secreto TOTP y de las credenciales de Telegram. Sin estas
+      # claves el alta de OTP responde 503 y no se pueden guardar cuentas.
+      - key: OTP_ENCRYPTION_KEY
+        sync: false
+      - key: TELEGRAM_ENCRYPTION_KEY
+        sync: false
+      # Lista blanca de administradores (el primer correo es el propietario).
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: ADMIN_OWNER_EMAIL
+        sync: false
       # El frontend está en Vercel, no en Render. Sin esto, CORS en
       # producción bloquea todas las peticiones de la SPA.
       - key: ALLOWED_ORIGINS
@@ -84,6 +95,32 @@ services:
         value: "10"
       - key: RATE_LIMIT_WRITE_MAX
         value: "60"
+      # ── Búsquedas gratuitas ──
+      - key: FREE_SEARCH_LIMITS_ENABLED
+        value: "true"
+      - key: FREE_ANON_DAILY_LIMIT
+        value: "2"
+      - key: FREE_REGISTERED_LIMIT
+        value: "4"
+      - key: FREE_REGISTERED_WINDOW_HOURS
+        value: "5"
+      # ── Bloqueo geográfico ──
+      - key: GEO_BLOCK_ENABLED
+        value: "true"
+      - key: GEO_BLOCK_PROXY
+        value: "false"
+      # Redes de proxies de confianza para X-Forwarded-For (ver README).
+      - key: TRUSTED_PROXY_IPS
+        sync: false
+      # ── Alertas WhatsApp (microservicio whatsapp-alerts) ──
+      - key: WHATSAPP_ALERTS_URL
+        sync: false
+      - key: WHATSAPP_ALERTS_TOKEN
+        sync: false
+      - key: ALERTS_ENABLED
+        value: "true"
+      - key: ALERT_CONSULTATIONS
+        value: "true"
 
 # ─────────────────────────────────────────────────────────────────────────
 # NOTA: el frontend NO se despliega en Render.

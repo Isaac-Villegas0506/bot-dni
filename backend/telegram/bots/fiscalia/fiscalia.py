@@ -12,6 +12,8 @@ from pathlib import Path
 from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados
 from config.bots import FISCALIA_BOT
+from query_context import set_execution_meta
+from telegram.accounts import account_manager
 
 
 _OPTION_MAP = {
@@ -53,6 +55,11 @@ async def query_fiscalia(
 
     TARGET_BOT = FISCALIA_BOT
     client = clients[0]
+    set_execution_meta(
+        bot_username=TARGET_BOT,
+        account_label=account_manager.label_of(client),
+        account_id=account_manager.id_of(client),
+    )
 
     cmd_prefix, pdf_prefix = _OPTION_MAP[option_type]
     cmd = f"{cmd_prefix} {target}"

@@ -41,6 +41,10 @@ pypdf
 python-dotenv
 pytz
 emoji
+# Zonas horarias IANA en Windows (America/Lima para cuotas y reportes).
+tzdata
+# Generación del QR del alta TOTP (SVG, sin dependencias del sistema).
+qrcode
 
 # Testing
 pytest

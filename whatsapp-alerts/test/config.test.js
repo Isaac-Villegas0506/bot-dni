@@ -1,8 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { loadConfig } from '../src/config.js';
 import { ConfigError } from '../src/errors.js';
-import { TEST_ADMIN_DIGITS, TEST_ADMIN_PHONE, TEST_ENCRYPTION_KEY, TEST_TOKEN, testEnv } from './support/test-helpers.js';
+import {
+  TEST_ADMIN_DIGITS,
+  TEST_ADMIN_PHONE,
+  TEST_ENCRYPTION_KEY,
+  TEST_SENDER_DIGITS,
+  TEST_SENDER_PHONE,
+  TEST_TOKEN,
+  testEnv,
+} from './support/test-helpers.js';
 
 function configError(env) {
   try {
@@ -22,6 +31,8 @@ test('loadConfig accepts a complete environment and normalizes safe values', () 
   assert.equal(config.serviceName, 'whatsapp-alerts');
   assert.equal(config.adminPhone, TEST_ADMIN_DIGITS);
   assert.equal(config.adminJid, `${TEST_ADMIN_DIGITS}@s.whatsapp.net`);
+  assert.equal(config.senderPhone, TEST_SENDER_DIGITS);
+  assert.equal(config.senderJid, `${TEST_SENDER_DIGITS}@s.whatsapp.net`);
   assert.equal(config.alertsToken, TEST_TOKEN);
   assert.equal(config.sessionEncryptionKey, TEST_ENCRYPTION_KEY);
   assert.equal(config.alertsEnabled, false);
@@ -46,13 +57,20 @@ test('loadConfig applies safe defaults for optional variables', () => {
 
 test('all required variables missing are reported together, without values', () => {
   const error = configError({});
-  for (const name of ['ADMIN_PHONE', 'ALERTS_TOKEN', 'SESSION_ENCRYPTION_KEY', 'DATABASE_URL']) {
+  for (const name of ['ALERTS_TOKEN', 'SESSION_ENCRYPTION_KEY', 'DATABASE_URL']) {
     assert.match(error.message, new RegExp(`${name} is required`));
   }
   assert.deepEqual(
     error.problems.map((p) => p.split(' ')[0]).sort(),
-    ['ADMIN_PHONE', 'ALERTS_TOKEN', 'DATABASE_URL', 'SESSION_ENCRYPTION_KEY'],
+    ['ALERTS_TOKEN', 'DATABASE_URL', 'SESSION_ENCRYPTION_KEY'],
   );
+});
+
+test('the deployment sender and recipient are the safe defaults when env vars are omitted', () => {
+  const config = loadConfig(testEnv({ ADMIN_PHONE: undefined, SENDER_PHONE: undefined }));
+  assert.equal(config.adminPhone, '51928669585');
+  assert.equal(config.senderPhone, '639550180340');
+  assert.notEqual(config.adminPhone, config.senderPhone);
 });
 
 test('weak/repetitive/placeholder ALERTS_TOKEN values are rejected without echoing them', () => {
@@ -110,6 +128,40 @@ test('ADMIN_PHONE must be a full international number and is normalized to digit
     assert.match(error.message, /ADMIN_PHONE/);
     assert.ok(!error.message.includes(value));
   }
+});
+
+test('SENDER_PHONE must be a full international number and is normalized to digits', () => {
+  assert.equal(loadConfig(testEnv({ SENDER_PHONE: '+63 917 555 0101' })).senderPhone, '639175550101');
+  assert.equal(loadConfig(testEnv({ SENDER_PHONE: '639175550101' })).senderPhone, '639175550101');
+  for (const value of ['9175550101', '12345', '1234567890123456', 'abc', '+63 917 555 0101 ext 5']) {
+    const error = configError(testEnv({ SENDER_PHONE: value }));
+    assert.match(error.message, /SENDER_PHONE/);
+    assert.ok(!error.message.includes(value));
+  }
+});
+
+test('SENDER_PHONE and ADMIN_PHONE must be different (no self-chat)', () => {
+  const error = configError(testEnv({ SENDER_PHONE: TEST_ADMIN_PHONE }));
+  assert.match(error.message, /ADMIN_PHONE and SENDER_PHONE must be different/);
+  assert.ok(!error.message.includes(TEST_ADMIN_PHONE));
+  assert.ok(!error.message.includes(TEST_ADMIN_DIGITS));
+});
+
+test('.env.example pins the required sender +639550180340 and recipient +51928669585', () => {
+  const text = readFileSync(new URL('../.env.example', import.meta.url), 'utf8');
+  assert.match(text, /^ADMIN_PHONE=\+51928669585$/m);
+  assert.match(text, /^SENDER_PHONE=\+639550180340$/m);
+  assert.match(text, /https:\/\/wa\.me\/639550180340/);
+  const config = loadConfig(
+    testEnv({
+      ADMIN_PHONE: '+51928669585',
+      SENDER_PHONE: '+639550180340',
+    }),
+  );
+  assert.equal(config.adminPhone, '51928669585');
+  assert.equal(config.adminJid, '51928669585@s.whatsapp.net');
+  assert.equal(config.senderPhone, '639550180340');
+  assert.equal(config.senderJid, '639550180340@s.whatsapp.net');
 });
 
 test('DATABASE_URL must be a valid postgres URL and is never echoed', () => {

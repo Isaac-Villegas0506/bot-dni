@@ -259,7 +259,7 @@ export default function TestDniPanel() {
     if (loading && !config) {
         return (
             <div className="flex items-center justify-center gap-2 py-16 text-sm text-slate-400">
-                <span className="material-icons-round animate-spin text-[20px]">progress_activity</span>
+                <span className="material-icons-round animate-spin text-[20px]">sync</span>
                 Cargando protección DNI de prueba…
             </div>
         );

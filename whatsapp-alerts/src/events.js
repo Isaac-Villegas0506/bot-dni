@@ -18,6 +18,7 @@ export const EVENT_CODES = Object.freeze([
   'TEST_DNI_USED',
   'AUTO_BAN',
   'ADMIN_SECURITY_CHANGE',
+  'GEO_BLOCKED',
   'TEST_MESSAGE',
 ]);
 
@@ -36,6 +37,7 @@ export const EVENT_TITLES = Object.freeze({
   TEST_DNI_USED: 'DNI de prueba utilizado',
   AUTO_BAN: 'Baneo automático aplicado',
   ADMIN_SECURITY_CHANGE: 'Cambio de seguridad de administrador',
+  GEO_BLOCKED: 'Acceso bloqueado por ubicación',
   TEST_MESSAGE: 'Mensaje de prueba',
 });
 
@@ -50,6 +52,9 @@ export const EVENT_TITLES = Object.freeze({
  *  - masked_dni: already-masked DNI string such as "72****76"
  *  - search_term: string or integer; must not contain a full 8+ digit DNI;
  *                 redacted + 8+ digit runs masked before storage
+ *  - boolean: JSON true/false (e.g. free_search_consumed)
+ *  - result_fields: array of {label, value} objects returned by the query
+ *                 service (summary fields only; DNI/phone-like digits masked)
  * All fields are optional. null or empty values are stored as absent.
  */
 export const PAYLOAD_FIELDS = Object.freeze({
@@ -63,6 +68,25 @@ export const PAYLOAD_FIELDS = Object.freeze({
   pattern: Object.freeze({ type: 'text', max: 120 }),
   pattern_types: Object.freeze({ type: 'text', max: 200 }),
   query_type: Object.freeze({ type: 'text', max: 60 }),
+  // Friendly label built by the backend (e.g. "Consulta por DNI"). Rendered
+  // instead of the raw code; bot names are scrubbed at render time.
+  query_type_label: Object.freeze({ type: 'text', max: 80 }),
+  // completed | no_results | failed (mapped to friendly Spanish in messages.js)
+  query_status: Object.freeze({ type: 'text', max: 32 }),
+  // Real summary fields returned by the query service, e.g.
+  // [{ label: 'DNI', value: '72****76' }]. Never raw_text or file paths.
+  result_fields: Object.freeze({ type: 'result_fields', maxItems: 25, labelMax: 80, valueMax: 500 }),
+  // Real bot username from the backend. Accepted so the backend contract is
+  // not rejected, but NEVER rendered in a WhatsApp message nor used as a
+  // fallback: the message shows a friendly service label derived from
+  // query_type instead.
+  bot_username: Object.freeze({ type: 'text', max: 80 }),
+  // Friendly Telegram account label (e.g. "Cuenta 1"), shown as "Cuenta".
+  account_label: Object.freeze({ type: 'text', max: 120 }),
+  account_id: Object.freeze({ type: 'integer', min: 0, max: 2_147_483_647 }),
+  free_search_consumed: Object.freeze({ type: 'boolean' }),
+  free_search_remaining: Object.freeze({ type: 'integer', min: 0, max: 1_000_000 }),
+  free_search_limit: Object.freeze({ type: 'integer', min: 0, max: 1_000_000 }),
   operation_id: Object.freeze({ type: 'identifier', max: 100 }),
   service: Object.freeze({ type: 'text', max: 64 }),
   error_code: Object.freeze({ type: 'text', max: 64 }),

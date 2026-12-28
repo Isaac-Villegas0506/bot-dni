@@ -95,7 +95,8 @@ Tablas creadas por el servicio en la misma PostgreSQL (schema `public`):
 | Variable | Obligatoria | Descripción |
 |---|---|---|
 | `NODE_ENV` | sí | `production` en Render. `WA_DRY_RUN` se rechaza en producción. |
-| `ADMIN_PHONE` | sí | Número internacional del administrador (ej. `51999999999`). Único destinatario. |
+| `ADMIN_PHONE` | recomendada | Número internacional del receptor. En este despliegue: `+51928669585`. Único destinatario. Si falta, se usa ese número por defecto. |
+| `SENDER_PHONE` | recomendada | Número internacional de la cuenta emisora que se vincula por QR. En este despliegue: `+639550180340` (`https://wa.me/639550180340`). Debe ser distinto de `ADMIN_PHONE`. Si falta, se usa ese número por defecto. |
 | `ALERTS_TOKEN` | sí | Secreto compartido con FastAPI (mín. 32 caracteres, aleatorio). |
 | `SESSION_ENCRYPTION_KEY` | sí | Clave independiente para cifrar la sesión (mín. 32 caracteres). |
 | `DATABASE_URL` | sí | Conexión PostgreSQL existente (la misma de Supabase). |
@@ -136,16 +137,18 @@ sin cambios de código, pero conviene configurar el filtro antes de operar.
 
 ## Vincular WhatsApp y probar
 
-1. Completa `ADMIN_PHONE` con el número que recibirá las alertas (puede ser el
-   mismo WhatsApp que escanea el QR o uno distinto).
+1. Configura `ADMIN_PHONE=+51928669585` (quien recibe) y
+   `SENDER_PHONE=+639550180340` (quien envía). Deben ser números distintos: el
+   servicio rechaza arrancar si coinciden y bloquea cualquier envío al propio
+   chat del emisor.
 2. Abre en el panel admin **Alertas WhatsApp** (consume `/status` y `/qr` a
    través del backend autenticado) o consulta `/qr` con el token:
 
    ```bash
    curl -H "Authorization: Bearer $ALERTS_TOKEN" https://<servicio>.onrender.com/qr
    ```
-3. Escanea el QR desde WhatsApp del administrador: Ajustes → Dispositivos
-   vinculados → Vincular un dispositivo.
+3. Escanea el QR desde WhatsApp del número emisor (`+639550180340`): Ajustes →
+   Dispositivos vinculados → Vincular un dispositivo.
 4. Espera a que `/health` muestre `connected: true`.
 5. Envía un mensaje de prueba desde el panel (`POST /api/admin/whatsapp/test`) o:
 
@@ -154,8 +157,13 @@ sin cambios de código, pero conviene configurar el filtro antes de operar.
      -H "Authorization: Bearer $ALERTS_TOKEN" -H "Content-Type: application/json" \
      -d '{"event_id":"test-0001","event":"TEST_MESSAGE","payload":{"result":"Prueba de recepción"}}'
    ```
-6. Confirma la recepción en el WhatsApp de `ADMIN_PHONE`. **No se debe afirmar
+6. Confirma la recepción en el WhatsApp de `ADMIN_PHONE` (`+51928669585`). **No se debe afirmar
    que está conectado hasta haber escaneado el QR y recibido el mensaje.**
+
+El estado `/health` expone `sender_is_admin`, `self_send_blocked` y
+`own_phone_masked`. Si el teléfono vinculado no coincide con `SENDER_PHONE`, el
+servicio no envía: la alerta permanece pendiente/reintentable hasta vincular la
+cuenta correcta.
 
 ## Pruebas locales
 

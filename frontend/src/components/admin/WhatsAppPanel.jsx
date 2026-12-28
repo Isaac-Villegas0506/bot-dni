@@ -109,7 +109,7 @@ export default function WhatsAppPanel() {
     if (loading && !estado) {
         return (
             <div className="flex items-center justify-center gap-2 py-16 text-sm text-slate-400">
-                <span className="material-icons-round animate-spin text-[20px]">progress_activity</span>
+                <span className="material-icons-round animate-spin text-[20px]">sync</span>
                 Consultando servicio de WhatsApp…
             </div>
         );
@@ -257,7 +257,7 @@ export default function WhatsAppPanel() {
                     </div>
                 ) : connState === 'connecting' ? (
                     <p className="mt-2 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="material-icons-round animate-spin text-[16px]">progress_activity</span>
+                        <span className="material-icons-round animate-spin text-[16px]">sync</span>
                         Preparando la sesión de WhatsApp… El QR aparecerá aquí en unos segundos.
                     </p>
                 ) : (

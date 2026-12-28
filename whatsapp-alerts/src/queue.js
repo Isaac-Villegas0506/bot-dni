@@ -11,7 +11,7 @@
  * restart. That is inherent to an external, non-transactional messenger; the
  * enqueue-time event_id dedupe and the row lock prevent all other duplicates.
  */
-import { NotConnectedError } from './errors.js';
+import { NotConnectedError, SenderMismatchError } from './errors.js';
 import { sanitizeError, toStoredError } from './sanitize.js';
 
 export const DEFAULT_QUEUE_OPTIONS = Object.freeze({
@@ -259,11 +259,20 @@ export class AlertQueue {
     try {
       result = await this.transport.sendToAdmin(claim.row.message, claim.row);
     } catch (error) {
-      if (error instanceof NotConnectedError || error?.name === 'NotConnectedError') {
+      const notConnected = error instanceof NotConnectedError || error?.name === 'NotConnectedError';
+      const senderMismatch = error instanceof SenderMismatchError || error?.name === 'SenderMismatchError';
+      if (notConnected || senderMismatch) {
         await claim.rollback();
         this.logger?.info(
-          { event: 'alert_send_deferred', event_id: claim.row.eventId, event_type: claim.row.eventType },
-          'WhatsApp disconnected before the alert was sent; row stays pending',
+          {
+            event: 'alert_send_deferred',
+            event_id: claim.row.eventId,
+            event_type: claim.row.eventType,
+            reason: senderMismatch ? error.reason ?? 'sender_mismatch' : 'not_connected',
+          },
+          senderMismatch
+            ? 'Linked WhatsApp session is not the configured sender; row stays pending until the correct sender is linked'
+            : 'WhatsApp disconnected before the alert was sent; row stays pending',
         );
         return false;
       }

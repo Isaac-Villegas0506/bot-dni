@@ -83,11 +83,98 @@ class BotPool:
             for bot in self.orden
         }
         self._ocupados: dict[str, list[float]] = {bot: [] for bot in self.orden}
+        # Tipo de cada bot (dni, nombre, operadora, todas) y cuentas autorizadas.
+        # Sin filas en bot_accounts el bot usa todas las cuentas gratuitas
+        # habilitadas (comportamiento histórico).
+        self._bot_types: dict[str, str] = {bot: "todas" for bot in self.orden}
+        self._bot_accounts: dict[str, set[int]] = {}
         self._lock = asyncio.Lock()
         self._cursor = 0
         self._db = None
         self._db_lock = asyncio.Lock()
         print(f"[POOL] BotPool inicializado con {len(self.orden)} bots: {', '.join(self.orden)}")
+
+    # ── Tipo y cuentas autorizadas ────────────────────────────────────────
+
+    @staticmethod
+    def _clave(nombre: str) -> str:
+        return _normalizar(nombre)
+
+    def set_bot_types(self, tipos: dict[str, str]) -> None:
+        """Asigna el tipo configurado a cada bot del pool."""
+        for bot in self.orden:
+            t = tipos.get(self._clave(bot)) or tipos.get(bot) or "todas"
+            self._bot_types[bot] = str(t or "todas").lower()
+
+    def set_bot_accounts(self, mapping: dict[str, list[int]]) -> None:
+        """Carga/actualiza las cuentas autorizadas por bot (clave sin '@')."""
+        self._bot_accounts = {
+            str(k).lower(): {int(i) for i in (v or [])}
+            for k, v in (mapping or {}).items()
+        }
+
+    def set_accounts_for(self, bot: str, account_ids) -> None:
+        clave = self._clave(bot)
+        ids = {int(i) for i in (account_ids or [])}
+        if ids:
+            self._bot_accounts[clave] = ids
+        else:
+            self._bot_accounts.pop(clave, None)
+
+    def account_ids_for(self, bot: str) -> set[int] | None:
+        """Cuentas autorizadas del bot, o None si no hay restricción explícita."""
+        ids = self._bot_accounts.get(self._clave(bot))
+        return set(ids) if ids else None
+
+    def type_of(self, bot: str) -> str:
+        return self._bot_types.get(bot) or self._bot_types.get(
+            next((b for b in self.orden if self._clave(b) == self._clave(bot)), ""), "todas"
+        )
+
+    def candidates_for(self, kind: str | None) -> List[str]:
+        """Bots del pool aptos para un tipo de consulta.
+
+        Un bot `todas` sirve para cualquier tipo; uno específico solo para el
+        suyo. Los bots de nombre no se usan para DNI ni al revés.
+        """
+        if not kind:
+            return list(self.orden)
+        k = str(kind).lower()
+        aptos = {"todas", k}
+        if k == "dni_gratis":
+            aptos.add("dni")
+        return [b for b in self.orden if self.type_of(b) in aptos]
+
+    def add_bot(self, bot_name: str, bot_type: str = "todas", account_ids=None) -> bool:
+        """Añade un bot en caliente (panel: alta de bot)."""
+        nombre = _normalizar(bot_name)
+        if not nombre:
+            return False
+        existente = next((b for b in self.orden if self._clave(b) == nombre), None)
+        clave = existente or (bot_name if str(bot_name).startswith("@") else f"@{nombre}")
+        if existente is None:
+            self.orden.append(clave)
+            self.bots[clave] = asyncio.Lock()
+            self._estado[clave] = {
+                "cooldown_hasta": 0.0, "status": "available",
+                "last_error": None, "last_ok": 0.0, "ultimo_uso": 0.0,
+            }
+            self._ocupados[clave] = []
+            print(f"[POOL] Bot {clave} añadido en caliente ({len(self.orden)} activos)")
+        self._bot_types[clave] = str(bot_type or "todas").lower()
+        self.set_accounts_for(clave, account_ids)
+        return True
+
+    def update_bot(self, bot_name: str, bot_type: str | None = None, account_ids=None,
+                   cambiar_cuentas: bool = False) -> bool:
+        clave = next((b for b in self.orden if self._clave(b) == self._clave(bot_name)), None)
+        if not clave:
+            return False
+        if bot_type:
+            self._bot_types[clave] = str(bot_type).lower()
+        if cambiar_cuentas:
+            self.set_accounts_for(clave, account_ids)
+        return True
 
     # ── Persistencia ─────────────────────────────────────────────────────
 
@@ -354,6 +441,8 @@ class BotPool:
         self._estado.pop(clave, None)
         self._ocupados.pop(clave, None)
         self.bots.pop(clave, None)
+        self._bot_types.pop(clave, None)
+        self._bot_accounts.pop(self._clave(clave), None)
         if self.orden:
             self._cursor %= len(self.orden)
         else:

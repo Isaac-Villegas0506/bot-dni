@@ -13,6 +13,8 @@ import re
 from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados
 from config.bots import FREE_BOTS
+from query_context import set_execution_meta
+from telegram.accounts import account_manager
 
 # Bot que atiende /tel y /telx. Antes estaba fijo a @Infordata1_bot, que ya
 # no es un bot de consultas (es una tienda de ropa). Se puede sobreescribir
@@ -32,6 +34,11 @@ async def query_telx(clients, dni: str) -> dict:
     if not clients:
         raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
     client = clients[0]
+    set_execution_meta(
+        bot_username=TARGET_BOT,
+        account_label=account_manager.label_of(client),
+        account_id=account_manager.id_of(client),
+    )
     try:
         bot_entity = await client.get_entity(TARGET_BOT)
         target_bot_id = bot_entity.id
@@ -215,6 +222,11 @@ async def query_cel(clients, phone: str) -> dict:
     if not clients:
         raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
     client = clients[0]
+    set_execution_meta(
+        bot_username=TARGET_BOT,
+        account_label=account_manager.label_of(client),
+        account_id=account_manager.id_of(client),
+    )
     try:
         bot_entity = await client.get_entity(TARGET_BOT)
         target_bot_id = bot_entity.id

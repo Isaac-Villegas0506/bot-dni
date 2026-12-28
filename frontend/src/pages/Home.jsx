@@ -16,7 +16,7 @@ import { useHomeModals } from './home/useHomeModals';
 
 export default function Home({ darkMode }) {
     const navigate = useNavigate();
-    const { user, openWelcomeModal } = useAuth();
+    const { user, openWelcomeModal, openRegisterModal } = useAuth();
     const { announcements, dismissAnnouncement } = useAnnouncements();
     const location = useLocation();
 
@@ -40,6 +40,10 @@ export default function Home({ darkMode }) {
         setAlertType('info');
     }, []);
 
+    // Modal de búsquedas gratuitas agotadas. El backend envía el detalle real
+    // (restantes, límite y próxima disponibilidad) en el 429.
+    const [quotaBlock, setQuotaBlock] = useState(null);
+
     const {
         searchMode, setSearchMode,
         searchType, setSearchType,
@@ -50,12 +54,37 @@ export default function Home({ darkMode }) {
         downloadUrl,
         totalResults,
         loading,
+        freeQuota, refreshFreeQuota,
         openDonation,
         searchDirectDni,
         searchByName,
         resetSearch,
         clearResult,
-    } = useSearch({ notify: notificar });
+    } = useSearch({ notify: notificar, onQuotaBlocked: setQuotaBlock });
+
+    const quotaAgotada = Boolean(
+        freeQuota?.enabled && !freeQuota?.exempt && Number(freeQuota.remaining) <= 0
+    );
+    const abrirCuota = useCallback(() => {
+        if (!freeQuota) {
+            // Sin estado cargado: se deja actuar al servidor, que responderá
+            // con el 429 y el detalle real.
+            return false;
+        }
+        setQuotaBlock({
+            code: 'FREE_SEARCH_LIMIT',
+            message: freeQuota.message || '',
+            server_time: freeQuota.server_time,
+            quota: {
+                remaining: freeQuota.remaining,
+                limit: freeQuota.limit,
+                next_available_at: freeQuota.next_available_at,
+                kind: freeQuota.kind,
+                window_hours: freeQuota.window_hours,
+            },
+        });
+        return true;
+    }, [freeQuota]);
 
     // DNI cuya consulta premium quedó pendiente de registro.
     const [pendingPremiumDni, setPendingPremiumDni] = useState(null);
@@ -81,11 +110,16 @@ export default function Home({ darkMode }) {
     const modals = useHomeModals({
         user,
         onSearch: ejecutarBusquedaDni,
-        onSearchByName: (n, apP, apM, token) => searchByName(n, apP, apM, token),
+        onSearchByName: (n, apP, apM, token) => {
+            if (quotaAgotada && abrirCuota()) return;
+            searchByName(n, apP, apM, token);
+        },
         onPremiumBlocked: (targetDni) => {
             setPendingPremiumDni(targetDni);
             openWelcomeModal();
         },
+        quotaExhausted: quotaAgotada,
+        onQuotaBlocked: abrirCuota,
         // Alertas compartidas con useSearch
         alertState: [alertMessage, setAlertMessage],
         alertMeta: { type: alertType, title: alertTitle, setType: setAlertType, setTitle: setAlertTitle },
@@ -141,6 +175,7 @@ export default function Home({ darkMode }) {
             openWelcomeModal();
             return;
         }
+        if (searchType !== 'premium' && quotaAgotada && abrirCuota()) return;
         if (!user && !modals.captchaToken) {
             modals.openCaptcha({ value: dni, searchType });
             return;
@@ -160,6 +195,7 @@ export default function Home({ darkMode }) {
         if (parts.length >= 3) { apM = parts.pop(); apP = parts.pop(); n = parts.join(' '); }
         else if (parts.length === 2) { apP = parts.pop(); n = parts[0]; }
 
+        if (quotaAgotada && abrirCuota()) return;
         if (!user && !modals.captchaToken) {
             modals.openCaptcha({ type: 'name', n, apP, apM });
             return;
@@ -167,6 +203,34 @@ export default function Home({ darkMode }) {
         setAlertMessage(null);
         await searchByName(n, apP, apM, modals.captchaToken);
         modals.setCaptchaToken(null);
+    };
+
+    const quotaModal = {
+        detalle: quotaBlock,
+        onClose: () => setQuotaBlock(null),
+        onRegister: openRegisterModal,
+        onBuy: () => navigate('/tienda'),
+        onRefresh: async () => {
+            const data = await refreshFreeQuota();
+            if (!data) return;
+            const sigueAgotada = data.enabled && !data.exempt && Number(data.remaining) <= 0;
+            if (!sigueAgotada) {
+                setQuotaBlock(null);
+                return;
+            }
+            setQuotaBlock({
+                code: 'FREE_SEARCH_LIMIT',
+                message: data.message || '',
+                server_time: data.server_time,
+                quota: {
+                    remaining: data.remaining,
+                    limit: data.limit,
+                    next_available_at: data.next_available_at,
+                    kind: data.kind,
+                    window_hours: data.window_hours,
+                },
+            });
+        },
     };
 
     // ─── Result views ─────────────────────────────────────────────────────────
@@ -182,7 +246,7 @@ export default function Home({ darkMode }) {
                     onOpenDonation={openDonation}
                     onBack={handleBackFromResult}
                 />
-                <HomeModals modals={modals} user={user} darkMode={darkMode} onLoginClick={openWelcomeModal} />
+                <HomeModals modals={modals} user={user} darkMode={darkMode} onLoginClick={openWelcomeModal} quotaModal={quotaModal} />
             </>
         );
     }
@@ -256,7 +320,7 @@ export default function Home({ darkMode }) {
                         </div>
                     )}
                 </motion.div>
-                <HomeModals modals={modals} user={user} darkMode={darkMode} onLoginClick={openWelcomeModal} />
+                <HomeModals modals={modals} user={user} darkMode={darkMode} onLoginClick={openWelcomeModal} quotaModal={quotaModal} />
             </>
         );
     }
@@ -281,6 +345,7 @@ export default function Home({ darkMode }) {
                             searchDni={{ value: dni, onChange: (e) => setDni(e.target.value.replace(/\D/g, '')), handleSubmit: handleDniSubmit, searchType, setSearchType }}
                             searchName={{ nombres, setNombres, handleSubmit: handleNameSubmit }}
                             user={user}
+                            freeQuota={freeQuota}
                         />
 
                         <div className="mt-7 flex w-full flex-wrap items-center justify-center gap-x-4 gap-y-1 lg:justify-start">
@@ -304,7 +369,7 @@ export default function Home({ darkMode }) {
                     <RecordPreview />
                 </div>
             </motion.div>
-            <HomeModals modals={modals} user={user} darkMode={darkMode} onLoginClick={openWelcomeModal} />
+            <HomeModals modals={modals} user={user} darkMode={darkMode} onLoginClick={openWelcomeModal} quotaModal={quotaModal} />
         </>
     );
 }

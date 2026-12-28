@@ -105,6 +105,7 @@ export async function startService({
 
   const whatsapp = new WhatsAppManager({
     adminPhone: config.adminPhone,
+    senderPhone: config.senderPhone,
     dryRun: config.dryRun,
     authStateFactory: () => createPostgresAuthState({ store, encryptionKey }),
     logger: log,

@@ -37,6 +37,33 @@ export class NotConnectedError extends Error {
   }
 }
 
+/**
+ * Thrown when the linked WhatsApp session is not the configured sender
+ * (SENDER_PHONE), is the admin recipient itself (self-chat) or cannot be
+ * verified. Sends are refused and the queue releases the row untouched so it
+ * stays pending until the correct sender is linked. Messages never include
+ * full phone numbers.
+ */
+export class SenderMismatchError extends Error {
+  /**
+   * @param {'sender_is_admin'|'sender_mismatch'|'sender_unknown'} reason
+   */
+  constructor(reason = 'sender_mismatch') {
+    const messages = {
+      sender_is_admin:
+        'Refusing to send: the linked WhatsApp session is the admin recipient (self-chat). Link the configured sender number instead.',
+      sender_mismatch:
+        'Refusing to send: the linked WhatsApp session does not match the configured sender number.',
+      sender_unknown:
+        'Refusing to send: the linked WhatsApp session could not be verified as the configured sender.',
+    };
+    super(messages[reason] ?? messages.sender_mismatch);
+    this.name = 'SenderMismatchError';
+    this.code = `whatsapp_${reason}`;
+    this.reason = reason;
+  }
+}
+
 export class ConfigError extends Error {
   /** @param {string[]} problems safe descriptions (variable names only, never values) */
   constructor(problems) {

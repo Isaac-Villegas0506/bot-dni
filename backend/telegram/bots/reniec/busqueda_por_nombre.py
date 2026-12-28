@@ -7,12 +7,32 @@ from pathlib import Path
 from telegram.guards import check_antispam
 from config.bots import FREE_BOTS
 from bot_pool import BotsNoDisponiblesError
+from query_context import set_execution_meta
+from telegram.accounts import account_manager
 
 _WAIT_KWS = ["procesando", "wait", "recopilando", "buscando", "cargando", "analizando", "espere", "moment"]
 
 # Un nombre sólo puede tener letras (con acentos/ñ), espacios, guion y apóstrofo.
 # Nada de `|` (separa campos del comando del bot), `/`, `\` ni `..`.
 _RE_PARTE_NOMBRE = re.compile(r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ' .\-]{1,60}$")
+
+
+def _clientes_para(clients, bot):
+    if callable(clients):
+        try:
+            return list(clients(bot) or [])
+        except Exception:
+            return []
+    return list(clients or [])
+
+
+def _error_cuenta_fatal(msg: str) -> bool:
+    m = (msg or "").lower()
+    return any(k in m for k in (
+        "authkeyduplicated", "authkeyunregistered", "authkeyinvalid",
+        "userdeactivated", "sessionrevoked", "sessionexpired",
+        "user is banned", "banned", "session file", "authorization key",
+    ))
 
 
 def _limpiar_parte(valor: str) -> str:
@@ -194,6 +214,9 @@ async def busqueda_por_nombre(
 
     if solo_bot:
         candidatos = [solo_bot]
+    elif bot_pool is not None and hasattr(bot_pool, "candidates_for"):
+        # Solo bots de nombre (o "todas"); nunca un bot exclusivo de DNI.
+        candidatos = bot_pool.candidates_for("nombre")
     elif bot_pool is not None and getattr(bot_pool, "orden", None):
         candidatos = list(bot_pool.orden)
     else:
@@ -215,8 +238,20 @@ async def busqueda_por_nombre(
         probados += 1
 
         try:
-            active_client = clients[turno % len(clients)]
+            lista_clientes = _clientes_para(clients, bot)
+            if not lista_clientes:
+                msg = f"El bot {bot} no tiene cuentas autorizadas/disponibles para búsquedas por nombre."
+                print(f"⚠️ {msg}")
+                await _liberar(bot_pool, bot, "sin_resultados")
+                last_error = msg
+                continue
+            active_client = lista_clientes[turno % len(lista_clientes)]
             turno += 1
+            set_execution_meta(
+                bot_username=bot,
+                account_label=account_manager.label_of(active_client),
+                account_id=account_manager.id_of(active_client),
+            )
             data = await _consultar_en(bot, active_client, query, static_base_dir)
             await _liberar(bot_pool, bot, "success", aplicar_cooldown=not solo_bot)
             return data
@@ -224,15 +259,20 @@ async def busqueda_por_nombre(
         except Exception as e:
             err_str = str(e)
             last_error = err_str
+            if _error_cuenta_fatal(err_str):
+                try:
+                    await account_manager.mark_unavailable(active_client, err_str, fatal=True)
+                except Exception:
+                    pass
             if "NO_FOUND_404" in err_str or "INVALID_FORMAT" in err_str:
                 await _liberar(bot_pool, bot, "sin_resultados")
                 raise
             if "POR FAVOR ESPERA" in err_str:
                 await _liberar(bot_pool, bot, "antispam", error=err_str,
-                               segundos=_segundos(err_str), aplicar_cooldown=not solo_bot)
+                  segundos=_segundos(err_str), aplicar_cooldown=not solo_bot)
             else:
                 await _liberar(bot_pool, bot, "error", error=err_str,
-                               aplicar_cooldown=not solo_bot)
-            continue
+                  aplicar_cooldown=not solo_bot)
+                continue
 
     raise Exception(str(last_error) if last_error else "Todos los bots fallaron")

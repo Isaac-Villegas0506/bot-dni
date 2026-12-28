@@ -28,6 +28,84 @@ const ESTADO_UI = {
     error: { label: 'Error de conexión', dot: 'bg-red-500', text: 'text-red-500' },
 };
 
+const ROLE_LABEL = {
+    free: 'Solo gratis',
+    premium: 'Solo premium',
+    both: 'Gratis y premium',
+};
+
+/** Selector múltiple de cuentas autorizadas para un bot. */
+function AccountChecklist({ accounts, selected, onChange, idPrefix }) {
+    const habilitadas = (accounts || []).filter((a) => a.enabled).map((a) => a.id);
+    const todasSeleccionadas = habilitadas.length > 0
+        && habilitadas.every((id) => selected.includes(id));
+    const toggle = (id) => {
+        onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+    };
+    return (
+        <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold text-slate-400">
+                    Cuentas autorizadas {selected.length > 0 ? `(${selected.length})` : ''}
+                </span>
+                {habilitadas.length > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => onChange(todasSeleccionadas ? [] : habilitadas)}
+                        className="text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                        {todasSeleccionadas ? 'Quitar todas' : 'Seleccionar todas las habilitadas'}
+                    </button>
+                )}
+            </div>
+            {(!accounts || accounts.length === 0) ? (
+                <p className="rounded-xl border border-dashed border-slate-200 px-3 py-2 text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                    No hay cuentas registradas. Añade una cuenta en «Cuentas de Telegram» antes de registrar un bot.
+                </p>
+            ) : (
+                <div className="grid max-h-48 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                    {accounts.map((a) => {
+                        const checked = selected.includes(a.id);
+                        const ultimoError = typeof a.last_status === 'string'
+                            && a.last_status && !a.last_status.startsWith('OK');
+                        const estado = !a.enabled
+                            ? 'Desactivada'
+                            : a.connected ? 'Conectada' : 'Sin conexión';
+                        return (
+                            <label
+                                key={a.id}
+                                htmlFor={`${idPrefix}-acc-${a.id}`}
+                                className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2 transition-colors ${checked
+                                    ? 'border-slate-400 bg-slate-50 dark:border-slate-500 dark:bg-slate-800/60'
+                                    : 'border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:hover:border-slate-600'}`}
+                            >
+                                <input
+                                    id={`${idPrefix}-acc-${a.id}`}
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggle(a.id)}
+                                    className="mt-0.5 size-4 shrink-0 accent-slate-900 dark:accent-white"
+                                />
+                                <span className="min-w-0">
+                                    <span className="block truncate text-xs font-semibold text-slate-900 dark:text-white">
+                                        {a.label || `Cuenta ${a.id}`}
+                                    </span>
+                                    <span className={`mt-0.5 block text-[10px] leading-snug ${ultimoError || !a.enabled ? 'text-rose-600 dark:text-rose-400' : a.connected ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
+                                        ID {a.id} · {ROLE_LABEL[a.role] || a.role || 'Cuenta'} · {estado}{ultimoError ? ' · Error' : ''}
+                                    </span>
+                                </span>
+                            </label>
+                        );
+                    })}
+                </div>
+            )}
+            <p className="text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                El bot solo usará las cuentas marcadas aquí. Las desactivadas, baneadas o sin conexión no se utilizan.
+            </p>
+        </div>
+    );
+}
+
 // ─── Skeleton Component ───────────────────────────────────────────────────
 function BotSkeleton() {
     return (
@@ -54,8 +132,12 @@ export default function BotManagement() {
     const [pruebas, setPruebas] = useState({});   // username -> { cargando, ok, mensaje, ms }
     const [ahora, setAhora] = useState(Date.now());
     const offsetServidor = useRef(0);             // servidor_ms - Date.now()
+    const [accounts, setAccounts] = useState([]);
+    const [newAccountIds, setNewAccountIds] = useState([]);
+    const [editAccountIds, setEditAccountIds] = useState([]);
+    const [editType, setEditType] = useState('dni');
 
-    useEffect(() => { loadBots(); }, []);
+    useEffect(() => { loadBots(); loadAccounts(); }, []);
 
     // Sondeo periódico: el estado y el cooldown los manda el servidor.
     useEffect(() => {
@@ -88,22 +170,60 @@ export default function BotManagement() {
         } finally { setLoading(false); }
     };
 
+    const loadAccounts = async () => {
+        try {
+            const token = localStorage.getItem('token');
+            const res = await fetch(getApiUrl('/api/admin/accounts'), { headers: { Authorization: `Bearer ${token}` } });
+            if (!res.ok) return;
+            const data = await res.json();
+            setAccounts(data.accounts || []);
+        } catch { /* el formulario mostrará que no hay cuentas disponibles */ }
+    };
+
+    const seleccionPorDefecto = () => accounts.filter((a) => a.enabled).map((a) => a.id);
+
+    const iniciarEdicion = (bot) => {
+        setEditingBot(bot.username);
+        setEditType(bot.bot_type || 'dni');
+        setEditAccountIds(
+            bot.account_ids_explicit && Array.isArray(bot.account_ids)
+                ? [...bot.account_ids]
+                : seleccionPorDefecto()
+        );
+    };
+
     const handleAdd = async (e) => {
         e.preventDefault();
         if (!newUsername.trim()) return;
+        if (newAccountIds.length === 0) {
+            setAlert({ isOpen: true, type: 'error', title: 'Falta seleccionar cuentas', message: 'Selecciona al menos una cuenta autorizada para el bot.' });
+            return;
+        }
         setAdding(true);
         const token = localStorage.getItem('token');
         try {
-            const res = await fetch(getApiUrl('/api/admin/bots'), { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ username: newUsername.trim(), bot_type: newType }) });
-            if (res.ok) { setAlert({ isOpen: true, type: 'success', title: '¡Bot registrado!', message: `Bot ${newUsername} añadido.` }); setNewUsername(''); setShowForm(false); loadBots(); }
+            const res = await fetch(getApiUrl('/api/admin/bots'), { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ username: newUsername.trim(), bot_type: newType, account_ids: newAccountIds }) });
+            if (res.ok) {
+                setAlert({ isOpen: true, type: 'success', title: '¡Bot registrado!', message: `Bot ${newUsername} añadido.` });
+                setNewUsername('');
+                setShowForm(false);
+                // Las siguientes altas empiezan sin cuentas marcadas: el
+                // administrador debe elegir explícitamente, nunca por defecto.
+                setNewAccountIds([]);
+                loadBots();
+            }
             else { const err = await res.json().catch(() => ({})); setAlert({ isOpen: true, type: 'error', title: 'Error', message: err.detail || 'No se pudo registrar.' }); }
         } catch { setAlert({ isOpen: true, type: 'error', title: 'No se pudo registrar', message: ERRORES_RED.sinConexion }); } finally { setAdding(false); }
     };
 
-    const handleUpdateType = async (bot, newBotType) => {
+    const handleUpdateBot = async (bot) => {
+        if (editAccountIds.length === 0) {
+            setAlert({ isOpen: true, type: 'error', title: 'Falta seleccionar cuentas', message: 'Selecciona al menos una cuenta autorizada para el bot.' });
+            return;
+        }
         const token = localStorage.getItem('token');
         try {
-            const res = await fetch(getApiUrl(`/api/admin/bots/${encodeURIComponent(bot.username)}`), { method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ bot_type: newBotType }) });
+            const res = await fetch(getApiUrl(`/api/admin/bots/${encodeURIComponent(bot.username)}`), { method: 'PUT', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ bot_type: editType, account_ids: editAccountIds }) });
             if (!res.ok) {
                 const data = await res.json().catch(() => ({}));
                 const detalle = typeof data.detail === 'string' ? data.detail : `Error ${res.status} al guardar.`;
@@ -112,7 +232,8 @@ export default function BotManagement() {
             }
             const data = await res.json().catch(() => ({}));
             setEditingBot(null);
-            setAlert({ isOpen: true, type: 'success', title: 'Guardado', message: data.message || 'Tipo actualizado.' });
+            setEditAccountIds([]);
+            setAlert({ isOpen: true, type: 'success', title: 'Guardado', message: data.message || 'Bot actualizado.' });
             loadBots();
         } catch {
             setAlert({ isOpen: true, type: 'error', title: 'No se pudo actualizar', message: ERRORES_RED.sinConexion });
@@ -241,8 +362,14 @@ export default function BotManagement() {
                                 </select>
                             </div>
                         </div>
+                        <AccountChecklist
+                            accounts={accounts}
+                            selected={newAccountIds}
+                            onChange={setNewAccountIds}
+                            idPrefix="nuevo"
+                        />
                         <div className="flex justify-end pt-2">
-                            <button type="submit" disabled={adding} className="px-8 py-3 bg-slate-900 hover:bg-slate-700 text-white font-semibold rounded-xl text-[11px] shadow-lg shadow-slate-900/10 transition active:scale-95 disabled:opacity-50">
+                            <button type="submit" disabled={adding || newAccountIds.length === 0} className="px-8 py-3 bg-slate-900 hover:bg-slate-700 text-white font-semibold rounded-xl text-[11px] shadow-lg shadow-slate-900/10 transition active:scale-95 disabled:opacity-50">
                                 {adding ? 'Registrando...' : 'Confirmar Registro'}
                             </button>
                         </div>
@@ -308,7 +435,7 @@ export default function BotManagement() {
                                     
                                     {!isEditing && (
                                         <div className="flex flex-col gap-1 shrink-0 ml-2">
-                                            <button onClick={() => setEditingBot(bot.username)} className="w-9 h-9 flex items-center justify-center shrink-0 rounded-xl hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-900-dark/15 text-slate-900 dark:text-white transition active:scale-90" title="Gestionar">
+                                            <button onClick={() => iniciarEdicion(bot)} className="w-9 h-9 flex items-center justify-center shrink-0 rounded-xl hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-900-dark/15 text-slate-900 dark:text-white transition active:scale-90" title="Gestionar tipo y cuentas">
                                                 <span className="material-icons-round text-[20px]">tune</span>
                                             </button>
                                             <button onClick={() => setModal({ isOpen: true, bot })} className="w-9 h-9 flex items-center justify-center shrink-0 rounded-xl hover:bg-red-50 dark:hover:bg-red-900/20 text-red-400 transition active:scale-90" title="Eliminar">
@@ -319,31 +446,95 @@ export default function BotManagement() {
                                 </div>
 
                                 {isEditing ? (
-                                    <motion.div initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} className="flex items-center gap-2 pt-2">
-                                        <select defaultValue={bot.bot_type} id={`type-${bot.username}`} 
-                                            className="flex-1 min-w-0 h-10 px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-slate-700 dark:border-slate-700/20 bg-slate-50 dark:bg-slate-900 text-xs font-bold dark:text-white outline-none focus:border-slate-300">
-                                            {BOT_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
-                                        </select>
-                                        <button onClick={() => handleUpdateType(bot, document.getElementById(`type-${bot.username}`).value)} className="h-10 px-3 sm:px-4 shrink-0 bg-slate-900 text-white rounded-xl text-xs font-semibold shadow-lg shadow-slate-900/10 active:scale-95 whitespace-nowrap">OK</button>
-                                        <button onClick={() => setEditingBot(null)} className="h-10 w-10 shrink-0 flex items-center justify-center bg-slate-100 dark:bg-slate-700 rounded-xl text-xs font-bold text-slate-500 dark:text-white hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors">✕</button>
+                                    <motion.div initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} className="space-y-3 pt-2">
+                                        <div className="space-y-1.5">
+                                            <label htmlFor={`type-${bot.username}`} className="text-[10px] font-semibold text-slate-400">
+                                                Tipo de especialidad
+                                            </label>
+                                            <select value={editType} onChange={e => setEditType(e.target.value)} id={`type-${bot.username}`}
+                                                className="w-full h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 dark:border-slate-700/20 bg-slate-50 dark:bg-slate-900 text-xs font-bold dark:text-white outline-none focus:border-slate-300">
+                                                {BOT_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                                            </select>
+                                        </div>
+                                        <AccountChecklist
+                                            accounts={accounts}
+                                            selected={editAccountIds}
+                                            onChange={setEditAccountIds}
+                                            idPrefix={`editar-${bot.username}`}
+                                        />
+                                        <div className="flex items-center gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleUpdateBot(bot)}
+                                                disabled={editAccountIds.length === 0}
+                                                className="h-10 flex-1 shrink-0 bg-slate-900 text-white rounded-xl text-xs font-semibold shadow-lg shadow-slate-900/10 active:scale-95 whitespace-nowrap disabled:opacity-40"
+                                            >
+                                                Guardar cambios
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => { setEditingBot(null); setEditAccountIds([]); }}
+                                                className="h-10 px-3 shrink-0 flex items-center justify-center bg-slate-100 dark:bg-slate-700 rounded-xl text-xs font-semibold text-slate-600 dark:text-white hover:bg-slate-200 dark:hover:bg-slate-600 transition-colors"
+                                            >
+                                                Cancelar
+                                            </button>
+                                        </div>
                                     </motion.div>
                                 ) : (
-                                    <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-slate-50 dark:border-slate-700/50">
-                                        <span className={`text-[9px] font-semibold px-3 py-1 rounded-lg ${typeInfo.color}`}>
-                                            {typeInfo.label}
-                                        </span>
-                                        <button
-                                            onClick={() => handleTest(bot)}
-                                            disabled={prueba?.cargando}
-                                            className="h-8 px-3 shrink-0 flex items-center gap-1.5 rounded-lg bg-slate-900 text-white text-[10px] font-semibold shadow-sm transition active:scale-95 disabled:opacity-50"
-                                            title={`Probar solo @${bot.username.replace(/^@/, '')}`}
-                                        >
-                                            <span className={`material-icons-round text-[14px] ${prueba?.cargando ? 'animate-spin' : ''}`}>
-                                                {prueba?.cargando ? 'autorenew' : 'science'}
+                                    <>
+                                        <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-slate-50 dark:border-slate-700/50">
+                                            <span className={`text-[9px] font-semibold px-3 py-1 rounded-lg ${typeInfo.color}`}>
+                                                {typeInfo.label}
                                             </span>
-                                            {prueba?.cargando ? 'Probando' : 'Probar'}
-                                        </button>
-                                    </div>
+                                            <button
+                                                onClick={() => handleTest(bot)}
+                                                disabled={prueba?.cargando}
+                                                className="h-8 px-3 shrink-0 flex items-center gap-1.5 rounded-lg bg-slate-900 text-white text-[10px] font-semibold shadow-sm transition active:scale-95 disabled:opacity-50"
+                                                title={`Probar solo @${bot.username.replace(/^@/, '')}`}
+                                            >
+                                                <span className={`material-icons-round text-[14px] ${prueba?.cargando ? 'animate-spin' : ''}`}>
+                                                    {prueba?.cargando ? 'autorenew' : 'science'}
+                                                </span>
+                                                {prueba?.cargando ? 'Probando' : 'Probar'}
+                                            </button>
+                                        </div>
+                                        <div className="space-y-1.5">
+                                            <p className="text-[10px] font-semibold text-slate-400">Cuentas autorizadas</p>
+                                            {bot.account_ids_explicit ? (
+                                                (bot.account_ids || []).length > 0 ? (
+                                                    <div className="flex flex-wrap gap-1.5">
+                                                        {bot.account_ids.map((id) => {
+                                                            const acc = accounts.find((a) => a.id === id);
+                                                            const activa = acc?.enabled && acc?.connected;
+                                                            return (
+                                                                <span
+                                                                    key={id}
+                                                                    title={acc?.last_status || ''}
+                                                                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold ${!acc || !acc.enabled
+                                                                        ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300'
+                                                                        : activa
+                                                                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300'
+                                                                            : 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300'}`}
+                                                                >
+                                                                    <span className={`size-1.5 rounded-full ${!acc || !acc.enabled ? 'bg-rose-500' : activa ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                                                                    {acc?.label || `Cuenta ${id}`}
+                                                                    {acc && !acc.enabled ? ' · desactivada' : (!acc ? ' · no disponible' : '')}
+                                                                </span>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                ) : (
+                                                    <p className="text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                                                        Ninguna cuenta autorizada: este bot no realizará consultas.
+                                                    </p>
+                                                )
+                                            ) : (
+                                                <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                                    Todas las cuentas gratuitas habilitadas (sin selección guardada todavía).
+                                                </p>
+                                            )}
+                                        </div>
+                                    </>
                                 )}
 
                                 {prueba && !prueba.cargando && (

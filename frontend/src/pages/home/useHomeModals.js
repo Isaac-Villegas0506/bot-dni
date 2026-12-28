@@ -12,7 +12,10 @@ import { useState, useRef } from 'react';
  *
  * Uso:  const modals = useHomeModals({ user, onSearch, onSearchByName, onPremiumBlocked });
  */
-export function useHomeModals({ user, onSearch, onSearchByName, onPremiumBlocked, alertState, alertMeta }) {
+export function useHomeModals({
+    user, onSearch, onSearchByName, onPremiumBlocked, alertState, alertMeta,
+    quotaExhausted = false, onQuotaBlocked,
+}) {
     const [optionModal, setOptionModal] = useState({ isOpen: false, targetUser: null });
 
     // Alertas: Home es dueño del estado y lo comparte con useSearch para que
@@ -113,6 +116,14 @@ export function useHomeModals({ user, onSearch, onSearchByName, onPremiumBlocked
             // modales encima y ninguno se podía cerrar.
             clearAlert();
             onPremiumBlocked(targetDni);
+            return;
+        }
+
+        // Cupo gratuito agotado: mostrar el modal informativo antes de pedir
+        // CAPTCHA o ejecutar la búsqueda. El servidor valida lo mismo.
+        if (selectedType !== 'premium' && quotaExhausted) {
+            clearAlert();
+            onQuotaBlocked?.();
             return;
         }
 

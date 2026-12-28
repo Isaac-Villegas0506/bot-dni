@@ -7,6 +7,7 @@ tarea del endpoint se protege con asyncio.shield para que termine y quede
 disponible.
 """
 import asyncio
+import json
 import logging
 import uuid as uuid_lib
 from datetime import datetime, timezone
@@ -14,6 +15,8 @@ from datetime import datetime, timezone
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware
+
+import bot_privacy
 
 logger = logging.getLogger(__name__)
 
@@ -97,11 +100,29 @@ def _cabeceras_de_la_fila(fila):
 
 
 def respuesta_desde_fila(fila):
+    cuerpo = _cuerpo_de_la_fila(fila)
+    content_type = fila.get('content_type') or ''
+    # El resultado cacheado se entrega también por /api/query-status, fuera del
+    # middleware de historial: hay que ocultar aquí los nombres de bots.
+    if cuerpo and ('json' in content_type.lower() or content_type.lower().startswith('text/')):
+        try:
+            texto = cuerpo.decode('utf-8', errors='replace')
+            try:
+                parsed = json.loads(texto)
+                if isinstance(parsed, (dict, list)):
+                    texto = json.dumps(bot_privacy.redactar_json(parsed), ensure_ascii=False)
+                else:
+                    texto = bot_privacy.redactar_texto(texto) or texto
+            except (TypeError, ValueError):
+                texto = bot_privacy.redactar_texto(texto) or texto
+            cuerpo = texto.encode('utf-8')
+        except Exception:
+            pass
     return Response(
-        content=_cuerpo_de_la_fila(fila),
+        content=cuerpo,
         status_code=int(fila.get('response_status') or 200),
         headers=_cabeceras_de_la_fila(fila),
-        media_type=fila.get('content_type') or None,
+        media_type=content_type or None,
     )
 
 

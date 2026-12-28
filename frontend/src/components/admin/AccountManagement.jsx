@@ -123,11 +123,16 @@ export default function AccountManagement() {
             const res = await fetch(getApiUrl(`/api/admin/accounts/${confirm.account.id}`), {
                 method: 'DELETE', headers: authHeaders(),
             });
-            if (!res.ok) throw new Error();
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                throw new Error(typeof data.detail === 'string' ? data.detail : 'No se pudo eliminar la cuenta.');
+            }
             setConfirm({ isOpen: false, account: null });
             loadAccounts();
-        } catch {
-            setAlert({ isOpen: true, type: 'error', title: 'No se pudo eliminar', message: ERRORES_RED.sinConexion });
+        } catch (err) {
+            setConfirm({ isOpen: false, account: null });
+            const mensaje = err instanceof TypeError ? ERRORES_RED.sinConexion : (err?.message || ERRORES_RED.sinConexion);
+            setAlert({ isOpen: true, type: 'error', title: 'No se pudo eliminar', message: mensaje });
         }
     };
 

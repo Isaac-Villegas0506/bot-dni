@@ -69,7 +69,7 @@ export default function OtpPrompt({ abierto, titulo, detalle, onCancelar, onVeri
                 className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#0f172a] p-6 shadow-2xl"
             >
                 <div className="mb-1 flex items-center gap-2 text-cyan-300">
-                    <span className="material-symbols-outlined text-[22px]">verified_user</span>
+                    <span className="material-icons-round text-[22px]">verified_user</span>
                     <h2 id="otp-titulo" className="text-base font-semibold">Verificación en dos pasos</h2>
                 </div>
                 <p className="mb-4 text-sm text-slate-400">

@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import { useSettings } from '../context/settingsContextValue';
 import { useSlidingIndicator } from '../hooks/useMotion';
 
-export default function SearchBar({ searchMode, setSearchMode, searchDni, searchName, loading }) {
+export default function SearchBar({ searchMode, setSearchMode, searchDni, searchName, loading, freeQuota }) {
     const { isFeatureEnabled } = useSettings();
     const autoSearchTriggered = useRef(false);
     // Destructure to keep effect deps stable (searchDni is a fresh object each parent render).
@@ -82,8 +82,15 @@ export default function SearchBar({ searchMode, setSearchMode, searchDni, search
  </div>
             <p className="mt-3 max-w-md text-balance text-center text-[15px] leading-relaxed text-slate-500 dark:text-slate-400 lg:text-left">
                 Verifica la identidad de una persona con su número de documento o por nombre completo.
- La búsqueda por DNI básica y la búsqueda por nombre son gratis; no necesitas cuenta.
+  La búsqueda por DNI básica y la búsqueda por nombre son gratis; no necesitas cuenta.
             </p>
+            {freeQuota?.enabled && !freeQuota?.exempt && Number(freeQuota.limit) > 0 && (
+                <p className="mt-2 text-center text-[12px] leading-relaxed text-slate-500 dark:text-slate-400 lg:text-left" aria-live="polite">
+                    {Number(freeQuota.remaining) > 0
+                        ? `Te quedan ${freeQuota.remaining} de ${freeQuota.limit} búsquedas gratuitas${freeQuota.kind === 'anonymous' ? ' para hoy' : ' en este periodo'}.`
+                        : 'No te quedan búsquedas gratuitas por ahora. Registra una cuenta gratis o espera la renovación.'}
+                </p>
+            )}
 
             <div className="mt-8 flex w-full max-w-xl flex-col items-center lg:items-stretch">
                 {/* Selector de modo: el indicador se desliza entre opciones. */}

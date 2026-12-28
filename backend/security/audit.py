@@ -76,6 +76,8 @@ class Accion:
     ADMIN_OPERACION = "operacion_administrativa"
     ARCHIVOS_LIMPIADOS = "archivos_limpiados"
     CAMPANA_EMAIL = "campana_email"
+    GEO_BLOCKED = "geo_bloqueado"
+    GEO_LOOKUP_FAILED = "geo_verificacion_fallida"
     PREMIUM_CAMBIADO = "premium_cambiado"
     ILIMITADO_OTORGADO = "ilimitado_otorgado"
     ILIMITADO_REVOCADO = "ilimitado_revocado"

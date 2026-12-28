@@ -1,57 +1,49 @@
 """
-Historial centralizado de consultas + comprobación previa de DNI de prueba.
+Historial centralizado de consultas + controles previos (geobloqueo/DNI prueba).
 
 Un único middleware registra cada intento de consulta (éxito, sin resultados,
-error de proveedor, rechazo por créditos o bloqueo) exactamente una vez.
-`query_meta` es un dict mutable en un ContextVar: los endpoints siguen
-llamando a `api_log_search(...)` para aportar el término/tipo exactos, pero
-ya no escriben filas por su cuenta. El middleware conoce además el estado
-HTTP real y puede registrar fallos que antes se perdían.
+error de proveedor, rechazo, bloqueo) exactamente una vez, con la respuesta
+real del servicio y los metadatos de ejecución. Los endpoints sólo aportan
+metadatos mediante `query_context.set_query_meta` / `set_execution_meta` /
+`set_quota_meta`; el middleware captura el cuerpo JSON de la respuesta, guarda
+el historial, finaliza la cuota gratuita y emite la alerta de WhatsApp.
 """
 from __future__ import annotations
 
-import contextvars
+import asyncio
 import json
 import logging
 import os
 import time
 import uuid
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from query_recovery import es_ruta_recuperable, _uuid_valido
-from security import audit
 import abuse_detection
 import alerts
+import bot_privacy
+import free_search
+import geoip
+from history_alerts import build_consultation_payload
+from query_context import QUERY_META, set_execution_meta
+from query_recovery import es_ruta_recuperable, _uuid_valido
+from security import audit
 
 logger = logging.getLogger(__name__)
 
-QUERY_META: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
-    "query_meta", default=None
-)
-
 
 def set_query_meta(user_id=None, term=None, search_type=None, provider=None) -> bool:
-    """Los endpoints aportan metadatos; nunca escriben directamente la fila."""
-    meta = QUERY_META.get()
-    if meta is None:
-        return False
-    if user_id is not None:
-        meta["user_id"] = user_id
-    if term is not None:
-        meta["term"] = str(term)[:255]
-    if search_type:
-        meta["search_type"] = str(search_type)[:64]
-    if provider:
-        meta["provider"] = str(provider)[:80]
-    return True
+    """Compatibilidad: los endpoints siguen llamando a api_log_search."""
+    from query_context import set_query_meta as _set
+    return _set(user_id=user_id, term=term, search_type=search_type, provider=provider)
 
 
 _PATH_TYPES = {
-    "/api/fiscalia/search": None,  # se deriva del body.type
+    "/api/fiscalia/search": None,
     "/api/reniec/c4-blue": "reniec_c4_azul",
     "/api/reniec/c4-inscripcion": "reniec_inscripcion",
     "/api/reniec/dnie": "reniec_dni_electronico",
@@ -171,7 +163,7 @@ def _extraer_termino(path: str, query: dict, body: dict) -> str:
             "dni", "target", "documento", "ruc", "cedula", "placa", "phone",
             "numero", "telefono", "nombres", "razon_social", "objetivo",
         ))
-    return valor[:255]
+    return valor[:500]
 
 
 def _es_consulta_dni(path: str, query: dict, body: dict) -> bool:
@@ -214,12 +206,154 @@ def _clasificar(status_code: int):
     if status_code == 429:
         return "failed", "rate_limited", False
     if status_code == 503:
-        return "failed", "service_unavailable", False
+        return "failed", "service_unavailable", True
     if status_code >= 500:
         return "failed", "server_error", True
     if status_code == 400:
         return "rejected", "invalid_request", False
     return "failed", f"http_{status_code}", False
+
+
+def _resultado_vacio(result: Any) -> bool:
+    """True sólo si la respuesta es explícitamente 'sin resultados'."""
+    if isinstance(result, dict):
+        if "resultados" in result and isinstance(result["resultados"], list) and not result["resultados"]:
+            return True
+        if ("nombres" in result or "apellidos" in result):
+            nombres = str(result.get("nombres") or "").strip().upper()
+            apellidos = str(result.get("apellidos") or "").strip().upper()
+            if nombres in ("", "N/A", "NO REGISTRADO") and apellidos in ("", "N/A", "N/A N/A", "NO REGISTRADO"):
+                return True
+    if isinstance(result, list) and not result:
+        return True
+    return False
+
+
+def _detalle_respuesta(parsed: Any) -> tuple[str | None, str | None]:
+    """Extrae (mensaje, código) del cuerpo de error de FastAPI."""
+    if not isinstance(parsed, dict):
+        return None, None
+    detail = parsed.get("detail")
+    code = parsed.get("code")
+    if isinstance(detail, dict):
+        code = detail.get("code") or code
+        msg = detail.get("message")
+        if not msg:
+            try:
+                msg = json.dumps(detail, ensure_ascii=False)
+            except Exception:
+                msg = str(detail)
+        return str(msg)[:2000], (str(code) if code else None)
+    if detail is not None:
+        msg = detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False)
+        return str(msg)[:2000], (str(code) if code else None)
+    if parsed.get("message"):
+        return str(parsed["message"])[:2000], (str(code) if code else None)
+    return None, (str(code) if code else None)
+
+
+def _decodificar_cuerpo(ct: str, raw: bytes) -> tuple[Any, str | None]:
+    """Interpreta un cuerpo ya leído. No consume streams."""
+    if "json" in ct:
+        texto = raw.decode("utf-8", errors="replace")
+        try:
+            return json.loads(texto), texto[:200_000]
+        except Exception:
+            return None, texto[:200_000]
+    if ct.startswith("text/"):
+        return None, raw.decode("utf-8", errors="replace")[:20_000]
+    return None, None
+
+
+def _leer_cuerpo_respuesta(response) -> tuple[Any, str | None]:
+    """Compatibilidad para respuestas ya materializadas (p. ej. JSONResponse)."""
+    if response is None:
+        return None, None
+    ct = (response.headers.get("content-type") or "").lower()
+    body = getattr(response, "body", None)
+    if body is None:
+        return None, None
+    if isinstance(body, memoryview):
+        body = body.tobytes()
+    if not isinstance(body, (bytes, bytearray)):
+        return None, None
+    raw = bytes(body)
+    return _decodificar_cuerpo(ct, raw)
+
+
+async def _materializar_respuesta(response) -> tuple[Any, Any, str | None, Response | None]:
+    """Lee el cuerpo real de la respuesta para poder auditarla.
+
+    `BaseHTTPMiddleware` entrega un `_StreamingResponse`: su cuerpo vive en
+    `body_iterator`, no en `.body`. Antes se leía `.body` y siempre quedaba
+    `None`, así que el historial solo guardaba estados y nunca la respuesta.
+
+    - Respuestas JSON/texto: se leen y se reconstruyen (sin consumir el stream
+      que enviará el cliente).
+    - Descargas (PDF, etc.): se devuelven intactas, sin leerlas en memoria.
+
+    Devuelve (respuesta_para_el_cliente, json_original, raw_original,
+    respuesta_original_si_no_se_leyó). El JSON original se guarda en el
+    historial; al cliente se le entrega una copia sin nombres de bots.
+    """
+    if response is None:
+        return None, None, None, None
+    ct = (response.headers.get("content-type") or "").lower()
+    capturable = ("json" in ct) or ct.startswith("text/")
+    iterador = getattr(response, "body_iterator", None)
+    if not capturable:
+        return response, None, None, response
+
+    if iterador is not None:
+        trozos: list[bytes] = []
+        try:
+            async for trozo in iterador:
+                if isinstance(trozo, str):
+                    trozo = trozo.encode("utf-8")
+                if isinstance(trozo, (bytes, bytearray, memoryview)):
+                    trozos.append(bytes(trozo))
+        except Exception:
+            logger.exception("[HISTORIAL] no se pudo leer el cuerpo de la respuesta")
+            return response, None, None, response
+        raw = b"".join(trozos)
+    else:
+        # Respuesta ya materializada (JSONResponse, Response de QueryRecovery).
+        body = getattr(response, "body", None)
+        if body is None:
+            return response, None, None, None
+        if isinstance(body, memoryview):
+            body = body.tobytes()
+        if not isinstance(body, (bytes, bytearray)):
+            return response, None, None, response
+        raw = bytes(body)
+
+    parsed, texto = _decodificar_cuerpo(ct, raw)
+    # Al cliente nunca se le devuelven los nombres reales de los bots.
+    if isinstance(parsed, (dict, list)):
+        saneado = bot_privacy.redactar_json(parsed)
+        if saneado != parsed:
+            cuerpo_cliente = json.dumps(saneado, ensure_ascii=False).encode("utf-8")
+        else:
+            cuerpo_cliente = raw
+    elif texto is not None:
+        cuerpo_cliente = (bot_privacy.redactar_texto(texto) or "").encode("utf-8")
+    else:
+        cuerpo_cliente = raw
+
+    cabeceras = {
+        k: v for k, v in response.headers.items()
+        if k.lower() != "content-length"
+    }
+    reconstruida = Response(
+        content=cuerpo_cliente,
+        status_code=response.status_code,
+        headers=cabeceras,
+    )
+    try:
+        reconstruida.background = getattr(response, "background", None)
+    except Exception:
+        pass
+    return reconstruida, parsed, texto, None
 
 
 class QueryHistoryMiddleware(BaseHTTPMiddleware):
@@ -234,30 +368,143 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
         except Exception:
             return None
 
-    async def _registrar(self, request, meta, usuario, status_code, duracion, error_detalle=None):
+    async def _bloquear(self, request, meta, usuario, status_code: int, duracion: float,
+                        *, code: str, message: str) -> JSONResponse:
+        meta["blocked_security_code"] = code
+        meta["error_detalle"] = message
+        await self._registrar(
+            request, meta, usuario, status_code, duracion,
+            error_detalle=message,
+            parsed_json={"detail": message, "code": code.upper()},
+            raw_body=json.dumps({"detail": message, "code": code.upper()}, ensure_ascii=False),
+        )
+        return JSONResponse(status_code=status_code, content={"detail": message, "code": code.upper()})
+
+    async def _registrar(self, request, meta, usuario, status_code, duracion,
+                         error_detalle=None, response=None, parsed_json=None, raw_body=None):
         if meta.get("logged"):
             return
         meta["logged"] = True
         estado, error_code, attempted = _clasificar(status_code)
-        if meta.get("blocked_test_dni"):
-            estado, error_code, attempted = "blocked", "test_dni_blocked", False
-        if error_detalle and estado not in ("completed", "no_results", "rejected", "denied"):
-            meta["error_detalle"] = str(error_detalle)[:500]
-        fila_id = await self.db.log_search(
-            meta.get("user_id"), meta.get("term") or "", meta.get("search_type") or "consulta",
-            meta.get("ip"), meta.get("device"), meta.get("browser"), meta.get("os"),
-            meta.get("user_agent"), status=estado, provider=meta.get("provider"),
-            operation_id=meta.get("operation_id"), error_code=error_code,
-            error_message=meta.get("error_detalle"), duration_ms=int(duracion * 1000),
-            attempted=attempted,
-        )
-        # Una repetición idempotente (mismo operation_id) no vuelve a analizar
-        # ni a notificar: ya está registrada.
-        if not fila_id:
-            return
-        meta["fila_id"] = fila_id
+        meta["free_search_consumed"] = bool(meta.get("free_search_consumed", False))
 
-        if usuario and meta.get("dni") and attempted and not meta.get("blocked_test_dni"):
+        if parsed_json is None and raw_body is None and response is not None:
+            parsed_json, raw_body = _leer_cuerpo_respuesta(response)
+        detail_msg, detail_code = _detalle_respuesta(parsed_json) if status_code >= 400 else (None, None)
+        if detail_code:
+            dc = detail_code.upper()
+            if dc.startswith("FREE_SEARCH") or dc.startswith("FREE_QUOTA"):
+                estado, error_code, attempted = "blocked", detail_code.lower(), False
+            elif dc in ("GEO_BLOCKED", "GEO_PROXY_BLOCKED", "IP_BLOCKED", "TEST_DNI_AUTO_BAN"):
+                estado, error_code, attempted = "blocked", detail_code.lower(), False
+
+        if meta.get("blocked_security_code"):
+            estado = "blocked"
+            error_code = str(meta["blocked_security_code"])
+            attempted = False
+
+        # 200 con una respuesta explícitamente vacía -> sin resultados.
+        if estado == "completed" and parsed_json is not None and _resultado_vacio(parsed_json):
+            estado, error_code, attempted = "no_results", "no_results", True
+        if estado == "completed" and parsed_json is not None:
+            meta["result"] = parsed_json
+        if raw_body:
+            meta["response_raw"] = raw_body
+        if meta.get("error_detalle") is None:
+            meta["error_detalle"] = error_detalle or detail_msg
+        elif error_detalle and not meta.get("error_detalle"):
+            meta["error_detalle"] = error_detalle
+        if error_code and not meta.get("error_code"):
+            meta["error_code"] = error_code
+        if estado == "failed" and status_code >= 500 and not meta.get("error_code"):
+            meta["error_code"] = "server_error"
+
+        query_payload = meta.get("query_payload")
+        if not query_payload:
+            query_payload = {
+                "termino": meta.get("term"),
+                "tipo": meta.get("search_type"),
+                "ruta": str(request.url.path)[:200],
+                "metodo": request.method,
+            }
+
+        fila_id = None
+        # Reintento corto: un fallo transitorio de conexión no debe hacer
+        # desaparecer el intento del historial.
+        for intento in range(3):
+            fila_id = await self.db.log_search(
+                meta.get("user_id"), meta.get("term") or "", meta.get("search_type") or "consulta",
+                meta.get("ip"), meta.get("device"), meta.get("browser"), meta.get("os"),
+                meta.get("user_agent"), status=estado,
+                provider=meta.get("bot_username") or meta.get("provider"),
+                operation_id=meta.get("operation_id"),
+                error_code=meta.get("error_code") or error_code,
+                error_message=meta.get("error_detalle"), duration_ms=int(duracion * 1000),
+                attempted=bool(attempted), result=meta.get("result"),
+                response_raw=meta.get("response_raw"), query_payload=query_payload,
+                bot_username=meta.get("bot_username"),
+                account_label=meta.get("account_label"),
+                account_id=meta.get("account_id"),
+                free_search_consumed=False,
+                free_search_kind=meta.get("free_search_kind"),
+                free_search_remaining=meta.get("free_search_remaining"),
+                free_search_limit=meta.get("free_search_limit"),
+                geo_country=meta.get("geo_country"), geo_proxy=meta.get("geo_proxy"),
+                geo_hosting=meta.get("geo_hosting"), geo_provider=meta.get("geo_provider"),
+                geo_note=meta.get("geo_note"),
+            )
+            if fila_id:
+                break
+            if intento < 2:
+                await asyncio.sleep(0.05 * (intento + 1))
+
+        # ── Cuota gratuita: sólo se consume si hubo resultado y se guardó el
+        # historial. Si no, se libera la reserva; un fallo de historial nunca
+        # descuenta la búsqueda gratuita.
+        free_info = None
+        reserva = meta.get("free_reservation")
+        if reserva:
+            token = reserva.get("tokens") or reserva.get("token")
+            consumir = bool(fila_id) and estado == "completed" and not _resultado_vacio(meta.get("result"))
+            try:
+                fin = await free_search.finalizar_reserva(self.db, token, consumir)
+            except Exception:
+                logger.exception("[CUOTA] fallo finalizando la reserva; no se descontará")
+                fin = {"ok": False, "consumed": False}
+            ok_fin = bool(fin.get("ok"))
+            if consumir and not ok_fin:
+                logger.error("[CUOTA] no se pudo confirmar la reserva %s: %s", token, fin)
+            consumed = bool(consumir and ok_fin and fin.get("consumed"))
+            remaining = fin.get("remaining") if ok_fin else meta.get("free_search_remaining")
+            if remaining is None:
+                remaining = 0 if consumed else meta.get("free_search_remaining")
+            limit = meta.get("free_search_limit")
+            kind = meta.get("free_search_kind")
+            meta["free_search_consumed"] = consumed
+            if remaining is not None:
+                meta["free_search_remaining"] = int(remaining)
+            if fila_id:
+                for intento in range(3):
+                    try:
+                        ok_hist = await self.db.update_search_history_free(
+                            fila_id, consumed=consumed, remaining=remaining,
+                            limit=limit, kind=kind,
+                        )
+                        if ok_hist:
+                            break
+                    except Exception:
+                        ok_hist = False
+                    if intento < 2:
+                        await asyncio.sleep(0.05 * (intento + 1))
+                if not ok_hist:
+                    logger.warning("[CUOTA] no se pudo actualizar el historial id=%s", fila_id)
+            free_info = {"consumed": consumed, "remaining": remaining, "limit": limit}
+        elif meta.get("free_search_exempt"):
+            meta["free_search_consumed"] = False
+
+        # ── Detección de abuso (repetición/patrones): sólo tras guardar y para
+        # consultas con DNI que no fueron bloqueadas por seguridad.
+        if fila_id and usuario and meta.get("dni") and attempted and not meta.get("blocked_security_code"):
             try:
                 await abuse_detection.evaluar_consulta(
                     self.db, usuario, meta["dni"], meta.get("search_type") or "consulta",
@@ -266,21 +513,35 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
             except Exception:
                 logger.exception("[HISTORIAL] fallo en detección de abuso")
 
-        event_id = f"query_{meta.get('operation_id')}"
+        if not fila_id:
+            logger.error(
+                "[HISTORIAL] consulta no guardada: user=%s tipo=%s status=%s",
+                meta.get("user_id"), meta.get("search_type"), estado,
+            )
+            # La reserva ya se liberó arriba cuando no hubo fila_id.
+
+        # ── Alertas de WhatsApp: consulta exitosa / sin resultados / fallida.
         consultas_alertas = (os.getenv("ALERT_CONSULTATIONS", "true").strip().lower()
                              not in ("0", "false", "no", "off"))
-        if estado == "completed" and consultas_alertas:
-            await alerts.emit(self.db, "CONSULTATION", {
-                "user_id": meta.get("user_id"), "user_email": (usuario or {}).get("email"),
-                "query_type": meta.get("search_type"), "provider": meta.get("provider"),
-                "result": "Consulta completada", "duration_ms": int(duracion * 1000),
-                "operation_id": str(meta.get("operation_id")),
-            }, event_id=f"consult_{meta.get('operation_id')}")
-        elif estado == "failed" and error_code in ("server_error", "service_unavailable"):
+        if consultas_alertas and estado in ("completed", "no_results", "failed"):
+            try:
+                payload = build_consultation_payload(
+                    meta=meta, user=usuario, estado=estado, status_code=status_code,
+                    result=meta.get("result"), error_detalle=meta.get("error_detalle"),
+                    duration_ms=int(duracion * 1000), free_info=free_info,
+                )
+                await alerts.emit(
+                    self.db, "CONSULTATION", payload,
+                    event_id=f"consult_{meta.get('operation_id')}",
+                    occurred_at=meta.get("started_at"),
+                )
+            except Exception:
+                logger.exception("[ALERTAS] no se pudo construir/emitir CONSULTATION")
+        if estado == "failed" and status_code >= 500:
             await alerts.emit(self.db, "SYSTEM_ERROR", {
                 "user_id": meta.get("user_id"),
                 "where": f"consulta/{meta.get('search_type')}",
-                "reason": error_code,
+                "reason": meta.get("error_code") or "server_error",
                 "result": f"HTTP {status_code}",
                 "operation_id": str(meta.get("operation_id")),
             }, event_id=f"error_{meta.get('operation_id')}")
@@ -290,8 +551,11 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
         if not es_ruta_recuperable(path, request.method):
             return await call_next(request)
 
-        request_id = getattr(getattr(request, "state", None), "request_id", None) or uuid.uuid4().hex[:16]
+        request_id = (getattr(getattr(request, "state", None), "request_id", None)
+                      or (request.headers.get("x-request-id") or "").strip()[:64]
+                      or uuid.uuid4().hex[:16])
         request.state.request_id = request_id
+        started_at = datetime.now(timezone.utc).isoformat()
         inicio = time.monotonic()
         usuario = await self._usuario(request)
         body = await _leer_body(request)
@@ -308,31 +572,51 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
             "search_type": tipo,
             "provider": _proveedor_por_ruta(path, tipo, query),
             "operation_id": qid,
+            "started_at": started_at,
             "ip": ip,
             "user_agent": ua_str[:1000] if ua_str else None,
             "device": ua.get("device"),
             "browser": ua.get("browser"),
             "os": ua.get("os"),
             "dni": termino if (len(termino) == 8 and termino.isdigit() and _es_consulta_dni(path, query, body)) else None,
-            "blocked_test_dni": False,
             "logged": False,
         }
         token = QUERY_META.set(meta)
         try:
-            if usuario and meta.get("dni"):
+            # 1. Geobloqueo / IP baneada. Se ejecuta antes de tocar cualquier bot.
+            try:
+                geo = await geoip.comprobar_acceso(self.db, request, usuario, ip, meta)
+            except Exception:
+                logger.exception("[GEO] error comprobando acceso; se permite la consulta")
+                geo = {"bloqueado": False, "geo": {"ok": False}}
+            if geo.get("bloqueado"):
+                return await self._bloquear(
+                    request, meta, usuario, 403, time.monotonic() - inicio,
+                    code=str(geo.get("code") or "GEO_BLOCKED").lower(),
+                    message=geo.get("message") or "Consulta bloqueada por seguridad.",
+                )
+
+            # 2. DNI de prueba. Se aplica también a visitantes anónimos: el
+            # requisito es bloquear la IP que intente usar uno de esos DNI,
+            # no solo la cuenta registrada.
+            if meta.get("dni"):
                 bloqueo = await abuse_detection.aplicar_proteccion_test_dni(
-                    self.db, usuario, meta["dni"], request
+                    self.db, usuario, meta["dni"], request, ip=ip
                 )
                 if bloqueo.get("bloquear"):
-                    meta["blocked_test_dni"] = True
+                    meta["blocked_security_code"] = "test_dni_auto_ban"
                     meta["error_detalle"] = "Uso de DNI de prueba no autorizado"
-                    duracion = time.monotonic() - inicio
-                    await self._registrar(request, meta, usuario, 403, duracion,
-                                          error_detalle=meta["error_detalle"])
-                    return JSONResponse(status_code=403, content={
-                        "detail": "Tu cuenta fue suspendida por usar un DNI de prueba no autorizado.",
-                        "code": "TEST_DNI_AUTO_BAN",
-                    })
+                    if usuario and bloqueo.get("auto_ban"):
+                        mensaje = ("No se permitió la consulta por seguridad. "
+                                   "La dirección IP quedó bloqueada y la cuenta fue suspendida.")
+                    else:
+                        mensaje = ("No se permitió la consulta por seguridad. "
+                                   "La dirección IP quedó bloqueada.")
+                    return await self._bloquear(
+                        request, meta, usuario, 403, time.monotonic() - inicio,
+                        code="test_dni_auto_ban",
+                        message=mensaje,
+                    )
 
             try:
                 response = await call_next(request)
@@ -343,8 +627,10 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
                 raise
 
             duracion = time.monotonic() - inicio
-            await self._registrar(request, meta, usuario, response.status_code, duracion)
-            return response
+            respuesta_cliente, parsed_json, raw_body, sin_leer = await _materializar_respuesta(response)
+            await self._registrar(request, meta, usuario, response.status_code, duracion,
+                                  parsed_json=parsed_json, raw_body=raw_body)
+            return respuesta_cliente if respuesta_cliente is not None else response
         finally:
             QUERY_META.reset(token)
 

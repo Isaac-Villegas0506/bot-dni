@@ -85,6 +85,7 @@ class AccountManager:
         self._rr = 0
         self._lock = asyncio.Lock()
         self.loaded = False
+        self._db = None
 
     # ── Construcción ─────────────────────────────────────────────────────
 
@@ -99,6 +100,7 @@ class AccountManager:
     async def load(self, db) -> None:
         """Carga las cuentas desde la base y conecta los clientes."""
         async with self._lock:
+            self._db = db
             try:
                 rows = await db.get_telegram_accounts(include_secrets=True)
             except Exception as e:
@@ -228,6 +230,8 @@ class AccountManager:
     async def ensure_connected(self) -> None:
         """Reconecta cualquier cliente que se haya caído."""
         for account_id, client in list(self._clients.items()):
+            if not self._meta.get(account_id, {}).get("enabled", True):
+                continue
             try:
                 if not client.is_connected():
                     await client.connect()
@@ -236,13 +240,17 @@ class AccountManager:
 
     # ── Selección ────────────────────────────────────────────────────────
 
-    def _sorted_ids(self, roles: tuple[str, ...]) -> list[int]:
+    def _sorted_ids(self, roles: tuple[str, ...], account_ids=None) -> list[int]:
+        permitidas = None
+        if account_ids is not None:
+            permitidas = {int(x) for x in account_ids}
         ids = [
             account_id
             for account_id, meta in self._meta.items()
             if meta["enabled"]
             and meta["role"] in roles
             and account_id in self._clients
+            and (permitidas is None or account_id in permitidas)
         ]
         ids.sort(key=lambda i: (self._meta[i]["priority"], i))
         return ids
@@ -250,6 +258,49 @@ class AccountManager:
     def free_clients(self) -> list[TelegramClient]:
         """Cuentas habilitadas para consultas gratuitas, en orden de prioridad."""
         return [self._clients[i] for i in self._sorted_ids((ROLE_FREE, ROLE_BOTH))]
+
+    def clients_for_bot(self, allowed_account_ids=None) -> list[TelegramClient]:
+        """Cuentas gratuitas autorizadas para un bot concreto.
+
+        `None` = sin restricción explícita (todas las gratuitas habilitadas).
+        Si hay selección, solo se devuelven esas cuentas y NUNCA se cae a otras
+        no autorizadas.
+        """
+        if allowed_account_ids is None:
+            return self.free_clients()
+        return [
+            self._clients[i]
+            for i in self._sorted_ids((ROLE_FREE, ROLE_BOTH), account_ids=allowed_account_ids)
+        ]
+
+    def id_of(self, client: TelegramClient | None) -> int | None:
+        for account_id, c in self._clients.items():
+            if c is client:
+                return account_id
+        return None
+
+    async def mark_unavailable(self, client: TelegramClient | None, reason: str,
+                               fatal: bool = True) -> None:
+        """Marca una cuenta como no utilizable (sesión baneada/inválida, etc.)."""
+        account_id = self.id_of(client)
+        if account_id is None:
+            return
+        meta = self._meta.get(account_id)
+        if not meta:
+            return
+        if fatal:
+            meta["enabled"] = False
+        label = meta.get("label") or f"Cuenta {account_id}"
+        print(f"[CUENTAS] {label} marcada como no disponible: {(reason or '')[:180]}")
+        try:
+            if self._db is not None:
+                if fatal:
+                    await self._db.update_telegram_account(account_id, {"enabled": False})
+                await self._db.set_telegram_account_status(
+                    account_id, f"ERROR: {(reason or 'fallo')[:180]}"
+                )
+        except Exception:
+            pass
 
     def has_clients(self) -> bool:
         """True si ya hay cuentas de PostgreSQL cargadas en memoria."""

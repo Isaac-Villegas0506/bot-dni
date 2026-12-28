@@ -40,9 +40,14 @@ from telegram.bots.reniec.dni_gratis import query_dni_gratis
 from telegram.bots.reniec.busqueda_por_nombre import busqueda_por_nombre
 from telegram.bots.fiscalia.fiscalia import query_fiscalia
 from telegram.bots.telefonia.operadora import query_operadora as _query_operadora
-from telegram.bots.telefonia.telefono import query_telx as _query_telx
-from telegram.bots.telefonia.telefono import query_cel as _query_cel
-from telegram.bots.vehiculos.vehiculos import query_record as _query_record
+from telegram.bots.telefonia.telefono import (
+    query_telx as _query_telx, query_cel as _query_cel, TARGET_BOT as TEL_BOT,
+)
+from telegram.bots.vehiculos.vehiculos import (
+    query_record as _query_record, TARGET_BOT as VEHICLE_BOT,
+)
+from config.bots import FISCALIA_BOT
+from query_context import set_execution_meta
 
 
 def _static_dir() -> Path:
@@ -180,6 +185,26 @@ class BotClient:
         print(f"[CUENTA] consulta={consulta or '?'} tipo=GRATIS cuentas={ids}")
         return clients
 
+    def _clientes_por_bot(self, kind: str):
+        """Devuelve una función (bot) -> cuentas autorizadas para ese bot.
+
+        La selección se guarda por bot en `bot_accounts` (vía BotPool). Sin
+        selección explícita se usan todas las cuentas gratuitas habilitadas.
+        Si hay selección, solo se devuelven esas cuentas; nunca se cae a otras.
+        """
+        def resolver(bot):
+            permitidas = None
+            try:
+                if self.bot_pool is not None and hasattr(self.bot_pool, "account_ids_for"):
+                    permitidas = self.bot_pool.account_ids_for(bot)
+            except Exception:
+                permitidas = None
+            clientes = self.accounts.clients_for_bot(permitidas)
+            ids = [self.accounts.label_of(c) for c in clientes]
+            print(f"[CUENTA] bot={bot} cuentas_autorizadas={ids or 'ninguna'}")
+            return clientes
+        return resolver
+
     def _premium_client(self, consulta: str = ""):
         """
         Cuenta de las consultas de pago (rol 'premium' o 'both').
@@ -205,6 +230,11 @@ class BotClient:
         premium = self._premium_client(command_key)
         if premium is None:
             raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas premium.")
+        set_execution_meta(
+            bot_username=self.premium_bot,
+            account_label=self.accounts.label_of(premium),
+            account_id=self.accounts.id_of(premium),
+        )
         result = await _bitx_run(
             premium,
             command_key,
@@ -262,7 +292,7 @@ class BotClient:
         """Consulta DNI gratuita — pool de bots gratis con cooldown por bot."""
         await self._ensure_connection()
         return await query_dni_gratis(
-            self._free_clients("dni_gratis"), self.bot_pool, str(dni), _static_dir(),
+            self._clientes_por_bot("dni_gratis"), self.bot_pool, str(dni), _static_dir(),
             solo_bot=solo_bot,
         )
 
@@ -270,7 +300,7 @@ class BotClient:
         """Búsqueda por nombre — pool de bots gratis con cooldown por bot."""
         await self._ensure_connection()
         return await busqueda_por_nombre(
-            self._free_clients("nombre"), self.bot_pool,
+            self._clientes_por_bot("nombre"), self.bot_pool,
             nombres, paterno, materno, _static_dir(), solo_bot=solo_bot,
         )
 
@@ -282,32 +312,35 @@ class BotClient:
     async def query_fiscalia_bot(self, target: str, option_type: str) -> dict:
         """Consulta Fiscalía — pool de bots gratis."""
         await self._ensure_connection()
+        clientes = self._clientes_por_bot("fiscalia")(FISCALIA_BOT)
         return await query_fiscalia(
-            self._free_clients("fiscalia"), target, option_type, _static_dir()
+            clientes, target, option_type, _static_dir()
         )
 
     async def query_operadora(self, phone: str, solo_bot: str | None = None) -> dict:
         """Consulta operadora — pool de bots gratis con cooldown por bot."""
         await self._ensure_connection()
         return await _query_operadora(
-            self._free_clients("operadora"), phone,
+            self._clientes_por_bot("operadora"), phone,
             bot_pool=self.bot_pool, solo_bot=solo_bot,
         )
 
     async def query_telx(self, dni: str) -> dict:
         """Teléfonos por DNI — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_telx(self._free_clients("telx"), dni)
+        return await _query_telx(self._clientes_por_bot("telx")(TEL_BOT), dni)
 
     async def query_cel(self, phone: str) -> dict:
         """Titular por número — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_cel(self._free_clients("cel"), phone)
+        return await _query_cel(self._clientes_por_bot("cel")(TEL_BOT), phone)
 
     async def query_record(self, target: str) -> dict:
         """Récord vehicular — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_record(self._free_clients("record"), target, _static_dir())
+        return await _query_record(
+            self._clientes_por_bot("record")(VEHICLE_BOT), target, _static_dir(),
+        )
 
     # ── Vehículos por placa (BitxData) ───────────────────────────────────
 

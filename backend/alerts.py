@@ -26,6 +26,7 @@ EVENTOS_VALIDOS = {
     "SUSPICIOUS_LOGIN", "CREDIT_CHANGE", "SERVER_DOWN", "ADMIN_LOGIN",
     "REPEATED_DNI", "DNI_PATTERN", "TEST_DNI_USED", "AUTO_BAN",
     "ADMIN_SECURITY_CHANGE", "TEST_MESSAGE",
+    "GEO_BLOCKED",
 }
 
 _CLAVES_PROHIBIDAS = {
@@ -33,7 +34,7 @@ _CLAVES_PROHIBIDAS = {
     "refresh_token", "authorization", "otp", "codigo", "codigo_otp", "secret",
     "secreto", "api_key", "api_hash", "session", "session_string", "cookie",
     "recovery_code", "codigos_recuperacion", "dni", "dni_completo",
-    "documento", "search_term", "termino", "target", "to", "recipient",
+    "documento", "termino", "target", "to", "recipient",
     "phone", "numero", "admin_phone", "alerts_token",
 }
 
@@ -81,7 +82,7 @@ def sanear_payload(payload: dict | None) -> dict:
 
 
 async def emit(db, event_type: str, payload: dict | None = None,
-               event_id: str | None = None) -> dict:
+               event_id: str | None = None, occurred_at: str | None = None) -> dict:
     """Encola una alerta. Nunca lanza: WhatsApp no debe romper la operación."""
     try:
         if event_type not in EVENTOS_VALIDOS:
@@ -93,13 +94,15 @@ async def emit(db, event_type: str, payload: dict | None = None,
             logger.info("[ALERTAS] servicio no configurado; evento %s no encolado", event_type)
             return {"encolado": False, "motivo": "no_configurado"}
         datos = sanear_payload(payload)
-        return await db.enqueue_alert(event_type, datos, event_id=event_id)
+        return await db.enqueue_alert(event_type, datos, event_id=event_id,
+                                      occurred_at=occurred_at)
     except Exception as exc:  # noqa: BLE001
         logger.warning("[ALERTAS] no se pudo encolar %s: %s", event_type, exc)
         return {"encolado": False, "error": "fallo_cola"}
 
 
-async def _post_notify(event_id: str, event_type: str, payload: dict) -> tuple[bool, str, bool]:
+async def _post_notify(event_id: str, event_type: str, payload: dict,
+                       occurred_at: str | None = None) -> tuple[bool, str, bool]:
     """Devuelve (ok, detalle, reintentable)."""
     base = (os.getenv("WHATSAPP_ALERTS_URL") or "").strip().rstrip("/")
     token = (os.getenv("WHATSAPP_ALERTS_TOKEN") or "").strip()
@@ -109,7 +112,7 @@ async def _post_notify(event_id: str, event_type: str, payload: dict) -> tuple[b
         "event_id": event_id,
         "event": event_type,
         "payload": sanear_payload(payload),
-        "occurred_at": datetime.now(timezone.utc).isoformat(),
+        "occurred_at": occurred_at or datetime.now(timezone.utc).isoformat(),
     }
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
@@ -147,7 +150,10 @@ async def process_alert_outbox(db, limit: int = 10) -> int:
             except Exception:
                 payload = {}
         ok, detalle, reintentable = await _post_notify(
-            fila["event_id"], fila["event_type"], payload
+            fila["event_id"], fila["event_type"], payload,
+            occurred_at=(fila.get("occurred_at").isoformat()
+                         if fila.get("occurred_at") and hasattr(fila.get("occurred_at"), "isoformat")
+                         else fila.get("occurred_at")),
         )
         if ok:
             await db.mark_alert_sent(fila["id"])

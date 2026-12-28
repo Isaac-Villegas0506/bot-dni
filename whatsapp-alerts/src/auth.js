@@ -26,10 +26,11 @@ export function verifyBearerToken(header, expectedToken) {
 /**
  * Mask a normalized phone number for /status. Keeps a 2-digit prefix and a
  * 2-digit suffix: +51987654321 -> +51*******21. Never returns all digits.
- * @param {string} digits normalized digits (10-15)
- * @returns {string}
+ * @param {string|null|undefined} digits normalized digits (10-15)
+ * @returns {string|null} null when there is no number to mask
  */
 export function maskPhone(digits) {
+  if (digits === null || digits === undefined || digits === '') return null;
   const s = String(digits);
   if (s.length <= 4) return '*'.repeat(s.length);
   return `+${s.slice(0, 2)}${'*'.repeat(s.length - 4)}${s.slice(-2)}`;

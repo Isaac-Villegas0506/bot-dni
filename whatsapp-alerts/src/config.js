@@ -8,6 +8,11 @@ import { ConfigError } from './errors.js';
 
 const SERVICE_NAME = 'whatsapp-alerts';
 const NODE_ENVS = new Set(['development', 'test', 'production']);
+// Números de este despliegue. Se pueden sobrescribir por entorno, pero si la
+// variable falta no se tumba el servicio: se usan estos valores y la sesión
+// vinculada se valida contra SENDER_PHONE antes de enviar.
+const DEFAULT_ADMIN_PHONE = '51928669585';
+const DEFAULT_SENDER_PHONE = '639550180340';
 const PLACEHOLDER_RE =
   /(change[-_ ]?me|cambia[-_ ]?esto|placeholder|reemplaz|replace[-_ ]?(with|me|this)|your[-_ ]?(token|secret|key)|example[-_ ]?(only|token|secret|key)|todo[-_]?cambiar)/i;
 
@@ -46,14 +51,41 @@ function parseBoolEnv(env, name, problems, defaultValue) {
 }
 
 /**
+ * Parse a full international phone number env var (10-15 digits). Values are
+ * never echoed in error messages; only the variable name is reported.
+ * @returns {string} normalized digits, or '' when unset/invalid
+ */
+function parsePhoneEnv(env, name, problems, fallback = '') {
+  const raw = readRaw(env, name);
+  if (raw === undefined) return fallback;
+  const trimmed = raw.trim();
+  if (!/^\+?[0-9\s().-]+$/.test(trimmed)) {
+    problems.push(`${name} must contain only digits, an optional leading +, spaces, parentheses, dots or dashes.`);
+    return '';
+  }
+  const digits = trimmed.replace(/\D+/g, '');
+  const hasPlus = trimmed.startsWith('+');
+  // Sin «+» exigimos al menos 11 dígitos: así un número local de 10 dígitos
+  // (p. ej. 9175550101) no se confunde con un número internacional.
+  const minDigits = hasPlus ? 10 : 11;
+  if (digits.length < minDigits || digits.length > 15) {
+    problems.push(
+      `${name} must be a full international WhatsApp number with country code (10-15 digits, e.g. +51999999999).`,
+    );
+    return '';
+  }
+  return digits;
+}
+
+/**
  * @param {Record<string, string|undefined>} [env]
- * @returns {Readonly<{serviceName: string, version: string, nodeEnv: string, port: number, adminPhone: string, adminJid: string, alertsToken: string, sessionEncryptionKey: string, databaseUrl: string, alertsEnabled: boolean, dryRun: boolean}>}
+ * @returns {Readonly<{serviceName: string, version: string, nodeEnv: string, port: number, adminPhone: string, adminJid: string, senderPhone: string, senderJid: string, alertsToken: string, sessionEncryptionKey: string, databaseUrl: string, alertsEnabled: boolean, dryRun: boolean}>}
  */
 export function loadConfig(env = process.env) {
   const problems = [];
 
   // --- Required values -----------------------------------------------------
-  const required = ['ADMIN_PHONE', 'ALERTS_TOKEN', 'SESSION_ENCRYPTION_KEY', 'DATABASE_URL'];
+  const required = ['ALERTS_TOKEN', 'SESSION_ENCRYPTION_KEY', 'DATABASE_URL'];
   const missing = required.filter((name) => readRaw(env, name) === undefined);
   for (const name of missing) problems.push(`${name} is required.`);
 
@@ -80,23 +112,15 @@ export function loadConfig(env = process.env) {
     }
   }
 
-  // --- ADMIN_PHONE ----------------------------------------------------------
-  let adminPhone = '';
-  const rawPhone = readRaw(env, 'ADMIN_PHONE');
-  if (rawPhone !== undefined) {
-    const trimmed = rawPhone.trim();
-    if (!/^\+?[0-9\s().-]+$/.test(trimmed)) {
-      problems.push('ADMIN_PHONE must contain only digits, an optional leading +, spaces, parentheses, dots or dashes.');
-    } else {
-      const digits = trimmed.replace(/\D+/g, '');
-      if (digits.length < 10 || digits.length > 15) {
-        problems.push(
-          'ADMIN_PHONE must be a full international WhatsApp number with country code (10-15 digits, e.g. +51999999999).',
-        );
-      } else {
-        adminPhone = digits;
-      }
-    }
+  // --- ADMIN_PHONE (recipient) and SENDER_PHONE (expected linked sender) ----
+  // The sender account must be a different number than the recipient: alerts
+  // are never sent to the sender's own chat (WhatsApp "Note to self").
+  const adminPhone = parsePhoneEnv(env, 'ADMIN_PHONE', problems, DEFAULT_ADMIN_PHONE);
+  const senderPhone = parsePhoneEnv(env, 'SENDER_PHONE', problems, DEFAULT_SENDER_PHONE);
+  if (adminPhone && senderPhone && adminPhone === senderPhone) {
+    problems.push(
+      'ADMIN_PHONE and SENDER_PHONE must be different numbers: the sender account must never message its own chat.',
+    );
   }
 
   // --- ALERTS_TOKEN ---------------------------------------------------------
@@ -173,6 +197,8 @@ export function loadConfig(env = process.env) {
     port,
     adminPhone,
     adminJid: `${adminPhone}@s.whatsapp.net`,
+    senderPhone,
+    senderJid: `${senderPhone}@s.whatsapp.net`,
     alertsToken,
     sessionEncryptionKey,
     databaseUrl,

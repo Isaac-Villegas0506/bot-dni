@@ -212,7 +212,13 @@ export function createHttpApp({
     };
     const wa = whatsapp.getStatus();
     const dbOk = Boolean(snapshot?.database?.ok);
-    const deliveryReady = config.dryRun ? true : config.alertsEnabled ? Boolean(wa.connected) : true;
+    const blockedReason = wa.send_blocked_reason ?? null;
+    const senderReady = blockedReason === null;
+    const deliveryReady = config.dryRun
+      ? true
+      : config.alertsEnabled
+        ? Boolean(wa.connected) && senderReady
+        : true;
     const counts = snapshot?.counts ?? {
       pending: null,
       sent: null,
@@ -227,6 +233,8 @@ export function createHttpApp({
       connection: wa.state,
       connected: Boolean(wa.connected),
       qr_available: Boolean(wa.qr_available),
+      sender_ready: senderReady,
+      send_blocked_reason: blockedReason,
       queue: {
         pending: counts.pending,
         sent: counts.sent,
@@ -249,6 +257,13 @@ export function createHttpApp({
     return {
       ...health,
       admin_phone_masked: maskPhone(config.adminPhone),
+      sender: {
+        expected_phone_masked: config.senderPhone ? maskPhone(config.senderPhone) : null,
+        linked_phone_masked: wa.own_phone_masked ?? null,
+        matches: wa.sender_matches ?? null,
+        self_send_blocked: Boolean(wa.self_send_blocked),
+        send_blocked_reason: wa.send_blocked_reason ?? null,
+      },
       config: {
         node_env: config.nodeEnv,
         alerts_enabled: config.alertsEnabled,

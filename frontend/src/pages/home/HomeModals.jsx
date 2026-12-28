@@ -2,6 +2,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Turnstile } from '@marsidev/react-turnstile';
 import SearchOptionModal from '../../components/SearchOptionModal';
 import AlertModal from '../../components/AlertModal';
+import FreeSearchLimitModal from '../../components/FreeSearchLimitModal';
 
 /**
  * Modales de Home: selector de tipo de consulta, captcha y alertas.
@@ -9,9 +10,19 @@ import AlertModal from '../../components/AlertModal';
  * Se montan una sola vez en la raíz de Home (no dentro de cada vista) para que
  * no se desmonten a mitad de flujo cuando cambia la pantalla.
  */
-export default function HomeModals({ modals, user, darkMode, onLoginClick }) {
+export default function HomeModals({ modals, user, darkMode, onLoginClick, quotaModal }) {
     return (
         <>
+            <FreeSearchLimitModal
+                open={Boolean(quotaModal?.detalle)}
+                detalle={quotaModal?.detalle || null}
+                user={user}
+                onClose={quotaModal?.onClose}
+                onRegister={quotaModal?.onRegister}
+                onBuy={quotaModal?.onBuy}
+                onRefresh={quotaModal?.onRefresh}
+            />
+
             <SearchOptionModal
                 isOpen={modals.optionModal.isOpen}
                 onClose={modals.closeOptions}

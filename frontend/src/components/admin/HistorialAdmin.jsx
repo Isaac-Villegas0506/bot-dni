@@ -46,31 +46,89 @@ const HIST_FILTERS = [
     { id: 'Policiales', label: 'Policiales', icon: 'local_police', types: ['policiales_antpo', 'policiales_antpol', 'penales_antpen', 'judiciales_antjud'] },
 ];
 
+function estadoDetallado(h) {
+    const st = String(h?.status || '').toLowerCase();
+    const code = String(h?.error_code || '').toLowerCase();
+    if (st === 'completed') {
+        return { label: 'EXITOSA', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300' };
+    }
+    if (st === 'no_results') {
+        return { label: 'SIN RESULTADOS', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
+    }
+    if (st === 'blocked') {
+        if (code.includes('free_search') || code.includes('free_quota')) {
+            return { label: 'LÍMITE DE BÚSQUEDAS', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300' };
+        }
+        return { label: 'BLOQUEADA POR SEGURIDAD', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' };
+    }
+    if (st === 'denied') {
+        return { label: 'DENEGADA', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300' };
+    }
+    if (st === 'rejected') {
+        return { label: 'NO COMPLETADA', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300' };
+    }
+    if (st === 'failed') {
+        if (code.includes('connection') || code === 'service_unavailable') {
+            return { label: 'ERROR DE CONEXIÓN', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' };
+        }
+        if (code === 'bot_error' || code === 'bot_busy' || code === 'bot_timeout') {
+            return { label: 'ERROR DEL BOT', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' };
+        }
+        if (code.includes('server') || code.startsWith('http_5')) {
+            return { label: 'ERROR DEL SERVIDOR', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' };
+        }
+        return { label: 'ERROR', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' };
+    }
+    return { label: (h?.status || '—').toString().toUpperCase(), cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
+}
+
+function textoJson(valor) {
+    if (valor === null || valor === undefined || valor === '') return null;
+    if (typeof valor === 'string') {
+        try {
+            const parsed = JSON.parse(valor);
+            if (typeof parsed === 'object' && parsed !== null) return JSON.stringify(parsed, null, 2);
+        } catch { /* texto plano */ }
+        return valor;
+    }
+    try {
+        return JSON.stringify(valor, null, 2);
+    } catch {
+        return String(valor);
+    }
+}
+
+function duracionTexto(ms) {
+    if (ms === null || ms === undefined || ms === '') return 'No registrada';
+    const n = Number(ms);
+    if (!Number.isFinite(n)) return String(ms);
+    return n >= 1000 ? `${(n / 1000).toFixed(2)} s (${n} ms)` : `${n} ms`;
+}
+
+function JsonBloque({ titulo, valor, icono = 'data_object', abierto = false }) {
+    const texto = textoJson(valor);
+    if (!texto) return null;
+    return (
+        <details open={abierto} className="rounded-xl border border-slate-200/80 bg-white dark:border-slate-700/80 dark:bg-slate-900">
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <span className="material-icons-round text-[16px] text-slate-400" aria-hidden="true">{icono}</span>
+                {titulo}
+            </summary>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words border-t border-slate-100 bg-slate-50/70 px-4 py-3 font-mono text-[11px] leading-relaxed text-slate-700 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-300">
+                {texto}
+            </pre>
+        </details>
+    );
+}
+
 // ─── Skeleton Component ───────────────────────────────────────────────────
 function HistoryModal({ h, onClose }) {
     const info = HIST_TYPE_INFO[h.search_type] || { icon: 'search', label: h.search_type, color: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
-    const [ipInfo, setIpInfo] = useState(null);
-    const [loadingIp, setLoadingIp] = useState(false);
-
-    useEffect(() => {
-        if (h.ip_address && h.ip_address !== '—') {
-            const fetchIpInfo = async () => {
-                setLoadingIp(true);
-                try {
-                    const res = await fetch(`https://ip.guide/${h.ip_address}`);
-                    if (res.ok) {
-                        const data = await res.json();
-                        setIpInfo(data);
-                    }
-                } catch (err) {
-                    console.error("Error fetching IP info:", err);
-                } finally {
-                    setLoadingIp(false);
-                }
-            };
-            fetchIpInfo();
-        }
-    }, [h.ip_address]);
+    const estado = estadoDetallado(h);
+    const libre = h.free_search_kind
+        ? (h.free_search_consumed ? 'Sí, se consumió' : 'No se consumió')
+        : 'No aplica o cuenta exenta';
+    const geoBool = (v) => (v === true ? 'Sí' : v === false ? 'No' : 'No disponible');
 
     return (
         <Modal showCloseButton={false} isOpen onClose={onClose} size="xl" panelClassName="p-0 overflow-hidden" ariaLabel="Detalles del registro">
@@ -102,14 +160,13 @@ function HistoryModal({ h, onClose }) {
                                 Búsqueda y Usuario
                             </h4>
                             <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
-                                <DetailItem label="Término de Búsqueda" value={h.search_term} highlight />
-                                <DetailItem label="Tipo de Servicio" value={info.label} />
-                                <DetailItem label="Estado" value={h.status || 'completed'} />
-                                <DetailItem label="Proveedor" value={h.provider || 'No registrado'} />
-                                <DetailItem label="ID de operación" value={h.operation_id || 'No disponible'} />
+                                <DetailItem label="Dato buscado" value={h.search_term || '—'} highlight />
+                                <DetailItem label="Tipo de consulta" value={info.label} />
+                                <DetailItem label="Estado" value={estado.label} />
                                 {h.error_code && <DetailItem label="Código de error" value={h.error_code} />}
-                                <DetailItem label="Email de Usuario" value={h.user_email || 'No registrado'} />
-                                <DetailItem label="Nombre de Usuario" value={h.user_name || 'No registrado'} />
+                                <DetailItem label="ID de operación" value={h.operation_id || 'No disponible'} />
+                                <DetailItem label="Usuario" value={h.user_email || (h.user_id ? `ID ${h.user_id}` : 'Visitante no registrado')} />
+                                <DetailItem label="Nombre" value={h.user_name || 'No registrado'} />
                                 <DetailItem label="Fecha de Acceso" value={new Date(h.created_at).toLocaleDateString('es-PE', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'America/Lima' })} />
                                 <DetailItem label="Hora de Acceso" value={new Date(h.created_at).toLocaleTimeString('es-PE', { timeZone: 'America/Lima' })} />
                             </div>
@@ -123,9 +180,11 @@ function HistoryModal({ h, onClose }) {
                             </h4>
                             <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
                                 <DetailItem label="Dirección IP" value={h.ip_address || 'Desconocida'} highlight />
-                                <DetailItem label="País" value={loadingIp ? 'Cargando...' : (ipInfo?.location?.country || 'No disponible')} />
-                                <DetailItem label="Ciudad Aproximada" value={loadingIp ? 'Cargando...' : (ipInfo?.location?.city || 'No disponible')} />
-                                <DetailItem label="Proveedor de Internet" value={loadingIp ? 'Cargando...' : (ipInfo?.network?.autonomous_system?.organization || 'No disponible')} />
+                                <DetailItem label="País detectado" value={h.geo_country || 'No disponible'} />
+                                <DetailItem label="Proxy / VPN (proveedor)" value={geoBool(h.geo_proxy)} />
+                                <DetailItem label="Hosting / datacenter" value={geoBool(h.geo_hosting)} />
+                                <DetailItem label="Proveedor de geolocalización" value={h.geo_provider || 'No disponible'} />
+                                <DetailItem label="Nota de geolocalización" value={h.geo_note || '—'} />
                             </div>
                         </div>
 
@@ -139,30 +198,50 @@ function HistoryModal({ h, onClose }) {
                                 <DetailItem label="Tipo de Dispositivo" value={h.device || 'Desconocido'} />
                                 <DetailItem label="Sistema Operativo" value={h.os || 'Desconocido'} />
                                 <DetailItem label="Navegador y Versión" value={h.browser || 'Desconocido'} />
-                                <DetailItem label="Resolución de Pantalla" value="No registrada" />
-                                <DetailItem label="Idioma del Navegador" value="No registrado" />
                             </div>
                         </div>
 
-                        {/* Grupo 4: Sesión y Navegación */}
+                        {/* Grupo 4: Ejecución de la operación */}
                         <div className="space-y-4">
                             <h4 className="text-xs font-semibold text-slate-400 flex items-center gap-2">
-                                <span className="material-icons-round text-[16px]">travel_explore</span>
-                                Navegación y Rendimiento
+                                <span className="material-icons-round text-[16px]">settings_suggest</span>
+                                Operación y ejecución
                             </h4>
                             <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
-                                <DetailItem label="Referencia (Referrer)" value="Directo / No disponible" />
-                                <DetailItem label="Páginas Visitadas" value="1 (Solo registro actual)" />
-                                <DetailItem label="Tiempo en Página" value="No registrado" />
-                                <DetailItem label="Clicks en la web" value="No registrado" />
-                                <DetailItem label="Cookies y Sesiones" value="Activas" />
-                                <DetailItem label="ID de Sesión" value="No registrado" />
-                                <DetailItem label="Errores de Navegador" value="Ninguno registrado" />
-                                <DetailItem label="Velocidad de Carga" value="No registrada" />
+                                <DetailItem label="Bot utilizado" value={h.bot_username || h.provider || 'No registrado'} />
+                                <DetailItem label="Cuenta utilizada" value={h.account_label || (h.account_id ? `ID ${h.account_id}` : 'No registrada')} />
+                                <DetailItem label="Duración" value={duracionTexto(h.duration_ms)} />
+                                <DetailItem label="Se intentó ejecutar" value={h.attempted === true ? 'Sí' : h.attempted === false ? 'No' : 'No disponible'} />
+                                <DetailItem label="Búsqueda gratuita" value={libre} />
+                                {h.free_search_limit !== null && h.free_search_limit !== undefined && (
+                                    <DetailItem label="Cupo gratuito" value={`${h.free_search_remaining ?? '—'} restantes de ${h.free_search_limit} (${h.free_search_kind || '—'})`} />
+                                )}
                             </div>
                         </div>
                     </div>
-                    
+
+                    {/* Datos consultados y respuesta real del servicio */}
+                    <div className="space-y-3">
+                        <h4 className="text-xs font-semibold text-slate-400 flex items-center gap-2">
+                            <span className="material-icons-round text-[16px]">storage</span>
+                            Datos consultados y respuesta real del servicio
+                        </h4>
+                        <JsonBloque titulo="Entrada exacta de la consulta (query_payload)" valor={h.query_payload} icono="list_alt" abierto />
+                        <JsonBloque titulo="Resultado estructurado devuelto por el servicio" valor={h.result} icono="storage" abierto />
+                        {h.error_message && (
+                            <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 dark:border-rose-900/60 dark:bg-rose-950/20">
+                                <p className="text-xs font-semibold text-rose-800 dark:text-rose-300">Error original o descripción</p>
+                                <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-relaxed text-rose-800 dark:text-rose-200">{h.error_message}</p>
+                            </div>
+                        )}
+                        <JsonBloque titulo="Respuesta original del servicio (response_raw)" valor={h.response_raw} icono="code" />
+                        {!h.query_payload && !h.result && !h.response_raw && !h.error_message && (
+                            <p className="text-xs text-slate-500 dark:text-slate-400">
+                                Este registro no contiene contenido adicional guardado.
+                            </p>
+                        )}
+                    </div>
+
                     {/* User Agent Raw */}
                     {h.user_agent && (
                         <div className="space-y-2 mt-4">
@@ -259,16 +338,8 @@ export default function HistorialAdmin() {
 
     const filtered = history;
     const totalPages = Math.max(1, Math.ceil(total / 25));
-    const STATUS_LABEL = {
-        completed: { label: 'Completada', cls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300' },
-        no_results: { label: 'Sin resultados', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' },
-        failed: { label: 'Fallida', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' },
-        rejected: { label: 'Rechazada', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300' },
-        denied: { label: 'Denegada', cls: 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300' },
-        blocked: { label: 'Bloqueada', cls: 'bg-rose-50 text-rose-700 dark:bg-rose-500/10 dark:text-rose-300' },
-    };
-    const estadoChip = (status) => {
-        const info = STATUS_LABEL[status] || { label: status || '—', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' };
+    const estadoChip = (registro) => {
+        const info = estadoDetallado(typeof registro === 'string' ? { status: registro } : registro);
         return <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${info.cls}`}>{info.label}</span>;
     };
 
@@ -293,7 +364,7 @@ export default function HistorialAdmin() {
                 </div>
             )}
                     <h2 className="text-[20px] font-medium tracking-[-0.02em] text-slate-900 dark:text-white">Registro de Auditoría</h2>
-                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-xs md:text-sm font-medium">Historial real de consultas con estado, proveedor e identificador de operación. Paginación desde el servidor.</p>
+                    <p className="text-slate-500 dark:text-slate-400 mt-1 text-xs md:text-sm font-medium">Historial real de consultas con estado, bot, cuenta, respuesta del servicio y datos consultados. Paginación desde el servidor.</p>
                 </div>
                 <div className="flex items-center gap-2 w-full">
                     <div className="relative flex-1 group">
@@ -468,7 +539,7 @@ export default function HistorialAdmin() {
                                             </div>
                                         </td>
                                         <td className="px-6 py-4">
-                                            {estadoChip(h.status)}
+                                            {estadoChip(h)}
                                             {h.error_code && <p className="mt-1 font-mono text-[10px] text-slate-400">{h.error_code}</p>}
                                         </td>
                                         <td className="px-6 py-4 text-right">
@@ -543,7 +614,7 @@ export default function HistorialAdmin() {
 )}
 </div>
 <div className="mt-1.5 flex items-center gap-2">
-{estadoChip(h.status)}
+{estadoChip(h)}
 {h.provider && <span className="text-[9px] text-slate-400">{h.provider}</span>}
 </div>
 </div>

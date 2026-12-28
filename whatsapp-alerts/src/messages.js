@@ -65,6 +65,58 @@ export function formatAmount(amount, currency) {
   return AMOUNT_NUMBER_FORMAT.format(amount);
 }
 
+/** Friendly Spanish labels for backend query_status codes. */
+const QUERY_STATUS_LABELS = Object.freeze({
+  completed: 'Completada',
+  no_results: 'Sin resultados',
+  failed: 'Fallida',
+  blocked: 'Bloqueada',
+  pending: 'Pendiente',
+  cancelled: 'Cancelada',
+  timeout: 'Tiempo agotado',
+});
+
+/**
+ * Friendly service labels. Real bot usernames (bot_username/provider) are
+ * never rendered: the service is derived from the query type instead.
+ */
+const SERVICE_RULES = Object.freeze([
+  { pattern: /^(?:dni|dni_premium)$/, label: 'RENIEC / DNI' },
+  { pattern: /^name$/, label: 'Búsqueda por nombre' },
+  { pattern: /^(?:fiscalia_|caso_fiscal$)/, label: 'Fiscalía' },
+  { pattern: /^(?:reniec_|familiares_|acta_)/, label: 'RENIEC / Registro civil' },
+  { pattern: /^metadata$/, label: 'Metadatos' },
+  { pattern: /^busqueda_facial$/, label: 'Búsqueda facial' },
+  { pattern: /^telefono_/, label: 'Telefonía' },
+  { pattern: /^delitos_/, label: 'Denuncias' },
+  { pattern: /^(?:policiales_|penales_|judiciales_)/, label: 'Antecedentes' },
+  { pattern: /^(?:record_vehicular|vehiculo_)/, label: 'Vehículos' },
+  { pattern: /^sunat_/, label: 'SUNAT' },
+  { pattern: /^propiedad/, label: 'Propiedades' },
+  { pattern: /^receta_/, label: 'Recetas médicas' },
+  { pattern: /^descanso_/, label: 'Descansos médicos' },
+  { pattern: /^voucher_/, label: 'Vouchers de pago' },
+  { pattern: /^(?:nombres_venezuela|cedula_venezolana)$/, label: 'Venezuela' },
+  { pattern: /^estudios_/, label: 'Estudios' },
+  { pattern: /^gastos_/, label: 'Compras e historial' },
+]);
+
+/**
+ * Map a backend query type (e.g. "dni_premium", "telefono_titular") to a
+ * friendly service label. Unknown types fall back to a generic label and are
+ * never echoed raw, so a bot username can never appear here.
+ * @param {unknown} queryType
+ * @returns {string}
+ */
+export function friendlyServiceLabel(queryType) {
+  const type = String(queryType ?? '').trim().toLowerCase();
+  if (!type) return 'Consulta general';
+  for (const rule of SERVICE_RULES) {
+    if (rule.pattern.test(type)) return rule.label;
+  }
+  return 'Consulta general';
+}
+
 const DEFAULT_LABELS = Object.freeze({
   user_id: 'Usuario',
   user_email: 'Email',
@@ -104,6 +156,12 @@ const DEFAULT_LABELS = Object.freeze({
   dni_masked: 'DNI',
   test_dni_masked: 'DNI de prueba',
   documento_masked: 'Documento',
+  query_type_label: 'Tipo de consulta',
+  query_status: 'Estado',
+  account_label: 'Cuenta',
+  free_search_consumed: 'Búsqueda gratuita',
+  free_search_remaining: 'Búsquedas gratuitas restantes',
+  free_search_limit: 'Límite de búsquedas gratuitas',
 });
 
 // Field display order used to append any provided field not explicitly listed
@@ -111,7 +169,7 @@ const DEFAULT_LABELS = Object.freeze({
 const FALLBACK_ORDER = [
   'reason', 'result', 'detail', 'user_id', 'user_email', 'dni_masked', 'test_dni_masked', 'documento_masked',
   'search_term', 'query_type', 'plan', 'credits', 'credits_before', 'credits_delta', 'credits_after',
-  'credits_added', 'amount', 'currency', 'provider', 'reference', 'operation_id', 'service', 'error_code',
+  'credits_added', 'amount', 'currency', 'reference', 'operation_id', 'service', 'error_code',
   'count', 'occurrences', 'distinct', 'threshold', 'window_minutes', 'suspicion', 'incident_id',
   'pattern_types', 'pattern', 'attempts', 'duration_ms', 'duration_hours', 'change', 'ip', 'location',
 ];
@@ -131,17 +189,9 @@ export const TEMPLATES = Object.freeze({
     f('Plan', 'plan'),
     f('Créditos', 'credits'),
   ],
-  CONSULTATION: [
-    f('Usuario', 'user_id'),
-    f('Email', 'user_email'),
-    f('Término consultado', ['search_term', 'dni_masked']),
-    f('Tipo de consulta', 'query_type'),
-    f('Proveedor', 'provider'),
-    f('Resultado', 'result'),
-    f('Duración', 'duration_ms'),
-    f('Créditos restantes', 'credits_after'),
-    f('ID de operación', 'operation_id'),
-  ],
+  // CONSULTATION is rendered by buildConsultationMessage(): a detailed report
+  // with type, searched data, real result fields, status, reason, friendly
+  // service label, account, date/time and free-search quota.
   SYSTEM_ERROR: [
     f('Usuario', 'user_id'),
     f('Servicio', 'service'),
@@ -247,6 +297,15 @@ export const TEMPLATES = Object.freeze({
     f('Detalle', 'detail'),
     f('IP', 'ip'),
   ],
+  GEO_BLOCKED: [
+    f('Usuario', 'user_id'),
+    f('Email', 'user_email'),
+    f('IP', 'ip'),
+    f('Ubicación', 'location'),
+    f('Motivo', 'reason'),
+    f('Resultado', 'result'),
+    f('Detalle', 'detail'),
+  ],
   TEST_MESSAGE: [
     f('Detalle', 'detail'),
     f('Resultado', 'result'),
@@ -270,12 +329,25 @@ function sanitizeEmailForRender(value) {
   return truncateText(redactSecretsInText(email), 254);
 }
 
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/** Identifiers such as UUID operation ids are correlation refs, not secrets. */
+function sanitizeIdentifierForRender(value, maxLength = 100) {
+  const text = toSingleLine(String(value ?? ''));
+  if (!text) return '';
+  const safe = UUID_RE.test(text) ? text : sanitizeFreeText(text, { maxLength });
+  return truncateText(safe, maxLength);
+}
+
 /**
  * Render one field value safely. Numeric formatting is applied only to real
  * numbers; everything else is treated as untrusted text and sanitised.
  */
 function renderValue(field, value, payload) {
   if (field === 'user_email') return sanitizeEmailForRender(value);
+  if (field === 'operation_id' || field === 'reference') {
+    return sanitizeIdentifierForRender(value, PAYLOAD_FIELDS[field]?.max ?? 100);
+  }
   if (field === 'amount' && typeof value === 'number') {
     return formatAmount(value, typeof payload.currency === 'string' ? payload.currency : undefined);
   }
@@ -302,6 +374,179 @@ function renderValue(field, value, payload) {
   return sanitizeFreeText(String(value), { maxLength: max });
 }
 
+const MAX_RENDERED_RESULT_FIELDS = 20;
+
+function rawQueryStatus(payload) {
+  return hasValue(payload, 'query_status') ? String(payload.query_status).trim().toLowerCase() : '';
+}
+
+function queryTypeLabel(payload) {
+  if (hasValue(payload, 'query_type_label')) {
+    const friendly = sanitizeFreeText(String(payload.query_type_label), { maxLength: 80 });
+    if (friendly) return friendly;
+  }
+  if (!hasValue(payload, 'query_type')) return 'No indicada';
+  const humanized = sanitizeFreeText(String(payload.query_type), { maxLength: 60 })
+    .replace(/_/g, ' ')
+    .trim();
+  if (!humanized) return 'No indicada';
+  return humanized.charAt(0).toUpperCase() + humanized.slice(1);
+}
+
+function queryStatusLabel(payload) {
+  const raw = rawQueryStatus(payload);
+  if (!raw) return 'No indicado';
+  if (QUERY_STATUS_LABELS[raw]) return QUERY_STATUS_LABELS[raw];
+  const humanized = sanitizeFreeText(raw, { maxLength: 40 }).replace(/_/g, ' ').trim();
+  if (!humanized) return 'No indicado';
+  return humanized.charAt(0).toUpperCase() + humanized.slice(1);
+}
+
+function searchedValueText(payload) {
+  for (const key of ['search_term', 'dni_masked', 'test_dni_masked', 'documento_masked']) {
+    if (!hasValue(payload, key)) continue;
+    const value = sanitizeFreeText(String(payload[key]), { maxLength: 120 });
+    if (value) return value;
+  }
+  return 'No indicado';
+}
+
+function accountText(payload) {
+  if (hasValue(payload, 'account_label')) {
+    const label = sanitizeFreeText(String(payload.account_label), { maxLength: 120 });
+    if (label) return label;
+  }
+  if (typeof payload.account_id === 'number' && Number.isInteger(payload.account_id)) {
+    return `Cuenta #${payload.account_id}`;
+  }
+  return 'No indicada';
+}
+
+function consultationResultText(payload) {
+  if (hasValue(payload, 'result')) {
+    const result = sanitizeFreeText(String(payload.result), { maxLength: 300 });
+    if (result) return result;
+  }
+  const status = rawQueryStatus(payload);
+  if (status === 'no_results') return 'El servicio no encontró información para el dato consultado.';
+  if (status === 'failed') return 'No se entregaron resultados.';
+  return 'Sin resumen de resultado.';
+}
+
+function consultationReasonText(payload) {
+  if (hasValue(payload, 'reason')) {
+    const reason = sanitizeFreeText(String(payload.reason), { maxLength: 360 });
+    if (reason) return reason;
+  }
+  const status = rawQueryStatus(payload);
+  if (status === 'completed') return 'No aplica (consulta completada correctamente).';
+  if (status === 'no_results') {
+    return 'El servicio respondió correctamente, pero no encontró información para el dato consultado.';
+  }
+  if (status === 'failed') return 'No se pudo completar la consulta.';
+  return 'No especificado.';
+}
+
+function freeSearchText(payload) {
+  const consumedKnown = typeof payload.free_search_consumed === 'boolean';
+  const remaining = Number.isInteger(payload.free_search_remaining) ? payload.free_search_remaining : null;
+  const limit = Number.isInteger(payload.free_search_limit) ? payload.free_search_limit : null;
+  if (!consumedKnown && remaining === null && limit === null) return null;
+  let text = consumedKnown
+    ? payload.free_search_consumed
+      ? 'consumida'
+      : 'no consumida'
+    : 'sin dato de consumo';
+  if (remaining !== null && limit !== null) text += ` · restan ${remaining} de ${limit}`;
+  else if (remaining !== null) text += ` · restan ${remaining}`;
+  else if (limit !== null) text += ` · límite ${limit}`;
+  return text;
+}
+
+function consultationResultLines(payload) {
+  const items = Array.isArray(payload.result_fields) ? payload.result_fields : [];
+  const lines = [];
+  let shown = 0;
+  for (const item of items) {
+    if (!isPlainObject(item)) continue;
+    if (typeof item.label !== 'string' || typeof item.value !== 'string') continue;
+    const label = sanitizeFreeText(item.label, { maxLength: 60 }) || 'Dato';
+    const value = sanitizeFreeText(item.value, { maxLength: 240 });
+    if (!value) continue;
+    lines.push(`• ${label}: ${value}`);
+    shown += 1;
+    if (shown >= MAX_RENDERED_RESULT_FIELDS) break;
+  }
+  if (items.length > shown && shown > 0) {
+    lines.push(`… y ${items.length - shown} campo(s) más.`);
+  }
+  return lines;
+}
+
+/**
+ * Detailed, friendly report for CONSULTATION alerts. It always shows the
+ * query type, searched value, real result (summary + returned fields),
+ * status, reason, friendly service label, account and date/time; the real
+ * bot username and provider are never rendered.
+ */
+function buildConsultationMessage({ eventId, title, payload, eventTime }) {
+  const peruTime = formatPeruDateTime(eventTime);
+  const ref = truncateText(toSingleLine(String(eventId ?? '')), 100);
+  const reasonText = consultationReasonText(payload);
+  const detailText = hasValue(payload, 'detail')
+    ? sanitizeFreeText(String(payload.detail), { maxLength: 300 })
+    : '';
+  const detailLines = detailText && detailText !== reasonText ? [`Detalle: ${detailText}`] : [];
+
+  const lines = [
+    `🛎️ *ALERTA ADMIN — ${title}*`,
+    'Código: CONSULTATION',
+    `Ref: ${ref}`,
+    '',
+    `📅 Fecha y hora: ${peruTime} (hora Perú)`,
+    '',
+    '🔎 *Datos de la consulta*',
+    `Tipo de consulta: ${queryTypeLabel(payload)}`,
+    `Dato buscado: ${searchedValueText(payload)}`,
+    `Estado: ${queryStatusLabel(payload)}`,
+    `Resultado: ${consultationResultText(payload)}`,
+    `Motivo: ${reasonText}`,
+    ...detailLines,
+    `Servicio: ${friendlyServiceLabel(payload.query_type)}`,
+    `Cuenta: ${accountText(payload)}`,
+  ];
+
+  const resultLines = consultationResultLines(payload);
+  lines.push('', '📄 *Resultado real (datos devueltos)*');
+  if (resultLines.length > 0) lines.push(...resultLines);
+  else lines.push('Sin datos devueltos.');
+
+  const requester = [];
+  if (hasValue(payload, 'user_id')) {
+    requester.push(`Usuario: ${sanitizeFreeText(String(payload.user_id), { maxLength: 64 })}`);
+  }
+  if (hasValue(payload, 'user_email')) {
+    requester.push(`Email: ${sanitizeEmailForRender(payload.user_email)}`);
+  }
+  if (requester.length > 0) lines.push('', '👤 *Solicitante*', ...requester);
+
+  const metadata = [];
+  if (typeof payload.duration_ms === 'number' && Number.isFinite(payload.duration_ms)) {
+    metadata.push(`⏱️ Duración: ${payload.duration_ms} ms`);
+  }
+  const freeSearch = freeSearchText(payload);
+  if (freeSearch) metadata.push(`🎟️ Cuota gratuita: ${freeSearch}`);
+  if (hasValue(payload, 'operation_id')) {
+    metadata.push(`🧾 ID de operación: ${sanitizeIdentifierForRender(payload.operation_id, 100)}`);
+  }
+  if (hasValue(payload, 'error_code')) {
+    metadata.push(`⚠️ Código de error: ${sanitizeFreeText(String(payload.error_code), { maxLength: 64 })}`);
+  }
+  if (metadata.length > 0) lines.push('', ...metadata);
+
+  return truncateText(lines.join('\n'), MAX_MESSAGE_LENGTH);
+}
+
 /**
  * Build the WhatsApp message for a validated alert.
  * @param {{eventId: string, event: string, payload: Record<string, any>, occurredAt?: Date|string|number}} alert
@@ -314,6 +559,9 @@ export function formatAlertMessage({ eventId, event, payload, occurredAt } = {})
   if (!isPlainObject(payload)) throw new TypeError('payload must be a plain object');
   const title = EVENT_TITLES[event];
   const eventTime = occurredAt === undefined || occurredAt === null ? new Date() : occurredAt;
+  if (event === 'CONSULTATION') {
+    return buildConsultationMessage({ eventId, title, payload, eventTime });
+  }
   const peruTime = formatPeruDateTime(eventTime);
   // event_id is already constrained to [A-Za-z0-9:_-]{8,100}; keep digits intact
   // so correlation references such as evt_12345678 are not mangled.

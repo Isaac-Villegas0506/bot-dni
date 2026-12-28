@@ -7,6 +7,8 @@ from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados, check_antispam
 from config.bots import FREE_BOTS
 from bot_pool import BotsNoDisponiblesError
+from query_context import set_execution_meta
+from telegram.accounts import account_manager
 
 _WAIT_KWS = ["procesando", "wait", "recopilando", "buscando", "cargando", "analizando", "espere", "moment"]
 
@@ -14,6 +16,25 @@ _WAIT_KWS = ["procesando", "wait", "recopilando", "buscando", "cargando", "anali
 # misma (clients[0]); con una sola cuenta rota el trabajo y la otra nunca se
 # usaba. Ahora se alterna el inicio entre las cuentas habilitadas.
 _ACCOUNT_TURN = 0
+
+
+def _clientes_para(clients, bot):
+    """Lista de cuentas permitidas para este bot (respeta la selección del panel)."""
+    if callable(clients):
+        try:
+            return list(clients(bot) or [])
+        except Exception:
+            return []
+    return list(clients or [])
+
+
+def _error_cuenta_fatal(msg: str) -> bool:
+    m = (msg or "").lower()
+    return any(k in m for k in (
+        "authkeyduplicated", "authkeyunregistered", "authkeyinvalid",
+        "userdeactivated", "sessionrevoked", "sessionexpired",
+        "user is banned", "banned", "session file", "authorization key",
+    ))
 
 
 async def _liberar(bot_pool, bot: str, outcome: str, error: str | None = None,
@@ -139,6 +160,9 @@ async def query_dni_gratis(
 
     if solo_bot:
         candidatos = [solo_bot]
+    elif bot_pool is not None and hasattr(bot_pool, "candidates_for"):
+        # Solo bots del tipo adecuado (DNI o "todas"); nunca un bot de nombre.
+        candidatos = bot_pool.candidates_for("dni")
     elif bot_pool is not None and getattr(bot_pool, "orden", None):
         # El pool es la fuente de verdad (incluye lo que el panel da de alta).
         candidatos = list(bot_pool.orden)
@@ -164,8 +188,20 @@ async def query_dni_gratis(
         probados += 1
 
         try:
-            active_client = clients[(inicio_cuenta + turno) % len(clients)]
+            lista_clientes = _clientes_para(clients, bot)
+            if not lista_clientes:
+                msg = f"El bot {bot} no tiene cuentas autorizadas/disponibles para consultas gratuitas."
+                print(f"⚠️ {msg}")
+                await _liberar(bot_pool, bot, "sin_resultados")
+                last_err = msg
+                continue
+            active_client = lista_clientes[(inicio_cuenta + turno) % len(lista_clientes)]
             turno += 1
+            set_execution_meta(
+                bot_username=bot,
+                account_label=account_manager.label_of(active_client),
+                account_id=account_manager.id_of(active_client),
+            )
             print(f"🤖 Consultando DNI {dni} en {bot}...")
             texto, img = await _consultar_en(bot, active_client, dni, static_base_dir)
             await _liberar(bot_pool, bot, "success", aplicar_cooldown=not solo_bot)
@@ -177,6 +213,11 @@ async def query_dni_gratis(
         except Exception as e:
             print(f"⚠️ Err {bot}: {e}")
             msg = str(e)
+            if _error_cuenta_fatal(msg):
+                try:
+                    await account_manager.mark_unavailable(active_client, msg, fatal=True)
+                except Exception:
+                    pass
             if "POR FAVOR ESPERA" in msg:
                 await _liberar(bot_pool, bot, "antispam", error=msg,
                                segundos=_segundos(msg), aplicar_cooldown=not solo_bot)
@@ -188,7 +229,10 @@ async def query_dni_gratis(
 
     if last_err and "POR FAVOR ESPERA" in str(last_err):
         raise Exception(last_err)
-    raise Exception(f"No results: {last_err}")
+    # Un fallo de todos los bots (timeout, sin cuentas, error de red) NO es
+    # «sin resultados». Antes se lanzaba "No results: ..." y la API lo convertía
+    # en 404; el historial lo guardaba como no_results y ocultaba el error real.
+    raise Exception(str(last_err) if last_err else "Todos los bots fallaron")
 
 
 def _segundos(texto: str):

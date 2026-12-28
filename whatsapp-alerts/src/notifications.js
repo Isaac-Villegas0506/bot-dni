@@ -16,7 +16,10 @@ import {
 import {
   digitsOnly,
   isPlainObject,
+  maskGroupedDnis,
+  maskGroupedPhones,
   maskDigitRuns,
+  redactBotNames,
   redactSecretsInText,
   sanitizeFreeText,
   toSingleLine,
@@ -161,7 +164,10 @@ function cleanText(raw, spec, rawKey) {
   }
   // Redact secrets first so masking/truncation applies to the safe result.
   let out = redactSecretsInText(cleaned);
-  out = maskDigitRuns(out).trim();
+  out = redactBotNames(out);
+  out = maskGroupedPhones(out);
+  out = maskDigitRuns(out);
+  out = maskGroupedDnis(out).trim();
   out = truncateText(out, spec.max).trim();
   return out || undefined;
 }
@@ -275,6 +281,50 @@ function normalizeField(canonical, spec, raw, rawKey) {
         throw fieldError('invalid_payload_field', 'Field must be a 3-letter currency code (e.g. PEN).', rawKey);
       }
       return code;
+    }
+    case 'boolean': {
+      if (typeof raw !== 'boolean') {
+        throw fieldError('invalid_payload_field', 'Field must be a boolean.', rawKey);
+      }
+      return raw;
+    }
+    case 'result_fields': {
+      if (!Array.isArray(raw)) {
+        throw fieldError('invalid_payload_field', 'Field must be an array of {label, value} objects.', rawKey);
+      }
+      if (raw.length > spec.maxItems) {
+        throw fieldError(
+          'invalid_payload_field',
+          `Field must contain at most ${spec.maxItems} result fields.`,
+          rawKey,
+        );
+      }
+      const out = [];
+      for (let i = 0; i < raw.length; i++) {
+        const item = raw[i];
+        const itemKey = `${rawKey}[${i}]`;
+        if (!isPlainObject(item)) {
+          throw fieldError('invalid_payload_field', 'Each result field must be a {label, value} object.', itemKey);
+        }
+        const keys = Object.keys(item);
+        if (
+          keys.length !== 2 ||
+          !keys.includes('label') ||
+          !keys.includes('value') ||
+          typeof item.label !== 'string' ||
+          typeof item.value !== 'string'
+        ) {
+          throw fieldError(
+            'invalid_payload_field',
+            'Each result field must contain only string "label" and "value" properties.',
+            itemKey,
+          );
+        }
+        const label = cleanText(item.label, { max: spec.labelMax }, `${itemKey}.label`);
+        const value = cleanText(item.value, { max: spec.valueMax }, `${itemKey}.value`);
+        if (label && value) out.push({ label, value });
+      }
+      return out.length > 0 ? out : undefined;
     }
     default:
       throw new Error(`Unsupported payload field type for ${canonical}`);

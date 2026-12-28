@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
@@ -9,7 +9,40 @@ import {
     mensajeDeRespuesta,
 } from '../utils/mensajes';
 
-export function useSearch({ notify } = {}) {
+function detalleObjeto(data) {
+    return data && typeof data.detail === 'object' && data.detail !== null ? data.detail : null;
+}
+
+function bloqueoDeSeguridad(data) {
+    const detalle = detalleObjeto(data);
+    const code = data?.code || detalle?.code;
+    switch (code) {
+        case 'GEO_BLOCKED':
+            return {
+                type: 'warning', title: 'Consulta no disponible en tu ubicación',
+                message: 'Por seguridad, las consultas solo están disponibles desde Perú.',
+            };
+        case 'GEO_PROXY_BLOCKED':
+            return {
+                type: 'warning', title: 'Conexión no permitida',
+                message: 'No se permiten consultas mediante proxy o VPN. Desactívalo y vuelve a intentarlo.',
+            };
+        case 'IP_BLOCKED':
+            return {
+                type: 'warning', title: 'Consulta bloqueada',
+                message: 'Tu conexión está bloqueada para realizar consultas. Si crees que es un error, contacta con soporte.',
+            };
+        case 'TEST_DNI_AUTO_BAN':
+            return {
+                type: 'warning', title: 'Consulta bloqueada',
+                message: 'No se permitió la consulta por seguridad. La dirección IP quedó bloqueada.',
+            };
+        default:
+            return null;
+    }
+}
+
+export function useSearch({ notify, onQuotaBlocked } = {}) {
     const { token, openWelcomeModal, refreshUser } = useAuth();
     const { loading, showLoading, hideLoading, registerAbort, showDonation, openDonation, closeDonation } = useLoading();
 
@@ -28,6 +61,23 @@ export function useSearch({ notify } = {}) {
     const [downloadUrl, setDownloadUrl] = useState(null);
     const [totalResults, setTotalResults] = useState(0);
     const [alertMessage, setAlertMessage] = useState(null);
+    const [freeQuota, setFreeQuota] = useState(null);
+
+    const refreshFreeQuota = useCallback(async () => {
+        try {
+            const headers = token ? { Authorization: `Bearer ${token}` } : {};
+            const r = await fetch(getApiUrl('/api/free-search/status'), { headers, cache: 'no-store' });
+            if (!r.ok) return null;
+            const data = await r.json();
+            setFreeQuota(data);
+            return data;
+        } catch {
+            // El servidor seguirá validando la cuota al consultar.
+            return null;
+        }
+    }, [token]);
+
+    useEffect(() => { refreshFreeQuota(); }, [refreshFreeQuota]);
 
     /**
      * Publica un aviso para el modal.
@@ -68,6 +118,20 @@ export function useSearch({ notify } = {}) {
             try { data = await res.json(); } catch { /* respuesta no-JSON */ }
 
             if (!res.ok) {
+                const extra = detalleObjeto(data);
+                if (res.status === 429 && extra?.code === 'FREE_SEARCH_LIMIT') {
+                    onQuotaBlocked?.(extra);
+                    return;
+                }
+                if (extra?.code === 'FREE_SEARCH_BUSY' || extra?.code === 'FREE_QUOTA_UNAVAILABLE') {
+                    avisar(extra.message || 'No se pudo verificar tu cupo gratuito. Inténtalo de nuevo.', 'warning', 'Espera un momento');
+                    return;
+                }
+                const bloqueo = bloqueoDeSeguridad(data);
+                if (bloqueo) {
+                    avisar(bloqueo.message, bloqueo.type, bloqueo.title);
+                    return;
+                }
                 const { type, title, message } = mensajeDeRespuesta(res.status, data.detail, 'dni', dniVal);
                 avisar(message, type, title);
                 return;
@@ -92,6 +156,7 @@ export function useSearch({ notify } = {}) {
             }
         } finally {
             hideLoading();
+            refreshFreeQuota();
         }
     };
 
@@ -112,6 +177,20 @@ export function useSearch({ notify } = {}) {
             try { data = await res.json(); } catch { /* respuesta no-JSON */ }
 
             if (!res.ok) {
+                const extra = detalleObjeto(data);
+                if (res.status === 429 && extra?.code === 'FREE_SEARCH_LIMIT') {
+                    onQuotaBlocked?.(extra);
+                    return;
+                }
+                if (extra?.code === 'FREE_SEARCH_BUSY' || extra?.code === 'FREE_QUOTA_UNAVAILABLE') {
+                    avisar(extra.message || 'No se pudo verificar tu cupo gratuito. Inténtalo de nuevo.', 'warning', 'Espera un momento');
+                    return;
+                }
+                const bloqueo = bloqueoDeSeguridad(data);
+                if (bloqueo) {
+                    avisar(bloqueo.message, bloqueo.type, bloqueo.title);
+                    return;
+                }
                 const { type, title, message } = mensajeDeRespuesta(res.status, data.detail, 'name');
                 avisar(message, type, title);
                 return;
@@ -134,6 +213,7 @@ export function useSearch({ notify } = {}) {
             }
         } finally {
             hideLoading();
+            refreshFreeQuota();
         }
     };
 
@@ -164,6 +244,7 @@ export function useSearch({ notify } = {}) {
         loading,
         showDonation, openDonation, closeDonation,
         alertMessage, setAlertMessage,
+        freeQuota, refreshFreeQuota,
         // Actions
         searchDirectDni,
         searchByName,

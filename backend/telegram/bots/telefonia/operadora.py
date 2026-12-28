@@ -9,6 +9,8 @@ import re
 from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados, check_antispam
 from config.bots import FREE_BOTS
+from query_context import set_execution_meta
+from telegram.accounts import account_manager
 from bot_pool import BotsNoDisponiblesError
 
 _WAIT_KWS = ["procesando", "wait", "buscando", "cargando", "espere", "moment"]
@@ -144,6 +146,8 @@ async def query_operadora(
 
     if solo_bot:
         candidatos = [solo_bot]
+    elif bot_pool is not None and hasattr(bot_pool, "candidates_for"):
+        candidatos = bot_pool.candidates_for("operadora")
     elif bot_pool is not None and getattr(bot_pool, "orden", None):
         candidatos = list(bot_pool.orden)
     else:
@@ -165,8 +169,20 @@ async def query_operadora(
         probados += 1
 
         try:
-            active_client = clients[turno % len(clients)]
+            lista_clientes = clients(bot) if callable(clients) else clients
+            lista_clientes = list(lista_clientes or [])
+            if not lista_clientes:
+                msg = f"El bot {bot} no tiene cuentas autorizadas/disponibles para verificación de operadora."
+                await _liberar(bot_pool, bot, "sin_resultados")
+                last_err = msg
+                continue
+            active_client = lista_clientes[turno % len(lista_clientes)]
             turno += 1
+            set_execution_meta(
+                bot_username=bot,
+                account_label=account_manager.label_of(active_client),
+                account_id=account_manager.id_of(active_client),
+            )
             data = await _consultar_en(bot, active_client, phone)
             await _liberar(bot_pool, bot, "success", aplicar_cooldown=not solo_bot)
             return data

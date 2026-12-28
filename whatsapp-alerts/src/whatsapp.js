@@ -18,7 +18,8 @@
 import { EventEmitter } from 'node:events';
 import makeWASocket from 'baileys';
 import QRCode from 'qrcode';
-import { NotConnectedError } from './errors.js';
+import { maskPhone } from './auth.js';
+import { NotConnectedError, SenderMismatchError } from './errors.js';
 import { createBaileysLogger } from './logger.js';
 import { sanitizeError } from './sanitize.js';
 import { isAuthStateError } from './wa-auth-state.js';
@@ -31,6 +32,28 @@ export const DEFAULT_RECONNECT_MAX_MS = 60_000;
 export const AUTH_RESET_CODES = Object.freeze(new Set([401, 403, 411, 419]));
 const RESTART_REQUIRED_CODE = 515;
 const CONNECTION_REPLACED_CODE = 440;
+
+/**
+ * Extract the phone digits from a WhatsApp JID/string. Device suffixes are
+ * stripped ("51928669585:12@s.whatsapp.net" -> "51928669585"). LIDs, groups,
+ * broadcasts and newsletters are NOT phone numbers and return null.
+ * @param {unknown} value
+ * @returns {string|null}
+ */
+export function phoneDigitsFromJid(value) {
+  if (value === null || value === undefined) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const at = raw.indexOf('@');
+  let local = raw;
+  if (at !== -1) {
+    const server = raw.slice(at + 1).toLowerCase();
+    if (!['s.whatsapp.net', 'c.us'].includes(server)) return null;
+    local = raw.slice(0, at);
+  }
+  const digits = local.split(':')[0].replace(/\D+/g, '');
+  return /^\d{8,15}$/.test(digits) ? digits : null;
+}
 
 /**
  * Capped exponential reconnect delay: base, 2*base, 4*base, ...
@@ -57,6 +80,7 @@ export class WhatsAppManager extends EventEmitter {
   /**
    * @param {object} options
    * @param {string} options.adminPhone normalized digits (10-15), including country code
+   * @param {string} options.senderPhone expected linked sender digits (10-15); must differ from adminPhone
    * @param {() => Promise<{state: any, saveCreds: Function, clear: Function, dispose?: Function, flush?: Function}>} [options.authStateFactory]
    * @param {any} options.logger
    * @param {boolean} [options.dryRun]
@@ -66,6 +90,7 @@ export class WhatsAppManager extends EventEmitter {
    */
   constructor({
     adminPhone,
+    senderPhone,
     authStateFactory,
     logger,
     dryRun = false,
@@ -81,6 +106,12 @@ export class WhatsAppManager extends EventEmitter {
     if (typeof adminPhone !== 'string' || !/^\d{10,15}$/.test(adminPhone)) {
       throw new TypeError('WhatsAppManager requires a normalized admin phone (10-15 digits)');
     }
+    if (typeof senderPhone !== 'string' || !/^\d{10,15}$/.test(senderPhone)) {
+      throw new TypeError('WhatsAppManager requires a normalized sender phone (10-15 digits)');
+    }
+    if (senderPhone === adminPhone) {
+      throw new TypeError('senderPhone must differ from adminPhone: the sender must never message its own chat');
+    }
     if (!dryRun && typeof authStateFactory !== 'function') {
       throw new TypeError('WhatsAppManager requires authStateFactory unless dryRun is enabled');
     }
@@ -95,6 +126,8 @@ export class WhatsAppManager extends EventEmitter {
 
     this.adminPhone = adminPhone;
     this.adminJid = `${adminPhone}@s.whatsapp.net`;
+    this.senderPhone = senderPhone;
+    this.senderJid = `${senderPhone}@s.whatsapp.net`;
     this._authStateFactory = authStateFactory;
     this.logger = logger;
     this.dryRun = Boolean(dryRun);
@@ -108,6 +141,7 @@ export class WhatsAppManager extends EventEmitter {
 
     this.state = this.dryRun ? 'dry_run' : 'idle';
     this.connected = false;
+    this.ownPhone = null;
     this.lastConnectedAt = null;
     this.lastDisconnect = null;
     this.sock = null;
@@ -123,6 +157,45 @@ export class WhatsAppManager extends EventEmitter {
     this._pendingAuthClear = false;
     this._qr = null;
     this._qrSeq = 0;
+  }
+
+  _refreshOwnPhone() {
+    const candidates = [
+      this.sock?.user?.id,
+      this.authState?.state?.creds?.me?.id,
+      this.authState?.state?.creds?.me?.phoneNumber,
+    ];
+    for (const candidate of candidates) {
+      const digits = phoneDigitsFromJid(candidate);
+      if (digits) {
+        this.ownPhone = digits;
+        return digits;
+      }
+    }
+    return this.ownPhone;
+  }
+
+  _selfSendBlocked() {
+    return Boolean(this.ownPhone && this.ownPhone === this.adminPhone);
+  }
+
+  /** True only when the linked session is verified as SENDER_PHONE. */
+  _senderMatches() {
+    return Boolean(this.ownPhone && this.ownPhone === this.senderPhone && !this._selfSendBlocked());
+  }
+
+  /**
+   * Why sending is currently blocked by the sender/session check, or null
+   * when the linked session is verified as the configured sender.
+   * @returns {'not_connected'|'sender_is_admin'|'sender_unknown'|'sender_mismatch'|null}
+   */
+  _sendBlockReason() {
+    if (this.dryRun) return null;
+    if (!this.connected || this.state !== 'open') return 'not_connected';
+    if (this._selfSendBlocked()) return 'sender_is_admin';
+    if (!this.ownPhone) return 'sender_unknown';
+    if (this.ownPhone !== this.senderPhone) return 'sender_mismatch';
+    return null;
   }
 
   // ------------------------------------------------------------------
@@ -173,7 +246,11 @@ export class WhatsAppManager extends EventEmitter {
     return this._stopPromise;
   }
 
-  /** True only when it is safe to hand a message to WhatsApp. */
+  /**
+   * True only when it is safe to hand a message to WhatsApp: connected, and
+   * the linked session is verified as the configured SENDER_PHONE (and is not
+   * the admin recipient, which would be the sender's own chat).
+   */
   isReadyForSending() {
     if (this.dryRun) return !this._stopping;
     return (
@@ -182,7 +259,8 @@ export class WhatsAppManager extends EventEmitter {
       this.connected &&
       this.state === 'open' &&
       this.sock !== null &&
-      typeof this.sock.sendMessage === 'function'
+      typeof this.sock.sendMessage === 'function' &&
+      this._sendBlockReason() === null
     );
   }
 
@@ -195,10 +273,13 @@ export class WhatsAppManager extends EventEmitter {
    */
   async sendToAdmin(message) {
     if (this.dryRun) return { skipped: true, reason: 'dry_run' };
-    if (!this.isReadyForSending()) throw new NotConnectedError();
     if (typeof message !== 'string' || message.trim().length === 0) {
       throw new Error('Refusing to send an empty alert message');
     }
+    const blocked = this._sendBlockReason();
+    if (blocked === 'not_connected') throw new NotConnectedError();
+    if (blocked) throw new SenderMismatchError(blocked);
+    if (!this.isReadyForSending()) throw new NotConnectedError();
     const sock = this.sock;
     if (!sock) throw new NotConnectedError();
     const jid = this.adminJid;
@@ -213,6 +294,11 @@ export class WhatsAppManager extends EventEmitter {
     ) {
       throw new Error('Refusing to send: invalid admin destination');
     }
+    // Invariant: never send to the sender's own chat, even if the JIDs were
+    // somehow misconfigured. (The constructor already rejects sender==admin.)
+    if (jid === this.senderJid) {
+      throw new SenderMismatchError('sender_is_admin');
+    }
     const sent = await sock.sendMessage(jid, { text: message });
     if (!sent || !sent.key || !sent.key.id) {
       throw new Error('WhatsApp did not confirm the send (no message id returned)');
@@ -220,7 +306,10 @@ export class WhatsAppManager extends EventEmitter {
     return { skipped: false, messageId: String(sent.key.id) };
   }
 
-  /** Safe connection status for /health and /status (no phone/JID/QR). */
+  /**
+   * Safe connection status for /health and /status: no full phone number,
+   * JID, QR value or session material is ever returned.
+   */
   getStatus() {
     const qrAvailable =
       !this.dryRun &&
@@ -228,10 +317,17 @@ export class WhatsAppManager extends EventEmitter {
       this.state !== 'open' &&
       this._qr !== null &&
       this.now() < this._qr.expiresAt.getTime();
+    const blocked = this._sendBlockReason();
     return {
       state: this.state,
       connected: this.connected,
       qr_available: qrAvailable,
+      own_phone_masked: this.ownPhone ? maskPhone(this.ownPhone) : null,
+      expected_sender_masked: maskPhone(this.senderPhone),
+      sender_matches: this.dryRun || !this.ownPhone ? null : this._senderMatches(),
+      sender_is_admin: this._selfSendBlocked(),
+      self_send_blocked: this._selfSendBlocked(),
+      send_blocked_reason: blocked,
       last_connected_at: this.lastConnectedAt ? this.lastConnectedAt.toISOString() : null,
       last_disconnect_code: this.lastDisconnect?.code ?? null,
       reconnect_attempt: this._reconnectAttempt,
@@ -282,6 +378,7 @@ export class WhatsAppManager extends EventEmitter {
       await auth.clear();
       this.authState = null;
     }
+    this.ownPhone = null;
     this._pendingAuthClear = false;
   }
 
@@ -305,6 +402,10 @@ export class WhatsAppManager extends EventEmitter {
     if (!this.authState) {
       this.authState = await this._authStateFactory();
     }
+    // Always re-derive the linked sender from the current auth state; never
+    // keep a stale number from a previous pairing/session.
+    this.ownPhone = null;
+    this._refreshOwnPhone();
     if (!this._running || this._stopping) return;
     if (!this.authState || !this.authState.state) throw new Error('Auth state factory returned no state');
 
@@ -376,11 +477,34 @@ export class WhatsAppManager extends EventEmitter {
     if (update.connection === 'open') {
       this.state = 'open';
       this.connected = true;
+      this._refreshOwnPhone();
       this._clearQr();
       this.lastConnectedAt = new Date(this.now());
       this.lastDisconnect = null;
       this._reconnectAttempt = 0;
-      this.logger?.info({ event: 'whatsapp_connected' }, 'WhatsApp connection open; alerts can be delivered');
+      const blocked = this._sendBlockReason();
+      this.logger?.info(
+        {
+          event: 'whatsapp_connected',
+          linked_sender_masked: this.ownPhone ? maskPhone(this.ownPhone) : null,
+          sender_matches: this._senderMatches(),
+          self_send_blocked: this._selfSendBlocked(),
+        },
+        blocked === null
+          ? 'WhatsApp connection open; alerts can be delivered'
+          : 'WhatsApp connection open, but sending is blocked until the configured sender number is linked',
+      );
+      if (blocked !== null) {
+        this.logger?.warn(
+          {
+            event: 'whatsapp_sender_blocked',
+            reason: blocked,
+            linked_sender_masked: this.ownPhone ? maskPhone(this.ownPhone) : null,
+            expected_sender_masked: maskPhone(this.senderPhone),
+          },
+          'Linked WhatsApp session is not the configured sender; refusing to send alerts to avoid using the wrong account or the sender self-chat',
+        );
+      }
       this.emit('open');
       return;
     }
@@ -401,6 +525,7 @@ export class WhatsAppManager extends EventEmitter {
     this._generation += 1;
 
     this.connected = false;
+    this.ownPhone = null;
     this._clearQr();
     this.state = 'closed';
 
@@ -579,6 +704,7 @@ export class WhatsAppManager extends EventEmitter {
     this._handlers = null;
     this._detachSocket(sock, handlers);
     this.connected = false;
+    this.ownPhone = null;
     this.state = 'closed';
 
     if (this.dryRun) return;

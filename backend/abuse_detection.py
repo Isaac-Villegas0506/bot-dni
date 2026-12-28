@@ -4,8 +4,10 @@ Detección de abuso en consultas por DNI.
 Reglas de diseño:
 * La repetición exacta y los patrones generan EVIDENCIA y ALERTA; nunca un
   baneo automático por una coincidencia.
-* El único baneo automático es el uso de un DNI incluido en la lista de
-  pruebas, y sólo en producción, para cuentas no exentas.
+* El uso de un DNI de la lista de pruebas bloquea SIEMPRE la IP que lo intentó
+  (también si es un visitante anónimo) y queda registrado. El baneo automático
+  de la cuenta, que es una medida adicional, sigue dependiendo de la
+  configuración y del entorno de producción.
 * Los DNI nunca se envían completos a WhatsApp ni a auditoría: se enmascaran.
 * Las alertas se agrupan por incidente/ventana para no inundar WhatsApp.
 """
@@ -185,7 +187,9 @@ def detectar_patrones(valores: list[str], min_distinct: int = 3) -> list[dict]:
 async def _exento(db, user: dict | None) -> bool:
     """Excepciones por identidad de cuenta, nunca por IP."""
     if not user:
-        return True
+        # Un visitante anónimo NO está exento de la protección de DNI de
+        # prueba: si usa uno de esos DNI se debe bloquear su IP igualmente.
+        return False
     email = (user.get("email") or "").strip().lower()
     if (user.get("role") == "admin" and admin_auth.es_correo_autorizado(email)):
         try:
@@ -216,59 +220,137 @@ async def proteccion_test_dni_activa(db) -> bool:
     return _bool(_cfg(config, "test_dni_protection_enabled", False)) and es_entorno_produccion()
 
 
-async def aplicar_proteccion_test_dni(db, user: dict | None, dni: str, request=None) -> dict:
+async def aplicar_proteccion_test_dni(db, user: dict | None, dni: str, request=None,
+                                     ip: str | None = None) -> dict:
     """Comprueba el DNI de prueba antes de ejecutar la consulta.
 
-    Devuelve {bloquear: bool, ...}. Si la protección está activa y el DNI es
-    de prueba, banea la cuenta (transacción con auditoría) y prepara las
-    alertas. Fuera de producción o para cuentas exentas no hace nada.
+    Devuelve {bloquear: bool, ...}. Para cualquier DNI activo de la lista de
+    pruebas (salvo cuentas autorizadas de prueba/administrador):
+      * bloquea la IP en `banned_ips` y registra el motivo;
+      * registra el incidente para el panel de administración;
+      * si además la protección de cuenta está activa en producción, banea la
+        cuenta mediante la transacción auditada ya existente.
+
+    No contacta con ningún bot ni servicio externo. Un fallo al registrar la
+    IP no deja pasar la petición: el middleware igualmente devolverá 403.
     """
     dni = str(dni or "").strip()
     if not _RE_DNI.match(dni):
         return {"bloquear": False}
-    if not user or (user.get("status") or "active") != "active":
-        return {"bloquear": False}
-    if not es_entorno_produccion():
-        return {"bloquear": False, "motivo": "entorno_no_produccion"}
-    if not await proteccion_test_dni_activa(db):
-        return {"bloquear": False}
-    if await _exento(db, user):
+    # Las cuentas explícitamente autorizadas para probar la lista siguen
+    # exentas. No existe excepción por IP.
+    if user and await _exento(db, user):
         return {"bloquear": False, "motivo": "cuenta_exenta"}
     if not await db.es_dni_prueba(dni):
         return {"bloquear": False}
 
     request_id = audit.id_peticion(request)
-    ip, user_agent = audit.datos_peticion(request)
+    ip_request, user_agent = audit.datos_peticion(request)
+    ip = ip or ip_request
     bucket = int(time.time() // 86400)
-    incident_key = f"test_dni:{int(user['id'])}:{_hash_corto(dni)}:{bucket}"
     dni_masked = audit.enmascarar_dni(dni)
     motivo = "Uso de DNI de prueba no autorizado"
-    res = await db.auto_ban_test_dni(
-        int(user["id"]), dni, motivo,
-        usuario_email=user.get("email"), dni_masked=dni_masked,
-        incident_key=incident_key, request_id=request_id,
-        ip=ip, user_agent=user_agent,
-    )
-    if not res.get("ok"):
-        logger.error("[ABUSE] no se pudo aplicar auto-baneo: %s", res)
-        return {"bloquear": True, "dni_masked": dni_masked, "motivo": motivo,
-                "auto_ban": False, "error": res.get("error")}
+    res: dict = {"ok": True}
+    auto_ban_aplicado = False
+
+    # Baneo de cuenta: medida adicional existente, solo para usuarios activos
+    # cuando la protección está habilitada en producción.
+    if (user and (user.get("status") or "active") == "active"
+            and await proteccion_test_dni_activa(db)):
+        incident_key = f"test_dni:{int(user['id'])}:{_hash_corto(dni)}:{bucket}"
+        res = await db.auto_ban_test_dni(
+            int(user["id"]), dni, motivo,
+            usuario_email=user.get("email"), dni_masked=dni_masked,
+            incident_key=incident_key, request_id=request_id,
+            ip=ip, user_agent=user_agent,
+        )
+        auto_ban_aplicado = bool(res.get("ok") and not res.get("ya_baneado"))
+        if not res.get("ok"):
+            logger.error("[ABUSE] no se pudo aplicar auto-baneo: %s", res)
+
+    # La IP se bloquea siempre, exista o no cuenta y esté o no activado el
+    # auto-baneo. Si el incidente de cuenta no se creó, se deja evidencia en
+    # abuse_events para que el panel también muestre el intento anónimo.
+    incident_id = res.get("incident_id")
+    if not incident_id:
+        incident_key = (
+            f"test_dni:{int(user['id'])}:{_hash_corto(dni)}:{bucket}" if user
+            else f"test_dni_ip:{_hash_corto(ip or 'sin_ip')}:{_hash_corto(dni)}:{bucket}"
+        )
+        try:
+            ahora = datetime.now(timezone.utc)
+            evento = await db.upsert_abuse_event(
+                incident_key=incident_key, kind="test_dni_used", severity="alta",
+                user_id=(user or {}).get("id"), user_email=(user or {}).get("email"),
+                query_count=1, window_start=ahora, window_end=ahora,
+                dni_masked=dni_masked,
+                details={"motivo": motivo,
+                         "resultado": "IP bloqueada" if ip else "sin IP",
+                         "ip": ip, "user_agent": user_agent,
+                         "cuenta_autobaneada": False},
+                status="auto_baneado" if auto_ban_aplicado else "bloqueado",
+            )
+            incident_id = evento.get("id")
+        except Exception as exc:
+            logger.warning("[ABUSE] no se pudo registrar el incidente: %s", exc)
+
+    ip_bloqueada = False
+    if ip and ip != "unknown":
+        try:
+            ip_bloqueada = bool(await db.ban_ip(ip, motivo))
+            try:
+                await audit.registrar(
+                    db, audit.Accion.IP_BANEADA,
+                    audit.Resultado.OK if ip_bloqueada else audit.Resultado.FALLIDO,
+                    actor={"email": "sistema:auto_ban"},
+                    objetivo=({"id": int(user["id"]), "email": user.get("email")}
+                              if user else None),
+                    detalle={"ip": ip, "motivo": motivo,
+                             "dni_masked": dni_masked,
+                             "origen": "proteccion_dni_prueba",
+                             "persistida": ip_bloqueada},
+                    request=request, request_id=request_id,
+                )
+            except Exception:
+                pass
+            try:
+                await db.insert_geo_event(
+                    ip=ip, action="blocked_test_dni_ip", allowed=False,
+                    reason=motivo, user_id=(int(user["id"]) if user else None),
+                    user_agent=user_agent,
+                )
+            except Exception:
+                pass
+        except Exception as exc:
+            logger.warning("[ABUSE] no se pudo bloquear la IP %s: %s", ip, exc)
 
     user_payload = {
-        "user_id": int(user["id"]), "user_email": user.get("email"),
+        "user_id": int(user["id"]) if user else None,
+        "user_email": user.get("email") if user else None,
         "dni_masked": dni_masked, "reason": motivo,
-        "result": "Cuenta baneada automáticamente" if not res.get("ya_baneado") else "La cuenta ya estaba baneada",
+        "result": (
+            ("Cuenta baneada automáticamente · " if auto_ban_aplicado
+             else "Cuenta no baneada · ")
+            + ("IP bloqueada" if ip_bloqueada else "IP no registrada")
+        ),
     }
-    ev_test = f"test_dni_{_hash_corto(incident_key)}"
+    if incident_key:
+        ev_test = f"test_dni_{_hash_corto(incident_key)}"
+    else:
+        ev_test = f"test_dni_{request_id}"
     out1 = await alerts.emit(db, "TEST_DNI_USED", user_payload, event_id=ev_test)
-    if not res.get("ya_baneado"):
-        ev_ban = f"auto_ban_{_hash_corto(incident_key)}"
+    if auto_ban_aplicado:
+        ev_ban = f"auto_ban_{_hash_corto(incident_key or ev_test)}"
         await alerts.emit(db, "AUTO_BAN", {**user_payload, "result": "Baneo automático ejecutado"}, event_id=ev_ban)
-        if out1.get("encolado") and res.get("incident_id"):
-            await db.marcar_abuse_alertado(res["incident_id"], ev_test)
+    if out1.get("encolado") and incident_id:
+        try:
+            await db.marcar_abuse_alertado(incident_id, ev_test)
+        except Exception:
+            pass
     return {
         "bloquear": True, "dni_masked": dni_masked, "motivo": motivo,
-        "auto_ban": not res.get("ya_baneado"), "incident_id": res.get("incident_id"),
+        "auto_ban": auto_ban_aplicado, "ip_bloqueada": ip_bloqueada,
+        "incident_id": incident_id, "usuario_anonimo": not bool(user),
     }
 
 

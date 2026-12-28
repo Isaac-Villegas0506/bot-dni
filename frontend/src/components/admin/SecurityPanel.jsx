@@ -19,6 +19,22 @@ import OtpPrompt from './OtpPrompt';
  * en el servidor, no en el navegador.
  */
 
+
+
+// Todas las llamadas del panel de seguridad necesitan el Bearer del admin.
+// Antes se hacían con `fetch()` sin cabecera Authorization, así que el backend
+// respondía 401 y la activación del OTP nunca podía completarse.
+function apiFetch(path, options = {}) {
+    const token = localStorage.getItem('token');
+    return fetch(getApiUrl(path), {
+        ...options,
+        headers: {
+            ...(options.headers || {}),
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+    });
+}
+
 const TONO = {
     ok: 'text-emerald-400',
     alerta: 'text-amber-300',
@@ -31,7 +47,7 @@ function Tarjeta({ titulo, icono, children, accion }) {
         <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 sm:p-5">
             <header className="mb-3 flex items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-                    <span className="material-symbols-outlined text-[18px] text-cyan-300">{icono}</span>
+                    <span className="material-icons-round text-[18px] text-cyan-300">{icono}</span>
                     {titulo}
                 </h3>
                 {accion}
@@ -80,15 +96,15 @@ export default function SecurityPanel() {
         setCargando(true);
         try {
             const [rEstado, rSesiones, rAuditoria] = await Promise.all([
-                fetch(getApiUrl('/api/admin/security/status')),
-                fetch(getApiUrl('/api/admin/security/sessions')),
-                fetch(getApiUrl('/api/admin/security/audit?limit=50')),
+                apiFetch('/api/admin/security/status'),
+                apiFetch('/api/admin/security/sessions'),
+                apiFetch('/api/admin/security/audit?limit=50'),
             ]);
             if (rEstado.ok) setEstado(await rEstado.json());
             if (rSesiones.ok) setSesiones((await rSesiones.json()).sesiones || []);
             if (rAuditoria.ok) setAuditoria((await rAuditoria.json()).eventos || []);
             // El inventario de administradores es sólo del propietario.
-            const rAdmins = await fetch(getApiUrl('/api/admin/security/admins'));
+            const rAdmins = await apiFetch('/api/admin/security/admins');
             if (rAdmins.ok) setAdmins(await rAdmins.json());
         } catch {
             setAviso({ tipo: 'error', texto: 'No se pudo cargar el estado de seguridad.' });
@@ -102,7 +118,7 @@ export default function SecurityPanel() {
     // ── Acciones ─────────────────────────────────────────────────────────
 
     const iniciarAltaOtp = async () => {
-        const r = await fetch(getApiUrl('/api/admin/security/otp/setup'), { method: 'POST' });
+        const r = await apiFetch('/api/admin/security/otp/setup', { method: 'POST' });
         const datos = await r.json().catch(() => ({}));
         if (!r.ok) {
             setAviso({ tipo: 'error', texto: datos.detail || 'No se pudo generar el QR.' });
@@ -113,7 +129,7 @@ export default function SecurityPanel() {
     };
 
     const confirmarAltaOtp = async (codigo) => {
-        const r = await fetch(getApiUrl('/api/admin/security/otp/activate'), {
+        const r = await apiFetch('/api/admin/security/otp/activate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ codigo }),
@@ -129,7 +145,7 @@ export default function SecurityPanel() {
     };
 
     const desactivarOtp = async (codigo) => {
-        const r = await fetch(getApiUrl('/api/admin/security/otp/disable'), {
+        const r = await apiFetch('/api/admin/security/otp/disable', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ codigo }),
@@ -143,7 +159,7 @@ export default function SecurityPanel() {
     };
 
     const usarRecuperacion = async (codigo) => {
-        const r = await fetch(getApiUrl('/api/admin/security/otp/recovery'), {
+        const r = await apiFetch('/api/admin/security/otp/recovery', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ codigo }),
@@ -158,7 +174,7 @@ export default function SecurityPanel() {
 
     const cerrarTodasMisSesiones = async () => {
         if (!window.confirm('Se cerrarán TODAS tus sesiones, incluida esta. Tendrás que volver a iniciar sesión. ¿Continuar?')) return;
-        const r = await fetch(getApiUrl('/api/admin/security/sessions/revoke-all'), { method: 'POST' });
+        const r = await apiFetch('/api/admin/security/sessions/revoke-all', { method: 'POST' });
         const datos = await r.json().catch(() => ({}));
         if (!r.ok) {
             setAviso({ tipo: 'error', texto: datos.detail || 'No se pudieron cerrar las sesiones.' });
@@ -172,7 +188,7 @@ export default function SecurityPanel() {
 
     const revocarSesion = async (jti) => {
         if (!window.confirm('¿Cerrar esta sesión? El dispositivo tendrá que volver a entrar.')) return;
-        const r = await fetch(getApiUrl('/api/admin/security/sessions/revoke'), {
+        const r = await apiFetch('/api/admin/security/sessions/revoke', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ jti }),
@@ -187,7 +203,7 @@ export default function SecurityPanel() {
 
     const invalidarTodasAdministrativas = async () => {
         if (!window.confirm('Se cerrarán las sesiones de TODOS los administradores del sistema. ¿Continuar?')) return;
-        const r = await fetch(getApiUrl('/api/admin/security/sessions/invalidate-admin'), { method: 'POST' });
+        const r = await apiFetch('/api/admin/security/sessions/invalidate-admin', { method: 'POST' });
         const datos = await r.json().catch(() => ({}));
         if (!r.ok) {
             setAviso({ tipo: 'error', texto: datos.detail || 'No se pudo invalidar.' });
@@ -202,7 +218,7 @@ export default function SecurityPanel() {
     if (cargando && !estado) {
         return (
             <div className="flex items-center justify-center p-12 text-slate-400">
-                <span className="material-symbols-outlined mr-2 animate-spin">progress_activity</span>
+                <span className="material-icons-round mr-2 animate-spin">sync</span>
                 Cargando estado de seguridad…
             </div>
         );
@@ -223,12 +239,12 @@ export default function SecurityPanel() {
                             : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
                     }`}
                 >
-                    <span className="material-symbols-outlined text-[18px]">
+                    <span className="material-icons-round text-[18px]">
                         {aviso.tipo === 'error' ? 'error' : 'check_circle'}
                     </span>
                     <span className="flex-1">{aviso.texto}</span>
                     <button onClick={() => setAviso(null)} aria-label="Cerrar aviso" className="opacity-60 hover:opacity-100">
-                        <span className="material-symbols-outlined text-[16px]">close</span>
+                        <span className="material-icons-round text-[16px]">close</span>
                     </button>
                 </div>
             )}
@@ -394,7 +410,7 @@ export default function SecurityPanel() {
                     <ul className="mb-3 space-y-1">
                         {admins.autorizados.map((correo) => (
                             <li key={correo} className="flex items-center gap-2 text-sm text-slate-200">
-                                <span className="material-symbols-outlined text-[14px] text-emerald-400">check</span>
+                                <span className="material-icons-round text-[14px] text-emerald-400">check</span>
                                 {correo}
                                 {correo === admins.propietario && (
                                     <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300">

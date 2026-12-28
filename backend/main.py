@@ -29,6 +29,9 @@ import unlimited_expiry
 from email_outbox import process_email_outbox, email_outbox_worker
 from query_recovery import QueryRecoveryMiddleware, respuesta_desde_fila
 from middleware.query_history import QueryHistoryMiddleware, set_query_meta
+from query_context import set_execution_meta
+import free_search
+import bot_privacy
 from middleware.admin_audit import AdminAuditMiddleware
 import alerts
 import abuse_detection
@@ -749,7 +752,121 @@ async def get_query_status(query_id: str, current_user: Optional[dict] = Depends
     )
 
 
-# --- Events ---
+async def _sincronizar_pool_bots():
+    """Reconstruye el pool con los bots activos de PostgreSQL y sus cuentas."""
+    from config.bots import FREE_BOTS
+    import bot_privacy
+    nombres: list[str] = []
+    tipos: dict[str, str] = {}
+    try:
+        bots_db = await db.get_active_bots()
+    except Exception as exc:
+        logger.warning(f"No se pudieron leer bots de PostgreSQL: {exc}")
+        bots_db = []
+    for b in bots_db or []:
+        nombre = _nombre_bot(b.get("username"))
+        if not nombre:
+            continue
+        clave = f"@{nombre}"
+        if clave not in nombres:
+            nombres.append(clave)
+            tipos[nombre.lower()] = (b.get("bot_type") or "todas").lower()
+    if not nombres:
+        nombres = [f"@{_nombre_bot(x)}" for x in FREE_BOTS if _nombre_bot(x)]
+    # Los bots dados de alta desde el panel también deben quedar ocultos en
+    # las respuestas al usuario (no solo los de config/bots.py).
+    bot_privacy.register_bot_names(nombres)
+    pool = BotPool(nombres)
+    pool.set_bot_types(tipos)
+    try:
+        pool.set_bot_accounts(await db.get_all_bot_accounts())
+    except Exception as exc:
+        logger.warning(f"No se pudieron leer cuentas por bot: {exc}")
+    pool.bind_db(db)
+    bot_client.bot_pool = pool
+    try:
+        await pool.restore()
+    except Exception as exc:
+        logger.warning(f"No se pudo restaurar estado de bots: {exc}")
+    logger.info(
+        "[POOL] Bots activos: %s",
+        ", ".join(f"{b}({pool.type_of(b)})" for b in pool.orden),
+    )
+    return pool
+
+
+async def _asegurar_bot_en_pool(username: str) -> str | None:
+    """Devuelve la clave del pool; si falta, intenta añadir el bot activo de BD.
+
+    Esto resuelve el caso «El bot 'X' no está en el pool activo» cuando el bot
+    se registró en PostgreSQL pero el pool en memoria se construyó antes (por
+    ejemplo, un proceso antiguo o una alta que no se aplicó en caliente).
+    """
+    pool = getattr(bot_client, "bot_pool", None)
+    if pool is None:
+        return None
+    clave = _clave_pool(username)
+    if pool.contiene(clave):
+        return clave
+    nombre = _nombre_bot(username).lower()
+    if not nombre:
+        return None
+    try:
+        filas = await db.get_all_bots()
+    except Exception as exc:
+        logger.warning("No se pudo consultar el bot %s en BD: %s", username, exc)
+        return None
+    fila = next(
+        (b for b in (filas or [])
+         if _nombre_bot(b.get("username")).lower() == nombre),
+        None,
+    )
+    if not fila or str(fila.get("status") or "").lower() == "disabled":
+        return None
+    try:
+        cuentas = await db.get_bot_account_ids(username)
+    except Exception:
+        cuentas = []
+    pool.add_bot(
+        _nombre_bot(username), str(fila.get("bot_type") or "todas").lower(),
+        cuentas or None,
+    )
+    try:
+        import bot_privacy
+        bot_privacy.register_bot_names([username])
+    except Exception:
+        pass
+    logger.info("[POOL] Bot %s añadido desde BD al pool en caliente", _nombre_bot(username))
+    return _clave_pool(username)
+
+
+async def _validar_cuentas_bot(account_ids) -> list[int] | None:
+    """Valida la selección de cuentas de un bot antes de guardar nada.
+
+    `None` conserva el comportamiento histórico (todas las cuentas gratuitas
+    habilitadas). Una lista vacía o con IDs inexistentes se rechaza: antes se
+    guardaba como «sin filas» y el pool terminaba usando todas las cuentas.
+    """
+    if account_ids is None:
+        return None
+    if not isinstance(account_ids, list) or not account_ids:
+        raise HTTPException(422, "Selecciona al menos una cuenta autorizada para el bot.")
+    ids: list[int] = []
+    for valor in account_ids:
+        try:
+            ids.append(int(valor))
+        except (TypeError, ValueError):
+            raise HTTPException(422, "Identificador de cuenta inválido.")
+    try:
+        cuentas = await db.get_telegram_accounts(include_secrets=False)
+    except Exception:
+        raise HTTPException(500, "No se pudieron verificar las cuentas seleccionadas.")
+    existentes = {int(a["id"]) for a in (cuentas or [])}
+    if any(i not in existentes for i in ids):
+        raise HTTPException(422, "Alguna de las cuentas seleccionadas no existe.")
+    return sorted(set(ids))
+
+
 # --- Events ---
 @app.on_event("startup")
 async def startup_event():
@@ -771,22 +888,14 @@ async def startup_event():
         # Las cuentas de Telegram se cargan DESPUÉS de la base: la primera vez
         # se siembran desde el .env y luego mandan las del panel de admin.
         await bot_client.accounts.load(db)
+        # El pool se construye con los bots activos de PostgreSQL (altas del
+        # panel incluidas) y sus tipos/cuentas autorizadas. Si la tabla está
+        # vacía se usa FREE_BOTS como respaldo.
+        await _sincronizar_pool_bots()
         # Con las cuentas de PostgreSQL ya cargadas, BotClient no conecta las
         # sesiones legacy del .env (evita AuthKeyDuplicatedError y libera
         # conexiones que ya no se usan para consultar).
         await bot_client.start()
-        # Cooldowns por bot: se restauran de `bot_state` para que un reinicio
-        # del backend no devuelva al instante bots que aún deben esperar.
-        if bot_client.bot_pool:
-            bot_client.bot_pool.bind_db(db)
-            await bot_client.bot_pool.restore()
-            # Bots desactivados desde el panel: se sacan del pool también al
-            # arrancar, para que un reinicio no los devuelva a la rotación.
-            try:
-                for nombre in await db.get_bots_desactivados():
-                    bot_client.bot_pool.quitar(nombre)
-            except Exception as e:
-                logger.warning(f"No se pudieron excluir bots desactivados: {e}")
     except Exception as e: logger.error(f"❌ Error DB: {e}")
 
     # Iniciar tarea de limpieza en background
@@ -1092,6 +1201,21 @@ async def read_users_me(current_user: dict = Depends(get_current_user)):
     current_user.pop('password_hash', None)
     return current_user
 
+
+@app.get("/api/free-search/status")
+async def free_search_status(request: Request, user: Optional[dict] = Depends(get_optional_user)):
+    """Cuota de búsquedas gratuitas para el visitante actual (IP o cuenta)."""
+    try:
+        return await free_search.estado(db, user, ip_del_cliente(request))
+    except Exception:
+        logger.exception("No se pudo calcular el estado de búsquedas gratuitas")
+        return {
+            "enabled": False, "authenticated": bool(user), "exempt": False,
+            "remaining": 0, "limit": 0, "used": 0, "next_available_at": None,
+            "kind": "registered" if user else "anonymous",
+            "message": "No se pudo consultar la cuota gratuita.",
+        }
+
 # --- Admin Dependencies ---
 async def get_current_admin(request: Request, current_user: dict = Depends(get_current_user)):
     """
@@ -1368,9 +1492,11 @@ class CreditUpdate(BaseModel):
 class BotCreate(BaseModel):
     username: str
     bot_type: str = 'dni'  # 'dni', 'nombre', 'operadora', 'todas'
+    account_ids: Optional[list[int]] = None
 
 class BotTypeUpdate(BaseModel):
-    bot_type: str
+    bot_type: Optional[str] = None
+    account_ids: Optional[list[int]] = None
 
 class BotTestRequest(BaseModel):
     """Datos de la prueba individual de un bot (solo consultas gratis)."""
@@ -1690,6 +1816,10 @@ async def get_bots(admin: dict = Depends(get_current_admin)):
     db_bots = unicos
     pool = getattr(bot_client, "bot_pool", None)
     estado_pool = {_nombre_bot(k).lower(): v for k, v in (pool.get_pool_status().items() if pool else [])}
+    try:
+        cuentas_por_bot = await db.get_all_bot_accounts()
+    except Exception:
+        cuentas_por_bot = {}
 
     for b in db_bots:
         info = estado_pool.pop(_nombre_bot(b.get('username')).lower(), None) or {}
@@ -1703,6 +1833,8 @@ async def get_bots(admin: dict = Depends(get_current_admin)):
         b['last_ok_at'] = info.get('last_ok_at')
         b['is_available'] = b['disponible']
         b['en_pool'] = bool(info)
+        b['account_ids'] = cuentas_por_bot.get(_nombre_bot(b.get('username')).lower(), [])
+        b['account_ids_explicit'] = _nombre_bot(b.get('username')).lower() in cuentas_por_bot
 
     # Bots del pool que aún no tienen fila en la tabla.
     for clave, info in (pool.get_pool_status().items() if pool else []):
@@ -1712,7 +1844,7 @@ async def get_bots(admin: dict = Depends(get_current_admin)):
         db_bots.append({
             'username': nombre,
             'status': info.get('status', 'available'),
-            'bot_type': 'dni',
+            'bot_type': pool.type_of(clave) if pool else 'dni',
             'locked': info.get('locked', False),
             'disponible': info.get('disponible', True),
             'cooldown_remaining': info.get('cooldown_remaining', 0),
@@ -1721,6 +1853,8 @@ async def get_bots(admin: dict = Depends(get_current_admin)):
             'last_ok_at': info.get('last_ok_at'),
             'is_available': info.get('disponible', True),
             'en_pool': True,
+            'account_ids': cuentas_por_bot.get(nombre.lower(), []),
+            'account_ids_explicit': nombre.lower() in cuentas_por_bot,
         })
 
     return {
@@ -1731,28 +1865,67 @@ async def get_bots(admin: dict = Depends(get_current_admin)):
 
 @app.post("/api/admin/bots")
 async def create_bot(bot: BotCreate, request: Request, admin: dict = Depends(get_current_admin)):
+    if bot.bot_type not in BOT_TYPES_VALIDOS:
+        raise HTTPException(422, f"Tipo de bot inválido. Usa: {', '.join(BOT_TYPES_VALIDOS)}")
+    cuentas_validadas = await _validar_cuentas_bot(bot.account_ids)
     ok = await db.create_bot(bot.username, bot.bot_type)
     if not ok:
         raise HTTPException(409, f"El bot '{bot.username}' ya existe o hubo un error al crearlo")
+    if cuentas_validadas is not None:
+        if not await db.set_bot_accounts(bot.username, cuentas_validadas):
+            raise HTTPException(500, "Se creó el bot pero no se pudieron guardar sus cuentas autorizadas.")
+    pool = getattr(bot_client, "bot_pool", None)
+    if pool is not None:
+        try:
+            pool.add_bot(_nombre_bot(bot.username), bot.bot_type, cuentas_validadas)
+        except Exception as exc:
+            logger.warning(f"No se pudo añadir el bot al pool en caliente: {exc}")
+            await _asegurar_bot_en_pool(bot.username)
+    try:
+        import bot_privacy
+        bot_privacy.register_bot_names([bot.username])
+    except Exception:
+        pass
     await audit.registrar(
         db, audit.Accion.BOT_CREADO, audit.Resultado.OK,
         actor=admin, request=request, detalle={"bot": bot.username, "tipo": bot.bot_type},
     )
-    return {"ok": True, "message": f"Bot '{bot.username}' registrado"}
+    return {"ok": True, "message": f"Bot '{bot.username}' registrado",
+            "bot_type": bot.bot_type, "account_ids": cuentas_validadas or []}
 
 @app.put("/api/admin/bots/{username}")
 async def update_bot(username: str, body: BotTypeUpdate, request: Request,
                      admin: dict = Depends(get_current_admin)):
-    if body.bot_type not in BOT_TYPES_VALIDOS:
+    if body.bot_type is not None and body.bot_type not in BOT_TYPES_VALIDOS:
         raise HTTPException(422, f"Tipo de bot inválido. Usa: {', '.join(BOT_TYPES_VALIDOS)}")
-    ok = await db.update_bot_type(username, body.bot_type)
-    if not ok:
-        raise HTTPException(500, f"No se pudo guardar el tipo del bot '{username}'")
+    if body.bot_type is None and body.account_ids is None:
+        raise HTTPException(400, "Indica un tipo de bot o las cuentas autorizadas.")
+    cuentas_validadas = await _validar_cuentas_bot(body.account_ids)
+    if body.bot_type is not None:
+        ok = await db.update_bot_type(username, body.bot_type)
+        if not ok:
+            raise HTTPException(500, f"No se pudo guardar el tipo del bot '{username}'")
+    if cuentas_validadas is not None:
+        if not await db.set_bot_accounts(username, cuentas_validadas):
+            raise HTTPException(500, "No se pudieron guardar las cuentas autorizadas del bot.")
+    pool = getattr(bot_client, "bot_pool", None)
+    if pool is not None:
+        try:
+            pool.update_bot(
+                _nombre_bot(username), bot_type=body.bot_type,
+                account_ids=cuentas_validadas,
+                cambiar_cuentas=cuentas_validadas is not None,
+            )
+        except Exception as exc:
+            logger.warning(f"No se pudo actualizar el bot en el pool: {exc}")
+        # Si el bot existía en BD pero faltaba en memoria, se incorpora ahora.
+        await _asegurar_bot_en_pool(username)
     await audit.registrar(
         db, audit.Accion.BOT_MODIFICADO, audit.Resultado.OK,
         actor=admin, request=request, detalle={"bot": username, "tipo": body.bot_type},
     )
-    return {"ok": True, "message": f"Tipo de bot '{username}' actualizado a '{body.bot_type}'"}
+    return {"ok": True, "message": f"Bot '{username}' actualizado",
+            "bot_type": body.bot_type, "account_ids": cuentas_validadas}
 
 @app.delete("/api/admin/bots/{username}")
 async def delete_bot(username: str, request: Request, admin: dict = Depends(get_current_admin)):
@@ -1874,8 +2047,8 @@ async def bitx_probe(body: dict = Body(...), admin: dict = Depends(get_current_a
 async def test_bot(username: str, body: BotTestRequest, request: Request,
                    admin: dict = Depends(get_current_admin)):
     pool = getattr(bot_client, "bot_pool", None)
-    clave = _clave_pool(username)
-    if not pool or not pool.contiene(clave):
+    clave = await _asegurar_bot_en_pool(username) if pool is not None else None
+    if not pool or not clave or not pool.contiene(clave):
         raise HTTPException(404, f"El bot '{_nombre_bot(username)}' no está en el pool activo.")
 
     ahora = time.time()
@@ -2090,6 +2263,17 @@ async def delete_account(account_id: int, request: Request,
                          admin: dict = Depends(get_current_admin)):
     """Elimina una cuenta del sistema."""
     from telegram.accounts import account_manager
+    # Si la cuenta es la única autorizada de algún bot activo, borrarla dejaría
+    # al bot sin filas en bot_accounts y el pool pasaría a usar TODAS las
+    # cuentas (justo lo contrario de la selección guardada).
+    bloqueantes = await db.get_bots_with_only_account(account_id)
+    if bloqueantes:
+        nombres = ", ".join(bloqueantes[:5])
+        raise HTTPException(
+            409,
+            "No se puede eliminar esta cuenta porque es la única autorizada para: "
+            f"{nombres}. Asigna otra cuenta a esos bots antes de eliminarla.",
+        )
     ok = await db.delete_telegram_account(account_id)
     if not ok:
         raise HTTPException(404, "Cuenta no encontrada")
@@ -2602,16 +2786,31 @@ async def get_history(
     status: Optional[str] = None,
 ):
     if not user: raise HTTPException(401, "No autenticado")
+
+    def _saneado(item):
+        """El historial del usuario no expone bots, cuentas ni nombres internos."""
+        if not isinstance(item, dict):
+            return item
+        item = {k: v for k, v in item.items()
+                if k not in ("provider", "bot_username", "account_label", "account_id")}
+        if item.get("error_message"):
+            item["error_message"] = bot_privacy.redactar_texto(item["error_message"])
+        return item
+
     if paged:
         limit = max(1, min(int(limit or 20), 100))
         page = max(1, int(page or 1))
         lista_tipos = [t.strip() for t in (search_types or "").split(",") if t.strip()]
-        return await db.get_user_history_page(
+        datos = await db.get_user_history_page(
             user['id'], limit=limit, offset=(page - 1) * limit,
             search_type=search_type, q=q, status=status, search_types=lista_tipos or None,
         )
-    return await db.get_user_history(user['id'], limit=max(1, min(int(limit or 50), 200)),
-                                     search_type=search_type)
+        if isinstance(datos, dict):
+            datos["items"] = [_saneado(x) for x in (datos.get("items") or [])]
+        return datos
+    datos = await db.get_user_history(user['id'], limit=max(1, min(int(limit or 50), 200)),
+                                      search_type=search_type)
+    return [_saneado(x) for x in (datos or [])]
 
 @app.get("/api/announcements/active")
 async def get_announcements():
@@ -3438,6 +3637,8 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
     if search_type == 'premium' and not settings.get('option_dni_premium', {}).get('value', True):
         raise HTTPException(503, 'La búsqueda premium por DNI está deshabilitada temporalmente.')
     check_banned_dni(dni)
+    if len(dni) != 8:
+        raise HTTPException(400, "DNI inválido")
     
     if MAINTENANCE_MODE:
         if user and user.get('role') == 'admin':
@@ -3445,10 +3646,18 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
         else:
             raise HTTPException(503, "Las búsquedas están deshabilitadas temporalmente por mantenimiento.")
 
+    # Cuota de búsquedas gratuitas: solo la consulta básica. Se reserva antes
+    # de Turnstile y del bot; el middleware la confirma sólo si hay resultado.
+    if search_type == 'basic':
+        await free_search.exigir_cuota(
+            db, user, ip_del_cliente(request), 'dni'
+        )
+        set_execution_meta(query_payload={"dni": dni, "tipo": "dni_basico"})
+    else:
+        set_execution_meta(query_payload={"dni": dni, "tipo": "dni_premium"})
+
     if not user:
         await verify_turnstile(x_turnstile_token)
-
-    if len(dni) != 8: raise HTTPException(400, "DNI inválido")
     
     # PREMIUM SEARCH LOGIC
     if type == 'premium':
@@ -3582,6 +3791,7 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
     except BotsNoDisponiblesError as e:
         # Todos los bots en cooldown/ocupados: se informa y se indica cuándo
         # reintentar. No es un error del usuario ni del servidor.
+        set_execution_meta(error_code="bot_busy", error_message=str(e))
         raise HTTPException(503, detail=str(e), headers={"Retry-After": str(e.reintentar_en)})
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
@@ -3591,6 +3801,9 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
         if "POR FAVOR ESPERA" in err_msg: raise HTTPException(429, detail=err_msg)
         if "No results" in err_msg or "no encontrado" in err_msg.lower():
              raise HTTPException(404, detail="No se encontraron datos.")
+        # El fallo viene del bot/parser (no es «sin resultados»): que el
+        # historial y la alerta lo distingan de un 404.
+        set_execution_meta(error_code="bot_error", error_message=err_msg)
         raise internal_server_error()
 
 @app.get("/api/search/name")
@@ -3626,7 +3839,18 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
     check_banned_nombre(nombres, ap_paterno, ap_materno)
     
     search_term = f"{nombres} {ap_paterno} {ap_materno}".strip()
-    
+
+    # Cuota de búsquedas gratuitas (misma regla que DNI básico): se reserva
+    # antes de Turnstile y de contactar al bot. El middleware la confirma sólo
+    # si la búsqueda devuelve resultados y el historial se guarda.
+    await free_search.exigir_cuota(
+        db, user, ip_del_cliente(request), 'name'
+    )
+    set_execution_meta(query_payload={
+        "nombres": nombres, "ap_paterno": ap_paterno,
+        "ap_materno": ap_materno, "tipo": "name",
+    })
+
     # Log search for both registered and unregistered users
     user_id_to_log = user['id'] if user else None
     await api_log_search(request, user_id_to_log, search_term, 'name')
@@ -3643,6 +3867,7 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
 
 
     except BotsNoDisponiblesError as e:
+        set_execution_meta(error_code="bot_busy", error_message=str(e))
         raise HTTPException(503, detail=str(e), headers={"Retry-After": str(e.reintentar_en)})
     except HTTPException:
         raise
@@ -3652,6 +3877,7 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
 
         # Specific User Validation Errors
         if "INVALID_FORMAT" in err_msg:
+             set_execution_meta(error_code="invalid_format", error_message=err_msg)
              raise HTTPException(400, detail=(
                  "No pudimos reconocer ese nombre. Escribe el nombre y el apellido, "
                  "solo con letras. Por ejemplo: JUAN PEREZ GARCIA."
@@ -3659,9 +3885,13 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
 
         if "NO_FOUND_404" in err_msg:
              clean_msg = err_msg.replace("NO_FOUND_404:", "").strip()
+             set_execution_meta(error_code="no_results", error_message=clean_msg or err_msg)
              raise HTTPException(404, detail=clean_msg or "No se encontraron personas con esos nombres.")
 
-        if "POR FAVOR ESPERA" in err_msg: raise HTTPException(429, detail=err_msg)
+        if "POR FAVOR ESPERA" in err_msg:
+            set_execution_meta(error_code="rate_limited", error_message=err_msg)
+            raise HTTPException(429, detail=err_msg)
+        set_execution_meta(error_code="bot_error", error_message=err_msg)
         raise internal_server_error()
 
 
@@ -5693,10 +5923,18 @@ async def admin_otp_setup(request: Request, admin: dict = Depends(get_current_ad
     try:
         cifrado = totp_seguro.cifrar_secreto(secreto)
         uri = totp_seguro.url_otpauth(secreto, admin.get('email', 'admin'))
-        svg = totp_seguro.qr_svg(uri)
     except totp_seguro.ErrorSeguridad as exc:
         logger.error("[SEGURIDAD] no se pudo preparar el OTP: %s", exc)
         raise HTTPException(503, "El segundo factor no está disponible: falta OTP_ENCRYPTION_KEY en el servidor.")
+    try:
+        svg = totp_seguro.qr_svg(uri)
+    except totp_seguro.ErrorSeguridad as exc:
+        logger.error("[SEGURIDAD] no se pudo generar el QR del OTP: %s", exc)
+        raise HTTPException(
+            503,
+            "No se pudo generar el código QR. Revisa que la dependencia «qrcode» "
+            "esté instalada en el servidor (requirements.txt).",
+        )
 
     if not await db.guardar_totp(admin.get('id'), cifrado, activo=False):
         raise HTTPException(500, "No se pudo guardar la configuración del OTP.")
@@ -5706,7 +5944,13 @@ async def admin_otp_setup(request: Request, admin: dict = Depends(get_current_ad
         actor=admin, request=request, detalle={"etapa": "secret_generado"},
     )
     # El secreto en claro sólo se devuelve aquí, una vez, al dueño de la sesión.
-    return {"secret": secreto, "uri": uri, "qr_svg": svg}
+    return {
+        "secret": secreto, "uri": uri, "qr_svg": svg,
+        # Útil para comprobar de un vistazo la hora del servidor y que el
+        # reloj del teléfono no está desfasado (TOTP depende de la hora UTC).
+        "server_time": datetime.now(timezone.utc).isoformat(),
+        "period_seconds": totp_seguro.PERIODO_SEGUNDOS,
+    }
 
 
 @app.post("/api/admin/security/otp/activate")
@@ -5745,7 +5989,9 @@ async def admin_otp_activate(body: VerificarOTP, request: Request,
     huellas = [totp_seguro.huella_codigo_recuperacion(c) for c in codigos]
     if not await db.guardar_codigos_recuperacion(admin.get('id'), huellas):
         raise HTTPException(500, "No se pudieron guardar los códigos de recuperación.")
-    await db.guardar_totp(admin.get('id'), fila['secret_cifrado'], activo=True)
+    await db.guardar_totp(
+        admin.get('id'), fila['secret_cifrado'], activo=True, reset_state=False,
+    )
 
     await db.limpiar_intentos_totp(admin.get('id'))
     await audit.registrar(

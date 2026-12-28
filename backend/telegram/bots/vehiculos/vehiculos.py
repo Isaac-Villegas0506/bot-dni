@@ -11,6 +11,8 @@ from pathlib import Path
 from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados
 from config.bots import FREE_BOTS
+from query_context import set_execution_meta
+from telegram.accounts import account_manager
 
 TARGET_BOT = FREE_BOTS[0]
 
@@ -32,6 +34,11 @@ async def query_record(clients, target: str, static_base_dir: Path) -> dict:
     if not clients:
         raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
     client = clients[0]
+    set_execution_meta(
+        bot_username=TARGET_BOT,
+        account_label=account_manager.label_of(client),
+        account_id=account_manager.id_of(client),
+    )
     try:
         bot_entity = await client.get_entity(TARGET_BOT)
         target_bot_id = bot_entity.id
