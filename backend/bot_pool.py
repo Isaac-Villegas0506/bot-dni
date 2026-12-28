@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import math
 import os
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Iterable, List, Optional
@@ -103,6 +104,13 @@ class BotPool:
         self._cursor = 0
         self._db = None
         self._db_lock = asyncio.Lock()
+        # Disponibilidad por COMBINACIÓN (bot, cuenta): cada cuenta tiene su
+        # propio límite de espera con cada bot. Así un anti-spam de la cuenta 1
+        # no bloquea a la cuenta 2 con el mismo bot.
+        #   {(bot, account_id): {"cooldown_hasta", "ultimo_uso", "ultimo_ok",
+        #                        "ultimo_error", "ultimo_estado"}}
+        self._pares: dict[tuple[str, int], dict] = {}
+        self._reserva_lock = threading.Lock()
         print(f"[POOL] BotPool inicializado con {len(self.orden)} bots: {', '.join(self.orden)}")
 
     # ── Tipo y cuentas autorizadas ────────────────────────────────────────
@@ -564,6 +572,126 @@ class BotPool:
             return False
         self._podar_ocupados(bot_name, time.time())
         return bool(self._ocupados.get(bot_name))
+
+    # ── Disponibilidad por COMBINACIÓN (bot, cuenta) ─────────────────────────
+    # El cooldown por bot se conserva (una consulta ocupada retrasa al bot),
+    # pero el anti-spam real de Telegram es por CUENTA: la cuenta 1 puede quedar
+    # en espera con un bot mientras la cuenta 2 sigue disponible con el mismo bot.
+    # Por eso cada pareja (bot, account_id) lleva su propio cooldown y su
+    # último error, y la rotación elige la pareja libre más conveniente.
+
+    def _par(self, bot: str, account_id) -> dict:
+        clave = (bot, int(account_id) if account_id is not None else 0)
+        datos = self._pares.get(clave)
+        if datos is None:
+            datos = {
+                "cooldown_hasta": 0.0,
+                "ultimo_uso": 0.0,
+                "ultimo_ok": 0.0,
+                "ultimo_error": None,
+                "ultimo_estado": "available",
+                "ocupado_hasta": 0.0,
+            }
+            self._pares[clave] = datos
+        return datos
+
+    def par_disponible(self, bot: str, account_id) -> bool:
+        """True si esa cuenta puede usar ese bot ahora mismo (ni espera ni reserva)."""
+        datos = self._pares.get((bot, int(account_id) if account_id is not None else 0))
+        if not datos:
+            return True
+        ahora = time.time()
+        return datos["cooldown_hasta"] <= ahora and datos["ocupado_hasta"] <= ahora
+
+    def reservar_par(self, bot: str, account_id) -> bool:
+        """Reserva la combinación (bot, cuenta) de forma atómica.
+
+        Evita que dos peticiones simultáneas usen la misma pareja. Devuelve True
+        si quedó reservada para quien llama, False si está en espera o ya tomada.
+        La reserva caduca sola pasado ``MAX_OCUPADO_SEGUNDOS`` (tarea muerta).
+        """
+        if bot not in self._estado:
+            return False
+        with self._reserva_lock:
+            datos = self._par(bot, account_id)
+            ahora = time.time()
+            if datos["cooldown_hasta"] > ahora:
+                return False
+            if datos["ocupado_hasta"] > ahora:
+                return False
+            datos["ocupado_hasta"] = ahora + MAX_OCUPADO_SEGUNDOS
+            return True
+
+    def par_espera(self, bot: str, account_id) -> int:
+        """Segundos que faltan para que la pareja (bot, cuenta) vuelva a estar libre."""
+        datos = self._pares.get((bot, int(account_id) if account_id is not None else 0))
+        if not datos:
+            return 0
+        return max(0, int(math.ceil(datos["cooldown_hasta"] - time.time())))
+
+    def marcar_par(
+        self,
+        bot: str,
+        account_id,
+        outcome: str = "success",
+        error: Optional[str] = None,
+        segundos: Optional[int] = None,
+    ) -> None:
+        """Registra el resultado de una consulta para la pareja (bot, cuenta).
+
+        ``outcome``: success | antispam | error | sin_resultados.
+        Solo la pareja afectada entra en espera: las demás cuentas con el mismo
+        bot no se tocan.
+        """
+        if bot not in self._estado:
+            return
+        datos = self._par(bot, account_id)
+        ahora = time.time()
+        datos["ocupado_hasta"] = 0.0
+        datos["ultimo_uso"] = ahora
+        datos["ultimo_estado"] = outcome
+        if outcome == "success":
+            datos["ultimo_ok"] = ahora
+            datos["ultimo_error"] = None
+            espera = int(segundos or self.cooldown_segundos)
+        elif outcome == "antispam":
+            datos["ultimo_error"] = error or "La cuenta pidió esperar"
+            espera = int(segundos or self.cooldown_segundos)
+        elif outcome == "error":
+            datos["ultimo_error"] = error or "Error de conexión con el bot"
+            espera = int(segundos or COOLDOWN_ERROR_SEGUNDOS)
+        else:  # sin_resultados: la cuenta respondió bien, no hay espera
+            datos["ultimo_error"] = None
+            espera = 0
+        if espera > 0:
+            datos["cooldown_hasta"] = ahora + espera
+
+    def liberar_par(self, bot: str, account_id) -> None:
+        """Suelta la reserva de la pareja sin poner cooldown (fallo no penalizable)."""
+        datos = self._pares.get((bot, int(account_id) if account_id is not None else 0))
+        if datos:
+            datos["ocupado_hasta"] = 0.0
+
+    def espera_minima_par(self, bot: str, cuenta_ids: List[int]) -> int:
+        """Segundos hasta que alguna de esas cuentas pueda usar ese bot."""
+        esperas = [self.par_espera(bot, cid) for cid in cuenta_ids or []]
+        return min(esperas) if esperas else 0
+
+    def estado_pares(self) -> List[dict]:
+        """Estado de las combinaciones (para el panel y los registros)."""
+        ahora = time.time()
+        salida = []
+        for (bot, account_id), datos in sorted(self._pares.items()):
+            salida.append({
+                "bot": bot,
+                "account_id": account_id,
+                "disponible": datos["cooldown_hasta"] <= ahora,
+                "espera_segundos": max(0, int(math.ceil(datos["cooldown_hasta"] - ahora))),
+                "ultimo_uso": datos["ultimo_uso"],
+                "ultimo_error": datos["ultimo_error"],
+                "ultimo_estado": datos["ultimo_estado"],
+            })
+        return salida
 
     def get_available_bots(self) -> List[str]:
         ahora = time.time()

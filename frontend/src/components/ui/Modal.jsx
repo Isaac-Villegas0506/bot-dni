@@ -1,5 +1,67 @@
+import { useEffect, useRef } from 'react';
 import { Dialog, DialogPanel } from '@headlessui/react';
 import { Z_INDEX } from '../../lib/zIndex';
+
+/**
+ * Ajuste del modal al teclado del móvil.
+ *
+ * En Android el teclado es una capa que no reduce `100dvh`: el modal seguía
+ * midiendo la pantalla entera y el campo activo quedaba tapado. `visualViewport`
+ * sí da la altura realmente visible. Se publica como variables CSS (`--vvh`,
+ * `--vv-top`) y, al enfocar un campo, se desplaza el contenedor para que quede
+ * a la vista. Al cerrarse el teclado, las variables vuelven a la normalidad.
+ */
+function useViewportTeclado(activo) {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!activo) return undefined;
+    const vv = window.visualViewport;
+    const contenedor = ref.current;
+    if (!vv || !contenedor) return undefined;
+
+    const aplicar = () => {
+      const alto = Math.round(vv.height);
+      const top = Math.round(vv.offsetTop);
+      contenedor.style.setProperty('--vvh', `${alto}px`);
+      contenedor.style.setProperty('--vv-top', `${top}px`);
+      contenedor.style.setProperty(
+        '--teclado-movil',
+        vv.height < window.innerHeight - 120 ? '1' : '0',
+      );
+    };
+
+    const enfocar = (evento) => {
+      const objetivo = evento.target;
+      if (!objetivo || !objetivo.closest || !objetivo.closest('[data-modal-panel]')) return;
+      // Se espera al siguiente frame para que el teclado haya animado su altura.
+      requestAnimationFrame(() => {
+        setTimeout(() => {
+          try {
+            objetivo.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          } catch {
+            objetivo.scrollIntoView();
+          }
+        }, 120);
+      });
+    };
+
+    aplicar();
+    vv.addEventListener('resize', aplicar);
+    vv.addEventListener('scroll', aplicar);
+    document.addEventListener('focusin', enfocar);
+    return () => {
+      vv.removeEventListener('resize', aplicar);
+      vv.removeEventListener('scroll', aplicar);
+      document.removeEventListener('focusin', enfocar);
+      contenedor.style.removeProperty('--vvh');
+      contenedor.style.removeProperty('--vv-top');
+      contenedor.style.removeProperty('--teclado-movil');
+    };
+  }, [activo]);
+
+  return ref;
+}
 
 const SIZE_MAP = {
     sm: 'max-w-sm',
@@ -32,6 +94,7 @@ export default function Modal({
 }) {
     const sizeCls = SIZE_MAP[size] || SIZE_MAP.md;
     const isSheet = variant === 'sheet';
+    const contenedorRef = useViewportTeclado(isOpen);
 
     return (
         <Dialog
@@ -45,16 +108,24 @@ export default function Modal({
             <div className="fixed inset-0 min-h-[100dvh] bg-slate-950/45" aria-hidden="true" />
 
             <div
+                ref={contenedorRef}
                 data-lenis-prevent
-          className={`fixed inset-0 flex min-h-[100dvh] justify-center overflow-y-auto overscroll-contain ${isSheet
+                data-modal-host
+                className={`fixed inset-x-0 flex justify-center overflow-y-auto overscroll-contain ${isSheet
                     ? 'items-end pt-[var(--safe-top)] pb-[var(--safe-bottom)] sm:items-center sm:p-4'
                     : 'items-center px-[max(1rem,var(--safe-left))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] pr-[max(1rem,var(--safe-right))]'}`}
+                style={{
+                    top: 'var(--vv-top, 0px)',
+                    height: 'var(--vvh, 100dvh)',
+                    maxHeight: 'var(--vvh, 100dvh)',
+                }}
             >
                 <DialogPanel
+                    data-modal-panel
         data-lenis-prevent
                     transition
                     className={`relative w-full overflow-y-auto overscroll-contain bg-white outline-none dark:bg-slate-900
-                        max-h-[calc(100dvh-var(--safe-top)-var(--safe-bottom)-2rem)]
+                        max-h-[calc(var(--vvh,100dvh)-var(--safe-top)-var(--safe-bottom)-2rem)]
                         border border-slate-200/80 shadow-[0_24px_70px_-24px_rgba(15,23,42,0.35)] dark:border-slate-700/80 dark:shadow-[0_24px_70px_-24px_rgba(0,0,0,0.8)]
                         transition duration-200 ease-out
                         data-[closed]:opacity-0 data-[closed]:translate-y-2 data-[closed]:scale-[0.985]

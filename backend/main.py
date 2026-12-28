@@ -102,7 +102,13 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
         }, event_id=f"unhandled_{audit.id_peticion(request)}")
     except Exception:
         logger.error("[ALERTAS] no se pudo emitir SYSTEM_ERROR")
-    return JSONResponse(status_code=500, content={"detail": "Error interno del servidor."})
+    return JSONResponse(
+        status_code=500,
+        content={"detail": (
+            "No pudimos completar la operación. "
+            "Nuestro equipo ha recibido el registro del problema."
+        )},
+    )
 
 # --- Static Directories ---
 images_dir = Path(__file__).parent / "static" / "images"
@@ -477,7 +483,9 @@ class Token(BaseModel):
     user: dict
 
 # --- Dependencies ---
-def internal_server_error(detail: str = "Error interno del servidor."):
+def internal_server_error(detail: str = (
+    "No pudimos completar la operación. Nuestro equipo ha recibido el registro del problema."
+)):
     return HTTPException(status_code=500, detail=detail)
 
 async def _get_user_from_token(token: Optional[str]):
@@ -3538,7 +3546,12 @@ async def get_verificador_operadora(request: Request, body: PhoneRequest, Author
             "fecha":    result.get("fecha", ""),
         }
     except BotsNoDisponiblesError as e:
-        raise HTTPException(503, detail=str(e), headers={"Retry-After": str(e.reintentar_en)})
+        logger.info("Verificador operadora sin combinación libre: %s", e)
+        raise HTTPException(
+            503,
+            detail="El servicio está temporalmente ocupado. Inténtalo nuevamente en unos momentos.",
+            headers={"Retry-After": str(e.reintentar_en)},
+        )
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
     except HTTPException:
@@ -3871,15 +3884,25 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
     except HTTPException as he: raise he # Re-raise HTTP exceptions
     except BotsNoDisponiblesError as e:
         # Todos los bots en cooldown/ocupados: se informa y se indica cuándo
-        # reintentar. No es un error del usuario ni del servidor.
+        # reintentar. No es un error del usuario ni del servidor. El detalle
+        # técnico va al log; al usuario nunca le llegan nombres de bots.
+        logger.info("DNI gratuito sin combinación libre: %s", e)
         set_execution_meta(error_code="bot_busy", error_message=str(e))
-        raise HTTPException(503, detail=str(e), headers={"Retry-After": str(e.reintentar_en)})
+        raise HTTPException(
+            503,
+            detail="El servicio está temporalmente ocupado. Inténtalo nuevamente en unos momentos.",
+            headers={"Retry-After": str(e.reintentar_en)},
+        )
     except SinResultadosError as e:
         raise HTTPException(404, detail=str(e))
     except Exception as e:
         logger.error(f"Error API DNI: {e}")
         err_msg = str(e)
-        if "POR FAVOR ESPERA" in err_msg: raise HTTPException(429, detail=err_msg)
+        if "POR FAVOR ESPERA" in err_msg:
+            raise HTTPException(
+                429,
+                detail="El servicio está ocupado. Inténtalo nuevamente en unos momentos.",
+            )
         if "No results" in err_msg or "no encontrado" in err_msg.lower():
              raise HTTPException(404, detail="No se encontraron datos.")
         # El fallo viene del bot/parser (no es «sin resultados»): que el
@@ -3948,8 +3971,13 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
 
 
     except BotsNoDisponiblesError as e:
+        logger.info("Búsqueda por nombre sin combinación libre: %s", e)
         set_execution_meta(error_code="bot_busy", error_message=str(e))
-        raise HTTPException(503, detail=str(e), headers={"Retry-After": str(e.reintentar_en)})
+        raise HTTPException(
+            503,
+            detail="El servicio está temporalmente ocupado. Inténtalo nuevamente en unos momentos.",
+            headers={"Retry-After": str(e.reintentar_en)},
+        )
     except HTTPException:
         raise
     except Exception as e:

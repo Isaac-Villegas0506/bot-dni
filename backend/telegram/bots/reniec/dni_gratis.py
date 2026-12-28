@@ -99,6 +99,16 @@ def _clave(bot: str | None) -> str:
     return (bot or "").strip().lstrip("@").lower()
 
 
+def _campos_en_texto(texto: str) -> int:
+    """Cuántos campos de ficha reconoce el parser en un mensaje (tolerante al formato)."""
+    try:
+        from parser import campos_reconocidos
+        return int(campos_reconocidos(texto or ""))
+    except Exception as exc:  # un fallo del parser no debe tumbar la consulta
+        print(f"[PARSER] No se pudo contar campos: {exc}")
+        return 0
+
+
 def _resumir(texto: str, maximo: int = 160) -> str:
     """Primera línea del mensaje, sin secretos ni saltos, para logs/errores."""
     limpio = " ".join((texto or "").split())
@@ -134,8 +144,12 @@ def _ficha_es_vacia(texto: str) -> bool:
         any(k in text_upper for k in ("NOMBRES", "NOMBRE", "APELLIDOS", "APELLIDO"))
         and any(k in text_upper for k in ("N/A", "NO ESPECIFICADO", "NO REGISTRADO", "NONE"))
     )
+    # Antes cualquier "DOCUMENTO ➾ 72928276 - 0" se tomaba por relleno, pero el
+    # guion final es el dígito verificador que añaden los proveedores: eso
+    # descartaba fichas reales y la consulta salía como «sin resultados».
+    # Solo se considera inventado el relleno de ceros (00000000 - 0).
     documento_inventado = bool(
-        re.search(r"(?:DOCUMENTO|DNI)\D{0,8}\d{8}\s*-\s*0", text_upper)
+        re.search(r"(?:DOCUMENTO|DNI)\D{0,8}0{6,}\s*-\s*0\b", text_upper)
     )
     return nombre_vacio or documento_inventado
 
@@ -169,18 +183,19 @@ async def _consultar_en(
     """Una pasada completa contra un bot concreto.
 
     ``comando`` es el mensaje ya formateado según la plantilla configurada
-    para ese bot (p. ej. ``/dnix 12345678`` o ``/dni 12345678``). Si se omite
-    se mantiene el comportamiento histórico ``/dni <dni>``.
+    para ese bot (p. ej. ``/dnix 12345678`` o ``/dni 12345678``).
 
-    Solo se clasifican mensajes NUEVOS (id posterior al baseline): una
-    respuesta vieja de "sin resultados" o un error anterior no deben decidir
-    la consulta actual. Un error nuevo lanza excepción para que
-    ``query_dni_gratis`` pase al siguiente bot; nunca se devuelve como ficha.
+    Se leen TODOS los mensajes nuevos (id posterior al baseline), no solo el
+    último: algunos proveedores parten la ficha en dos mensajes (cabecera con
+    estados intermedios y luego el bloque de datos) y otros editan el mensaje
+    en el sitio. La ficha se reconoce con ``parse_bot_response``: basta que la
+    respuesta contenga campos de identidad reconocibles con estructura libre
+    (secciones o lista plana), sin exigir un formato de texto único.
     """
     comando = comando or f"/dni {dni}"
     try:
-        prior = await active_client.get_messages(bot, limit=1)
-        baseline_id = prior[0].id if prior else 0
+        prior = await active_client.get_messages(bot, limit=10)
+        baseline_id = max((m.id for m in prior), default=0)
     except Exception:
         baseline_id = 0
 
@@ -188,60 +203,76 @@ async def _consultar_en(
     await asyncio.sleep(2)
 
     found_spam = None
+    mejor_texto = ""
+    mejor_msg = None
+    mejor_campos = 0
 
     for i in range(10):
-        msgs = await active_client.get_messages(bot, limit=1)
-        if not msgs:
+        try:
+            msgs = await active_client.get_messages(bot, limit=30)
+        except Exception:
+            msgs = []
+        nuevos = sorted(
+            (m for m in msgs or [] if m.id > baseline_id),
+            key=lambda m: m.id,
+        )
+        if not nuevos:
             await asyncio.sleep(2)
             continue
 
-        msg = msgs[0]
-        text = msg.text or ""
-        is_new = msg.id > baseline_id
-        if not is_new:
-            # Mensaje anterior a nuestra consulta: aún no hay respuesta nueva.
-            await asyncio.sleep(2)
-            continue
+        for msg in nuevos:
+            text = msg.text or ""
 
-        spam = _antispam_msg(text)
-        if spam:
-            found_spam = spam
-            break
+            spam = _antispam_msg(text)
+            if spam:
+                found_spam = spam
+                break
 
-        if any(k in text.lower() for k in _WAIT_KWS):
-            await asyncio.sleep(2)
-            continue
-
-        if is_sin_resultados(text):
-            raise SinResultadosError(
-                f"No se encontraron datos para el DNI {dni}. "
-                "Verifica que el numero este bien escrito."
-            )
-
-        if _es_mensaje_error(text):
-            # No es una ficha: fallo del bot → el pool pasa al siguiente.
-            raise RuntimeError(f"{bot} respondió con error: {_resumir(text)}")
-
-        if _parece_ficha(text):
-            if _ficha_es_vacia(text):
+            # "SIN RESULTADOS" y demás: respuesta válida que dice que no hay datos.
+            if is_sin_resultados(text):
                 raise SinResultadosError(
                     f"No se encontraron datos para el DNI {dni}. "
                     "Verifica que el numero este bien escrito."
                 )
 
+            # Mensaje de error del proveedor: no es ficha, se pasa al siguiente.
+            if _es_mensaje_error(text):
+                if _campos_en_texto(text) == 0:
+                    raise RuntimeError(
+                        f"{bot} respondió con error: {_resumir(text)}"
+                    )
+
+            if any(k in text.lower() for k in _WAIT_KWS) and _campos_en_texto(text) < 2:
+                # Estado intermedio ("procesando...", "buscando..."): se espera.
+                continue
+
+            campos = _campos_en_texto(text)
+            if campos >= 2 and campos > mejor_campos:
+                mejor_campos = campos
+                mejor_texto = text
+                mejor_msg = msg
+
+        if found_spam:
+            break
+
+        if mejor_msg is not None:
+            if _ficha_es_vacia(mejor_texto):
+                raise SinResultadosError(
+                    f"No se encontraron datos para el DNI {dni}. "
+                    "Verifica que el numero este bien escrito."
+                )
             img_path = None
-            if msg.media:
+            if getattr(mejor_msg, "media", None):
                 images_dir = static_base_dir / "images"
                 images_dir.mkdir(parents=True, exist_ok=True)
                 # PRIVACIDAD: nombre no adivinable. Antes era "{dni}.jpg"
                 # y se servía sin auth en /api/static/images/{dni}.jpg.
                 filename = f"{dni}_{uuid.uuid4().hex}.jpg"
                 abs_path = images_dir / filename
-                await msg.download_media(file=abs_path)
+                await mejor_msg.download_media(file=abs_path)
                 img_path = f"images/{filename}"
-
-            print(f"✅ Éxito con {bot}")
-            return text, img_path
+            print(f"✅ Éxito con {bot} ({mejor_campos} campos)")
+            return mejor_texto, img_path
 
         print(f"⏳ {bot} ({i+1}/10): respuesta intermedia...")
         await asyncio.sleep(2)
@@ -284,6 +315,79 @@ def _comando_para(bot_pool, bot: str, dni: str) -> str:
     if not plantilla:
         plantilla = default_command_template(bot, "dni")
     return format_command(plantilla, dni)
+
+
+def _cuenta_id(cliente) -> int | None:
+    try:
+        return account_manager.id_of(cliente)
+    except Exception:
+        return None
+
+
+def _par_esta_libre(bot_pool, bot: str, cliente) -> bool:
+    """True si esa cuenta puede usar ese bot ahora mismo."""
+    if bot_pool is None or not hasattr(bot_pool, "par_disponible"):
+        return True
+    cid = _cuenta_id(cliente)
+    if cid is None:
+        return True
+    try:
+        return bool(bot_pool.par_disponible(bot, cid))
+    except Exception:
+        return True
+
+
+def _marcar_par(bot_pool, bot: str, cliente, outcome: str,
+                 error: str | None = None, segundos: int | None = None) -> None:
+    """Registra el resultado en la combinación (bot, cuenta)."""
+    if bot_pool is None or not hasattr(bot_pool, "marcar_par"):
+        return
+    cid = _cuenta_id(cliente)
+    if cid is None:
+        return
+    try:
+        bot_pool.marcar_par(bot, cid, outcome=outcome, error=error, segundos=segundos)
+    except Exception as exc:
+        print(f"[POOL] No se pudo marcar la combinación {bot}/{cid}: {exc}")
+
+
+def _modo_pares(bot_pool) -> bool:
+    """True si el pool lleva la disponibilidad por combinación (bot, cuenta).
+
+    Con él el cooldown vive en la pareja y el bot se libera sin espera, para
+    que la otra cuenta pueda usar el mismo bot enseguida. Los pools antiguos
+    (pruebas, integraciones) conservan el cooldown por bot histórico.
+    """
+    return bool(bot_pool is not None and hasattr(bot_pool, "marcar_par"))
+
+
+def _soltar_par(bot_pool, bot: str, cliente) -> None:
+    """Suelta la reserva de la combinación sin poner cooldown."""
+    if bot_pool is None or not hasattr(bot_pool, "liberar_par"):
+        return
+    cid = _cuenta_id(cliente)
+    if cid is None:
+        return
+    try:
+        bot_pool.liberar_par(bot, cid)
+    except Exception as exc:
+        print(f"[POOL] No se pudo soltar la combinación {bot}/{cid}: {exc}")
+
+
+def _espera_minima_combinaciones(bot_pool, pares: list[tuple]) -> int:
+    """Segundos hasta que alguna combinación probada vuelva a estar libre."""
+    if bot_pool is None or not hasattr(bot_pool, "par_espera"):
+        return 0
+    esperas = []
+    for bot, cliente in pares or []:
+        cid = _cuenta_id(cliente)
+        if cid is None:
+            continue
+        try:
+            esperas.append(int(bot_pool.par_espera(bot, cid)))
+        except Exception:
+            continue
+    return min(esperas) if esperas else 0
 
 
 async def _tomar_siguiente_bot(bot_pool, pendientes: list[str], ignorar_cooldown: bool) -> str | None:
@@ -368,32 +472,77 @@ async def query_dni_gratis(
     global _ACCOUNT_TURN
     last_err = None
     turno = 0
-    pendientes = list(candidatos)
     intentados: list[str] = []
     inicio_cuenta = _ACCOUNT_TURN
     _ACCOUNT_TURN += 1
 
-    while pendientes:
-        bot = await _tomar_siguiente_bot(bot_pool, pendientes, bool(solo_bot))
-        if not bot:
-            if not intentados:
-                # Ningún candidato estaba libre (cooldown/ocupado): no es un
-                # fallo de datos ni un 404.
-                raise _sin_bots(bot_pool)
-            break
-        intentados.append(bot)
-        active_client = None
+    # Rotación por COMBINACIÓN (bot, cuenta): se prueba primero la pareja que no
+    # está en espera. Si una cuenta recibió un anti-spam con un bot, solo esa
+    # pareja entra en cooldown; la otra cuenta puede seguir usando el mismo bot.
+    pares: list[tuple[str, object]] = []
+    for bot in candidatos:
+        lista_clientes = _clientes_para(clients, bot)
+        if not lista_clientes:
+            msg = (
+                f"El bot {bot} no tiene cuentas autorizadas/disponibles "
+                "para consultas gratuitas."
+            )
+            print(f"⚠️ {msg}")
+            last_err = msg
+            continue
+        # Se conserva el reparto histórico entre cuentas (turno rotatorio).
+        orden = lista_clientes[(inicio_cuenta + turno) % len(lista_clientes):] + \
+            lista_clientes[:(inicio_cuenta + turno) % len(lista_clientes)]
+        turno += 1
+        for cliente in orden:
+            pares.append((bot, cliente))
 
+    if not pares:
+        raise _sin_bots(bot_pool)
+
+    # Se atiende primero a las parejas libres; las que están en espera quedan
+    # para el final (por si todas se agotan y conviene informar del tiempo).
+    en_espera: list[tuple[str, object]] = []
+    for bot, active_client in pares:
+        if not _par_esta_libre(bot_pool, bot, active_client):
+            en_espera.append((bot, active_client))
+            print(
+                f"[POOL] {bot} con {account_manager.label_of(active_client)} en espera; "
+                "se prueba otra combinación."
+            )
+            continue
+
+        reservado_par = False
+        reservado = False
         try:
-            lista_clientes = _clientes_para(clients, bot)
-            if not lista_clientes:
-                msg = f"El bot {bot} no tiene cuentas autorizadas/disponibles para consultas gratuitas."
-                print(f"⚠️ {msg}")
-                await _liberar(bot_pool, bot, "sin_resultados")
-                last_err = msg
+            # Reserva atómica de la COMBINACIÓN: dos peticiones simultáneas no
+            # pueden quedarse con la misma pareja (bot, cuenta).
+            if bot_pool is not None and hasattr(bot_pool, "reservar_par"):
+                cid = _cuenta_id(active_client)
+                if cid is not None:
+                    reservado_par = bool(bot_pool.reservar_par(bot, cid))
+                    if not reservado_par:
+                        en_espera.append((bot, active_client))
+                        continue
+            bot_elegido = bot
+            if bot_pool is not None and hasattr(bot_pool, "acquire_bot"):
+                try:
+                    bot_elegido = await bot_pool.acquire_bot(
+                        [bot], timeout=0, ignorar_cooldown=bool(solo_bot)
+                    )
+                except TypeError:
+                    bot_elegido = await bot_pool.acquire_bot([bot], timeout=0)
+                if not bot_elegido:
+                    if reservado_par:
+                        # Se suelta la pareja con el bot ORIGINAL (no con None).
+                        _soltar_par(bot_pool, bot, active_client)
+                    continue
+                bot = bot_elegido
+                reservado = True
+            elif not _par_esta_libre(bot_pool, bot, active_client):
                 continue
-            active_client = lista_clientes[(inicio_cuenta + turno) % len(lista_clientes)]
-            turno += 1
+
+            intentados.append(bot)
             set_execution_meta(
                 bot_username=bot,
                 account_label=account_manager.label_of(active_client),
@@ -404,11 +553,18 @@ async def query_dni_gratis(
             texto, img = await _consultar_en(
                 bot, active_client, dni, static_base_dir, comando
             )
-            await _liberar(bot_pool, bot, "success", aplicar_cooldown=not solo_bot)
+            # El cooldown lo lleva la COMBINACIÓN (bot, cuenta): el bot se suelta
+            # libre para que la otra cuenta lo pueda usar de inmediato.
+            cooldown_bot = (not solo_bot) and not _modo_pares(bot_pool)
+            if reservado:
+                await _liberar(bot_pool, bot, "success", aplicar_cooldown=cooldown_bot)
+            _marcar_par(bot_pool, bot, active_client, "success")
             return texto, img
 
         except SinResultadosError:
-            await _liberar(bot_pool, bot, "sin_resultados")
+            if reservado:
+                await _liberar(bot_pool, bot, "sin_resultados")
+            _marcar_par(bot_pool, bot, active_client, "sin_resultados")
             raise
         except Exception as e:
             print(f"⚠️ Err {bot}: {e}")
@@ -418,21 +574,45 @@ async def query_dni_gratis(
                     await account_manager.mark_unavailable(active_client, msg, fatal=True)
                 except Exception:
                     pass
+            cooldown_bot = (not solo_bot) and not _modo_pares(bot_pool)
             if "POR FAVOR ESPERA" in msg:
-                await _liberar(bot_pool, bot, "antispam", error=msg,
-                               segundos=_segundos(msg), aplicar_cooldown=not solo_bot)
+                segundos = _segundos(msg)
+                if reservado:
+                    await _liberar(bot_pool, bot, "antispam", error=msg,
+                                   segundos=segundos, aplicar_cooldown=cooldown_bot)
+                # El anti-spam pega a la CUENTA con ese bot, no al bot entero:
+                # se marca solo esta pareja y la otra cuenta sigue disponible.
+                _marcar_par(bot_pool, bot, active_client, "antispam", error=msg,
+                            segundos=segundos)
             else:
-                await _liberar(bot_pool, bot, "error", error=msg,
-                               aplicar_cooldown=not solo_bot)
+                if reservado:
+                    await _liberar(bot_pool, bot, "error", error=msg,
+                                   aplicar_cooldown=cooldown_bot)
+                _marcar_par(bot_pool, bot, active_client, "error", error=msg)
             last_err = msg
             continue
 
     if last_err and "POR FAVOR ESPERA" in str(last_err):
-        raise Exception(last_err)
-    # Un fallo de todos los bots (timeout, sin cuentas, error de red) NO es
-    # «sin resultados». Antes se lanzaba "No results: ..." y la API lo convertía
-    # en 404; el historial lo guardaba como no_results y ocultaba el error real.
-    raise Exception(_mensaje_fallo(intentados, last_err))
+        # Todas las combinaciones en espera: se informa cuánto falta lo mínimo
+        # entre las probadas y las que ya estaban en espera al empezar.
+        espera = _espera_minima_combinaciones(bot_pool, pares + en_espera)
+        raise BotsNoDisponiblesError(
+            "El servicio está temporalmente ocupado. Vuelve a intentarlo en unos segundos.",
+            reintentar_en=espera or 60,
+        )
+    if intentados:
+        # Un fallo de todos los bots (timeout, sin cuentas, error de red) NO es
+        # «sin resultados». Antes se lanzaba "No results: ..." y la API lo convertía
+        # en 404; el historial lo guardaba como no_results y ocultaba el error real.
+        raise Exception(_mensaje_fallo(intentados, last_err))
+    if en_espera:
+        # Ninguna combinación estaba libre: se dice cuándo se podrá reintentar.
+        espera = _espera_minima_combinaciones(bot_pool, en_espera)
+        raise BotsNoDisponiblesError(
+            "El servicio está temporalmente ocupado. Vuelve a intentarlo en unos segundos.",
+            reintentar_en=espera or 60,
+        )
+    raise _sin_bots(bot_pool)
 
 
 def _segundos(texto: str):
