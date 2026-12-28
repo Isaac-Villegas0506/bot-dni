@@ -1,67 +1,6 @@
-import { useEffect, useRef } from 'react';
 import { Dialog, DialogPanel } from '@headlessui/react';
 import { Z_INDEX } from '../../lib/zIndex';
-
-/**
- * Ajuste del modal al teclado del móvil.
- *
- * En Android el teclado es una capa que no reduce `100dvh`: el modal seguía
- * midiendo la pantalla entera y el campo activo quedaba tapado. `visualViewport`
- * sí da la altura realmente visible. Se publica como variables CSS (`--vvh`,
- * `--vv-top`) y, al enfocar un campo, se desplaza el contenedor para que quede
- * a la vista. Al cerrarse el teclado, las variables vuelven a la normalidad.
- */
-function useViewportTeclado(activo) {
-  const ref = useRef(null);
-
-  useEffect(() => {
-    if (!activo) return undefined;
-    const vv = window.visualViewport;
-    const contenedor = ref.current;
-    if (!vv || !contenedor) return undefined;
-
-    const aplicar = () => {
-      const alto = Math.round(vv.height);
-      const top = Math.round(vv.offsetTop);
-      contenedor.style.setProperty('--vvh', `${alto}px`);
-      contenedor.style.setProperty('--vv-top', `${top}px`);
-      contenedor.style.setProperty(
-        '--teclado-movil',
-        vv.height < window.innerHeight - 120 ? '1' : '0',
-      );
-    };
-
-    const enfocar = (evento) => {
-      const objetivo = evento.target;
-      if (!objetivo || !objetivo.closest || !objetivo.closest('[data-modal-panel]')) return;
-      // Se espera al siguiente frame para que el teclado haya animado su altura.
-      requestAnimationFrame(() => {
-        setTimeout(() => {
-          try {
-            objetivo.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          } catch {
-            objetivo.scrollIntoView();
-          }
-        }, 120);
-      });
-    };
-
-    aplicar();
-    vv.addEventListener('resize', aplicar);
-    vv.addEventListener('scroll', aplicar);
-    document.addEventListener('focusin', enfocar);
-    return () => {
-      vv.removeEventListener('resize', aplicar);
-      vv.removeEventListener('scroll', aplicar);
-      document.removeEventListener('focusin', enfocar);
-      contenedor.style.removeProperty('--vvh');
-      contenedor.style.removeProperty('--vv-top');
-      contenedor.style.removeProperty('--teclado-movil');
-    };
-  }, [activo]);
-
-  return ref;
-}
+import { useViewportTeclado } from '../../hooks/useViewportTeclado';
 
 const SIZE_MAP = {
     sm: 'max-w-sm',

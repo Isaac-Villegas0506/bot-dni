@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { formatCreditCost, useCreditCosts } from '../../hooks/useCredits';
+import { useViewportTeclado } from '../../hooks/useViewportTeclado';
 
 /**
  * Modal único de consulta y confirmación (Info DNI).
@@ -63,6 +64,7 @@ export default function QueryConfirmModal({
   const lastFocusedRef = useRef(null);
   const [errors, setErrors] = useState({});
   const { getCost } = useCreditCosts();
+  const contenedorRef = useViewportTeclado(isOpen);
 
   // Un solo campo por defecto: el caso más común (DNI o placa). Un array
   // vacío significa "sin campos" (selector de tipo de consulta de Home).
@@ -250,9 +252,16 @@ export default function QueryConfirmModal({
     <AnimatePresence>
       {isOpen && (
         <div
+          ref={contenedorRef}
           data-lenis-prevent
-          className="fixed inset-0 flex items-center justify-center overflow-y-auto overscroll-contain bg-black/50 px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] backdrop-blur-sm"
-          style={{ zIndex }}
+          data-modal-host
+          className="fixed inset-x-0 flex justify-center overflow-y-auto overscroll-contain bg-black/50 px-[max(1rem,var(--safe-left))] pr-[max(1rem,var(--safe-right))] py-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] backdrop-blur-sm"
+          style={{
+            zIndex,
+            top: 'var(--vv-top, 0px)',
+            height: 'var(--vvh, 100dvh)',
+            maxHeight: 'var(--vvh, 100dvh)',
+          }}
           onKeyDown={onPanelKeyDown}
         >
           {/* Fondo: cierra el modal (salvo mientras se está procesando) */}
@@ -270,7 +279,7 @@ export default function QueryConfirmModal({
             animate={{ scale: 1, opacity: 1 }}
             exit={{ scale: 0.94, opacity: 0 }}
             transition={{ duration: 0.16 }}
-            className={`relative z-10 max-h-[calc(100dvh-2rem)] w-full ${maxWidth} overflow-y-auto overscroll-contain rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6 dark:border-slate-700 dark:bg-slate-900`}
+            className={`relative z-10 flex max-h-[calc(var(--vvh,100dvh)-2rem)] w-full ${maxWidth} flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6 dark:border-slate-700 dark:bg-slate-900`}
           >
             {/* Cabecera: icono de la tarjeta + nombre + precio + cerrar */}
             <div className="mb-5 flex items-start gap-3">
@@ -317,8 +326,10 @@ export default function QueryConfirmModal({
                 e.preventDefault();
                 handleSubmit();
               }}
-              className="space-y-3"
+              className="flex min-h-0 flex-1 flex-col gap-3"
             >
+              {/* Solo los campos hacen scroll: los botones quedan fijos al pie. */}
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain">
               {listaCampos.length > 0 && (
                 <div className="space-y-3">
                   {listaCampos.map((campo, i) => {
@@ -350,10 +361,6 @@ export default function QueryConfirmModal({
 
               {extra}
 
-              {hint && (
-                <p className="text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">{hint}</p>
-              )}
-
               {errorInfo && (
                 <div
                   id={errorId}
@@ -367,40 +374,7 @@ export default function QueryConfirmModal({
                   </div>
                 </div>
               )}
-
-              {/* Resumen en vivo: esto es lo que el usuario confirma. */}
-              <section
-                aria-label="Resumen de la consulta"
-                className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-slate-700/80 dark:bg-slate-800/40"
-              >
-                <div className="mb-2 flex items-center gap-1.5">
-                  <span className="material-icons-round text-[15px] text-slate-400" aria-hidden="true">fact_check</span>
-                  <h4 className="text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500 dark:text-slate-400">
-                    Confirma tu consulta
-                  </h4>
-                </div>
-                <dl className="space-y-1.5 text-[12px]">
-                  {filasResumen.map((fila, i) => (
-                    <div key={`${fila.label}-${i}`} className="flex items-start justify-between gap-3">
-                      <dt className="shrink-0 text-slate-500 dark:text-slate-400">{fila.label}</dt>
-                      <dd className="min-w-0 break-words text-right font-medium text-slate-900 dark:text-white">
-                        {fila.value}
-                      </dd>
-                    </div>
-                  ))}
-                  <div className="mt-2 flex items-center justify-between gap-3 border-t border-slate-200/80 pt-2 dark:border-slate-700/80">
-                    <dt className="shrink-0 font-semibold text-slate-600 dark:text-slate-300">Costo de la consulta</dt>
-                    <dd className="min-w-0 text-right text-[13px] font-bold text-slate-900 dark:text-white">
-                      {priceText}
-                    </dd>
-                  </div>
-                </dl>
-                {costValido === 0 && (
-                  <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                    Esta consulta no consume créditos.
-                  </p>
-                )}
-              </section>
+              </div>
 
               {loading && (
                 <p role="status" aria-live="polite" className="flex items-center gap-2 text-[12px] font-medium text-slate-600 dark:text-slate-300">
