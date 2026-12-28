@@ -37,6 +37,21 @@ function bloqueoDeSeguridad(data) {
                 type: 'warning', title: 'Consulta bloqueada',
                 message: 'No se permitió la consulta por seguridad. La dirección IP quedó bloqueada.',
             };
+        case 'BANNED_QUERY_REPEAT':
+            return {
+                type: 'warning', title: 'Consulta bloqueada',
+                message: 'No se permitió la consulta por seguridad. La cuenta fue suspendida y la dirección IP quedó bloqueada.',
+            };
+        case 'BANNED_QUERY_REPEAT_IP':
+            return {
+                type: 'warning', title: 'Consulta bloqueada',
+                message: 'No se permitió la consulta por seguridad. La dirección IP quedó bloqueada.',
+            };
+        case 'ACCOUNT_BANNED':
+            return {
+                type: 'warning', title: 'Cuenta suspendida',
+                message: 'Tu cuenta ha sido suspendida. Contacta con soporte si crees que es un error.',
+            };
         default:
             return null;
     }

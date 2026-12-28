@@ -63,6 +63,7 @@ class Accion:
     IP_BANEADA = "ip_baneada"
     IP_DESBANEADA = "ip_desbaneada"
     AUTO_BAN = "auto_ban"
+    CONSULTA_BANEADO_REPETIDA = "consulta_baneado_repetida"
     TEST_DNI_USED = "test_dni_used"
     TEST_DNI_AGREGADO = "test_dni_agregado"
     TEST_DNI_ELIMINADO = "test_dni_eliminado"

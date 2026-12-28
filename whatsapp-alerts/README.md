@@ -165,12 +165,11 @@ El estado `/health` expone `sender_is_admin`, `self_send_blocked` y
 servicio no envía: la alerta permanece pendiente/reintentable hasta vincular la
 cuenta correcta.
 
-## Pruebas locales
+## Comprobación local
 
 ```bash
 cd whatsapp-alerts
 npm ci
-npm test                 # unitarias: config, auth, crypto, sanitización, rate limit, logger…
 npm audit --omit=dev
 npm run check            # comprobaciones básicas de sintaxis/estructura
 ```

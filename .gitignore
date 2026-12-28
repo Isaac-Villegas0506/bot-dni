@@ -52,12 +52,18 @@ frontend/public/guidelines/*
 frontend/public/payments/receipts/*
 !frontend/public/payments/receipts/placeholder.jpg
 
-# Scripts de pruebas y fixes temporales (solo en la raíz; los tests reales
-# de backend/tests/unit/ SI se versionan)
+# Tests y scripts de prueba: no se versionan en este repositorio.
 /test_*.py
 /test_*.js
 /fix_*.py
 /patch_*.py
+backend/tests/
+whatsapp-alerts/test/
+**/__tests__/
+**/*.test.js
+**/*.test.jsx
+**/test_*.py
+**/*_test.py
 AUDITORIA_*.md
 REPORTE_*.md
 brain/

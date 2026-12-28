@@ -395,7 +395,9 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
             dc = detail_code.upper()
             if dc.startswith("FREE_SEARCH") or dc.startswith("FREE_QUOTA"):
                 estado, error_code, attempted = "blocked", detail_code.lower(), False
-            elif dc in ("GEO_BLOCKED", "GEO_PROXY_BLOCKED", "IP_BLOCKED", "TEST_DNI_AUTO_BAN"):
+            elif dc in ("GEO_BLOCKED", "GEO_PROXY_BLOCKED", "IP_BLOCKED",
+                        "TEST_DNI_AUTO_BAN", "BANNED_QUERY_REPEAT",
+                        "BANNED_QUERY_REPEAT_IP", "ACCOUNT_BANNED"):
                 estado, error_code, attempted = "blocked", detail_code.lower(), False
 
         if meta.get("blocked_security_code"):
@@ -617,6 +619,51 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
                         code="test_dni_auto_ban",
                         message=mensaje,
                     )
+
+            # Una cuenta baneada no debe seguir consultando con el mismo token,
+            # aunque el término no esté en la lista de reincidencia. Antes
+            # `get_optional_user` la degradaba a visitante anónimo y podía
+            # seguir usando los endpoints públicos. Se comprueba DESPUÉS de la
+            # protección de DNI de prueba para que esta siga bloqueando la IP
+            # aunque la cuenta ya esté baneada.
+            if usuario and str(usuario.get("status") or "").strip().lower() == "banned":
+                mensaje = "Tu cuenta ha sido suspendida."
+                meta["blocked_security_code"] = "account_banned"
+                meta["error_detalle"] = mensaje
+                return await self._bloquear(
+                    request, meta, usuario, 403, time.monotonic() - inicio,
+                    code="account_banned", message=mensaje,
+                )
+
+            # 3. Reincidencia de consultas de usuarios baneados. Se comprueba
+            # después del DNI de prueba y antes de tocar la cuota o el bot. Un
+            # error interno aquí no debe dejar sin servicio al resto de usuarios.
+            try:
+                reincidencia = await abuse_detection.aplicar_proteccion_consulta_baneada(
+                    self.db, usuario, termino, tipo, request, ip=ip
+                )
+            except Exception:
+                logger.exception("[ABUSE] error comprobando consultas de usuarios baneados")
+                reincidencia = {"bloquear": False}
+            if reincidencia.get("bloquear"):
+                code = str(reincidencia.get("code") or "banned_query_repeat").lower()
+                if reincidencia.get("auto_ban"):
+                    mensaje = ("No se permitió la consulta por seguridad. "
+                               "La cuenta fue suspendida y la dirección IP quedó bloqueada.")
+                elif code == "account_banned":
+                    mensaje = "Tu cuenta ha sido suspendida."
+                elif reincidencia.get("ip_bloqueada"):
+                    mensaje = ("No se permitió la consulta por seguridad. "
+                               "La dirección IP quedó bloqueada.")
+                else:
+                    mensaje = ("No se permitió la consulta por seguridad: coincide con "
+                               "búsquedas realizadas por cuentas suspendidas.")
+                meta["blocked_security_code"] = code
+                meta["error_detalle"] = mensaje
+                return await self._bloquear(
+                    request, meta, usuario, 403, time.monotonic() - inicio,
+                    code=code, message=mensaje,
+                )
 
             try:
                 response = await call_next(request)

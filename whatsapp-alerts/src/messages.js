@@ -285,8 +285,12 @@ export const TEMPLATES = Object.freeze({
     f('Usuario', 'user_id'),
     f('Email', 'user_email'),
     f('DNI', 'dni_masked'),
+    f('Consulta', 'search_term'),
+    f('Tipo de consulta', 'query_type_label'),
+    f('IP', 'ip'),
     f('Duración', 'duration_hours'),
     f('Motivo', 'reason'),
+    f('Detalle', 'detail'),
     f('Resultado', 'result'),
   ],
   ADMIN_SECURITY_CHANGE: [

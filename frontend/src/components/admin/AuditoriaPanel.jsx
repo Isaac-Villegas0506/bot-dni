@@ -64,12 +64,13 @@ const ACTION_LABELS = {
     cuenta_prueba_autorizada: 'Cuenta de prueba autorizada',
     cuenta_prueba_retirada: 'Cuenta de prueba retirada',
     auto_ban: 'Baneo automático',
+    consulta_baneado_repetida: 'Consulta de usuario baneado repetida',
 };
 
 const CATEGORIAS = [
     { id: 'todos', label: 'Todos', icon: 'list_alt', acciones: '' },
     { id: 'creditos', label: 'Créditos', icon: 'toll', acciones: 'creditos_otorgados,creditos_retirados,saldo_ajustado,premium_cambiado,ilimitado_otorgado,ilimitado_revocado,compra_aprobada,compra_rechazada' },
-    { id: 'usuarios', label: 'Baneos y cuentas', icon: 'block', acciones: 'usuario_baneado,usuario_desbaneado,usuario_bloqueado,cuenta_activada,cuenta_desactivada,ip_baneada,ip_desbaneada,auto_ban,test_dni_usado,rol_cambiado,permisos_cambiados' },
+    { id: 'usuarios', label: 'Baneos y cuentas', icon: 'block', acciones: 'usuario_baneado,usuario_desbaneado,usuario_bloqueado,cuenta_activada,cuenta_desactivada,ip_baneada,ip_desbaneada,auto_ban,consulta_baneado_repetida,test_dni_usado,rol_cambiado,permisos_cambiados' },
     { id: 'sesiones', label: 'Sesiones', icon: 'devices', acciones: 'login_administrativo,logout,login_fallido,sesion_revocada,sesiones_cerradas_todas,sesiones_admin_invalidadas' },
     { id: 'seguridad', label: 'Seguridad', icon: 'shield', acciones: 'acceso_administrativo_denegado,otp_verificado,otp_fallido,otp_bloqueado,otp_configurado,otp_desactivado,otp_recuperacion_usada,configuracion_cambiada,test_dni_proteccion_activada,test_dni_proteccion_desactivada,test_dni_agregado,test_dni_eliminado,cuenta_prueba_autorizada,cuenta_prueba_retirada' },
     { id: 'compras', label: 'Pagos', icon: 'point_of_sale', acciones: 'compra_aprobada,compra_rechazada,promo_rechazada,ilimitado_otorgado' },

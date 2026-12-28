@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { getApiUrl } from '../../utils/api';
 import { ERRORES_RED } from '../../utils/mensajes';
 import OtpPrompt from './OtpPrompt';
+import BannedQueriesModal from './BannedQueriesModal';
 
 /**
  * Protección mediante DNI de prueba.
@@ -34,6 +35,7 @@ const TIPO_INCIDENTE = {
     test_dni_used: 'Uso de DNI de prueba',
     repeated_dni: 'Repetición del mismo DNI',
     dni_pattern: 'Patrones/variaciones de DNI',
+    banned_query_repeat: 'Consulta de usuario baneado repetida',
 };
 
 const SEVERIDAD = {
@@ -58,6 +60,7 @@ export default function TestDniPanel() {
     const [historial, setHistorial] = useState([]);
     const [ipsBaneadas, setIpsBaneadas] = useState([]);
     const [form, setForm] = useState(null);
+    const [mostrarBaneados, setMostrarBaneados] = useState(false);
 
     const token = () => localStorage.getItem('token');
 
@@ -71,6 +74,11 @@ export default function TestDniPanel() {
             setForm(prev => prev || {
                 abuse_enabled: Boolean(data.config?.abuse_enabled),
                 auto_ban_enabled: Boolean(data.config?.auto_ban_enabled),
+                banned_query_ban_enabled: Boolean(
+                    data.config?.banned_query_ban_enabled
+                    ?? data.banned_query_ban_enabled
+                    ?? true,
+                ),
                 abuse_repeat_threshold: Number(data.config?.abuse_repeat_threshold ?? 3),
                 abuse_repeat_window_minutes: Number(data.config?.abuse_repeat_window_minutes ?? 10),
                 abuse_pattern_window_minutes: Number(data.config?.abuse_pattern_window_minutes ?? 10),
@@ -267,6 +275,12 @@ export default function TestDniPanel() {
 
     const activa = Boolean(config?.enabled);
     const autoBanActivo = Boolean(config?.auto_ban_activo);
+    const reincidenciaActiva = Boolean(config?.banned_query_ban_activa);
+    const reincidenciaConfigurada = Boolean(
+        config?.config?.banned_query_ban_enabled
+        ?? config?.banned_query_ban_enabled
+        ?? true,
+    );
     const dnis = config?.dnis || [];
     const cuentas = config?.accounts || [];
 
@@ -393,6 +407,35 @@ export default function TestDniPanel() {
                         </p>
                     )}
                 </div>
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/80 bg-amber-50/60 px-3 py-3 dark:border-amber-900/50 dark:bg-amber-950/20">
+                    <div className="flex min-w-0 items-start gap-2.5">
+                        <span className="material-icons-round mt-0.5 text-[19px] text-amber-600 dark:text-amber-300" aria-hidden="true">manage_search</span>
+                        <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                                Reincidencia de usuarios baneados
+                                <span className={`ml-2 inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${reincidenciaActiva ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300' : 'bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}`}>
+                                    {reincidenciaActiva
+                                        ? 'Regla activa'
+                                        : reincidenciaConfigurada
+                                            ? 'Sin efecto fuera de producción'
+                                            : 'Regla desactivada'}
+                                </span>
+                            </p>
+                            <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                                Si una cuenta no exenta repite una consulta registrada por un usuario baneado,
+                                se bloquea antes de llamar al bot, se banea la cuenta y su IP y se registra la alerta.
+                            </p>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setMostrarBaneados(true)}
+                        className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-50 focus-ring dark:border-amber-800 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-amber-950/30"
+                    >
+                        <span className="material-icons-round text-[16px]" aria-hidden="true">visibility</span>
+                        Ver consultas vigiladas
+                    </button>
+                </div>
                 {form && (
                     <form onSubmit={guardarReglas} className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                         {[
@@ -415,6 +458,10 @@ export default function TestDniPanel() {
                             Auto-baneo (DNI de prueba)
                             <input type="checkbox" checked={form.auto_ban_enabled} onChange={e => setForm({ ...form, auto_ban_enabled: e.target.checked })} className="h-4 w-4 accent-slate-900 dark:accent-white" />
                         </label>
+                        <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300">
+                            Reincidencia de baneados
+                            <input type="checkbox" checked={form.banned_query_ban_enabled} onChange={e => setForm({ ...form, banned_query_ban_enabled: e.target.checked })} className="h-4 w-4 accent-slate-900 dark:accent-white" />
+                        </label>
                         <div className="flex items-end lg:col-span-4">
                             <button type="submit" className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white dark:bg-white dark:text-slate-900">
                                 <span className="material-icons-round text-[16px]">verified_user</span> Guardar reglas (OTP)
@@ -428,16 +475,22 @@ export default function TestDniPanel() {
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
                     <div>
                         <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">Incidentes detectados</h3>
-                        <p className="mt-0.5 text-[11px] text-slate-400">Evidencias de repeticiones, patrones y usos de DNI de prueba. Los DNI se muestran enmascarados.</p>
+                        <p className="mt-0.5 text-[11px] text-slate-400">Evidencias de repeticiones, patrones, usos de DNI de prueba y reincidencia de consultas de baneados. Los documentos se muestran enmascarados.</p>
                     </div>
                     <select value={incKind} onChange={e => { setIncKind(e.target.value); setIncPage(1); }} className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
                         <option value="">Todos los tipos</option>
                         <option value="test_dni_used">DNI de prueba</option>
                         <option value="repeated_dni">Repetición</option>
                         <option value="dni_pattern">Patrones</option>
+                        <option value="banned_query_repeat">Consulta de baneado</option>
                     </select>
                 </div>
-                <div className="overflow-x-auto">
+                <div
+                    className="overflow-x-auto"
+                    role="region"
+                    aria-label="Tabla de incidentes detectados"
+                    tabIndex={0}
+                >
                     <table className="w-full min-w-[820px] text-left text-sm">
                         <thead>
                             <tr className="border-b border-slate-100 bg-slate-50/70 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:border-slate-800 dark:bg-slate-800/30">
@@ -464,7 +517,15 @@ export default function TestDniPanel() {
                                         <p className="text-[10px] text-slate-400">ID {it.user_id ?? '—'}</p>
                                     </td>
                                     <td className="max-w-[340px] px-4 py-3 text-[11px] text-slate-500 dark:text-slate-400">
-                                        <p>{it.query_count} consulta{it.query_count === 1 ? '' : 's'} · {it.dni_masked || (it.details?.dni_enmascarado || '—')}</p>
+                                        <p>{it.query_count} consulta{it.query_count === 1 ? '' : 's'} · {it.dni_masked || (it.details?.dni_enmascarado || it.details?.consulta_enmascarada || '—')}</p>
+                                        {it.details?.consulta_enmascarada
+                                            && it.details.consulta_enmascarada !== it.dni_masked && (
+                                            <p className="text-[10px] text-slate-400">Consulta: {it.details.consulta_enmascarada}</p>
+                                        )}
+                                        {it.details?.coincidencias_baneados !== undefined && (
+                                            <p className="text-[10px] text-slate-400">Coincide con {it.details.coincidencias_baneados} cuenta(s) baneada(s)</p>
+                                        )}
+                                        {it.details?.ip && <p className="text-[10px] text-slate-400">IP: {it.details.ip}</p>}
                                         {it.window_start && <p className="text-[10px] text-slate-400">Ventana {fechaLima(it.window_start)} → {fechaLima(it.window_end)}</p>}
                                         {it.details?.patrones && <p className="text-[10px] text-slate-400">Patrones: {(it.details.patrones || []).map(p => p.tipo).join(', ')}</p>}
                                         {it.details?.motivo && <p className="text-[10px] text-slate-400">{it.details.motivo}</p>}
@@ -508,7 +569,7 @@ export default function TestDniPanel() {
 
             <section className="rounded-2xl border border-slate-200/80 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
                 <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">IPs baneadas</h3>
-                <p className="mt-0.5 text-[11px] text-slate-400">Desbanear una IP exige OTP. El baneo automático por DNI de prueba no usa IPs; esta lista solo contiene bloqueos manuales.</p>
+                <p className="mt-0.5 text-[11px] text-slate-400">Desbanear una IP exige OTP. La lista incluye bloqueos manuales y los aplicados automáticamente por DNI de prueba o por reincidencia de consultas de usuarios baneados.</p>
                 {ipsBaneadas.length === 0 ? (
                     <p className="mt-3 text-xs text-slate-400">No hay IPs baneadas.</p>
                 ) : (
@@ -544,6 +605,12 @@ export default function TestDniPanel() {
                 detalle="Esta operación modifica protecciones o excepciones de seguridad. Escribe el código de 6 dígitos de tu aplicación autenticadora."
                 onCancelar={() => setOtpPendiente(null)}
                 onVerificar={confirmarOtp}
+            />
+            <BannedQueriesModal
+                isOpen={mostrarBaneados}
+                onClose={() => setMostrarBaneados(false)}
+                ruleEnabled={reincidenciaActiva}
+                ruleConfigured={reincidenciaConfigurada}
             />
         </div>
     );

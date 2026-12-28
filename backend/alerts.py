@@ -62,6 +62,10 @@ def _limpiar_valor(valor: Any, profundidad: int = 0):
                 continue
             # Una clave `dni_masked` o `documento_enmascarado` sí es segura.
             if key.strip().lower().endswith("_masked") or "enmascarad" in key.lower():
+                # Un campo enmascarado ausente no debe convertirse en el
+                # texto literal "None" y aparecer así en WhatsApp.
+                if v is None or (isinstance(v, str) and not v.strip()):
+                    continue
                 limpio[key] = str(v)[:80]
                 continue
             v2 = _limpiar_valor(v, profundidad + 1)

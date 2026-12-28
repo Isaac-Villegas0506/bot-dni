@@ -1592,6 +1592,7 @@ async def update_user_status(user_id: int, status_update: UserStatusUpdate, requ
     )
     if not res.get('ok'):
         raise HTTPException(int(res.get('status') or 400), res.get('error') or "No se pudo cambiar el estado")
+    abuse_detection.invalidar_cache_consultas_baneadas()
     await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
         "user_id": user_id, "user_email": res.get('email'),
         "change": f"Estado de cuenta: {res.get('antes')} → {res.get('despues')}",
@@ -1729,6 +1730,8 @@ async def ban_user_ip(user_id: int, body: BanIPByUserRequest, request: Request,
     )
     if not res.get('ok'):
         raise HTTPException(int(res.get('status') or 400), res.get('error') or "No se pudo banear la IP")
+    if res.get('cuenta_baneada'):
+        abuse_detection.invalidar_cache_consultas_baneadas()
     await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
         "user_id": user_id, "user_email": res.get('email') or objetivo.get('email'),
         "change": "IP baneada" + (" y cuenta baneada" if res.get('cuenta_baneada') else ""),
@@ -6289,6 +6292,7 @@ class TestAccountAdd(BaseModel):
 class AbuseConfigUpdate(BaseModel):
     abuse_enabled: Optional[bool] = None
     auto_ban_enabled: Optional[bool] = None
+    banned_query_ban_enabled: Optional[bool] = None
     abuse_repeat_threshold: Optional[int] = None
     abuse_repeat_window_minutes: Optional[int] = None
     abuse_pattern_window_minutes: Optional[int] = None
@@ -6311,6 +6315,11 @@ async def admin_test_dni_config(admin: dict = Depends(get_current_admin)):
             for k, v in config.items() if isinstance(v, dict)
         },
         "entorno_produccion": abuse_detection.es_entorno_produccion(),
+        "banned_query_ban_enabled": bool(valores.get('banned_query_ban_enabled', True)),
+        "banned_query_ban_activa": bool(
+            abuse_detection.es_entorno_produccion()
+            and valores.get('banned_query_ban_enabled', True)
+        ),
         "auto_ban_activo": bool(abuse_detection.es_entorno_produccion()
                                  and valores.get('auto_ban_enabled', True)
                                  and valores.get('test_dni_protection_enabled', False)),
@@ -6465,7 +6474,7 @@ async def admin_abuse_config(body: AbuseConfigUpdate, request: Request,
             if valor < 1 or valor > 10000:
                 raise HTTPException(400, f"Valor fuera de rango para {campo}")
             cambios[campo] = int(valor)
-    for campo in ("abuse_enabled", "auto_ban_enabled"):
+    for campo in ("abuse_enabled", "auto_ban_enabled", "banned_query_ban_enabled"):
         valor = getattr(body, campo)
         if valor is not None:
             cambios[campo] = bool(valor)
@@ -6486,6 +6495,9 @@ async def admin_abuse_config(body: AbuseConfigUpdate, request: Request,
         if not res.get('ok'):
             raise HTTPException(500, res.get('error') or f"No se pudo guardar {key}")
         aplicados[key] = value
+    # La lista de consultas de baneados se cachea; si se acaba de activar o
+    # desactivar la regla debe aplicarse en la siguiente petición.
+    abuse_detection.invalidar_cache_consultas_baneadas()
     await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
         "change": "Reglas de detección de abuso",
         "reason": "Umbrales/ventanas actualizados desde el panel",

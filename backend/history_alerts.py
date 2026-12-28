@@ -14,7 +14,7 @@ from typing import Any
 import bot_privacy
 from security.audit import enmascarar_dni
 
-_RE_DNI = re.compile(r"(?<!\d)(\d{8})(?!\d)")
+_RE_NUMERO_LARGO = re.compile(r"(?<!\d)(\d{8,})(?!\d)")
 
 QUERY_TYPE_LABELS = {
     "dni": "Consulta por DNI",
@@ -155,8 +155,8 @@ def _mask_digits(valor: str, visible_inicio: int = 2, visible_fin: int = 2) -> s
 
 
 def _mask_text(valor: str) -> str:
-    """Enmascara cualquier secuencia de 8 dígitos que aparezca en un texto."""
-    texto = _RE_DNI.sub(lambda m: enmascarar_dni(m.group(1)), str(valor))
+    """Enmascara cualquier secuencia de 8 o más dígitos dentro de un texto."""
+    texto = _RE_NUMERO_LARGO.sub(lambda m: _mask_digits(m.group(1)), str(valor))
     # Las notificaciones tampoco deben identificar al bot real que atendió
     # la consulta. El historial administrativo conserva ese dato por separado.
     return bot_privacy.redactar_texto(texto) or ""
@@ -177,11 +177,17 @@ def mask_search_value(term: str | None, search_type: str | None = None) -> str:
     if not valor:
         return "No indicado"
     digits = re.sub(r"\D", "", valor)
-    if len(digits) == 8 and digits == valor.replace(" ", ""):
+    solo_numerico = bool(digits) and re.fullmatch(r"[+\d\s().\-/]+", valor) is not None
+    if search_type in ("dni", "dni_premium"):
         return enmascarar_dni(digits)
-    if search_type in ("dni", "dni_premium") or (len(digits) == 8 and not any(c.isalpha() for c in valor)):
-        return enmascarar_dni(digits)
-    if search_type in ("telefono_titular", "telefono_info_linea", "telefono_verificador", "telefono_numeros_dni") and len(digits) >= 9:
+    # DNI de 8 dígitos y cualquier número largo (RUC de 11, cuentas, etc.):
+    # el contrato de WhatsApp rechaza `search_term` si queda un tramo de 8+
+    # dígitos sin enmascarar, así que no se debe depender del tipo de consulta.
+    if solo_numerico and len(digits) >= 8:
+        return _mask_digits(digits)
+    if (search_type in ("telefono_titular", "telefono_info_linea",
+                        "telefono_verificador", "telefono_numeros_dni")
+            and len(digits) >= 9):
         return _mask_digits(digits)
     return _mask_text(valor)[:120]
 

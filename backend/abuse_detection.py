@@ -2,8 +2,12 @@
 Detección de abuso en consultas por DNI.
 
 Reglas de diseño:
-* La repetición exacta y los patrones generan EVIDENCIA y ALERTA; nunca un
-  baneo automático por una coincidencia.
+* La repetición exacta y los patrones de un mismo usuario generan EVIDENCIA y
+  ALERTA; no aplican un baneo automático por una coincidencia.
+* Excepción explícita: si una cuenta no exenta repite una consulta que quedó
+  registrada por un usuario actualmente baneado, se bloquea antes de llamar al
+  bot y se banea la cuenta y su IP (configurable y solo en producción). Los
+  términos de esa lista se normalizan para evitar evasiones triviales.
 * El uso de un DNI de la lista de pruebas bloquea SIEMPRE la IP que lo intentó
   (también si es un visitante anónimo) y queda registrado. El baneo automático
   de la cuenta, que es una medida adicional, sigue dependiendo de la
@@ -18,14 +22,162 @@ import logging
 import os
 import re
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
 import alerts
+from history_alerts import mask_search_value, query_type_label
 from security import admin_auth, audit
 
 logger = logging.getLogger(__name__)
 
 _RE_DNI = re.compile(r"^[0-9]{8}$")
+
+# ── Vigilancia de consultas realizadas por usuarios baneados ────────────────
+#
+# La lista se reconstruye desde `search_history` cada pocos segundos. Se
+# normaliza el término para que "+51 928 669 585", "928669585" o "928-669-585"
+# sean la misma consulta, y para que los separadores de una placa no permitan
+# evadir la coincidencia. Los términos genéricos (p. ej. "Búsqueda facial" o
+# "No indicado") no forman parte de la lista.
+_CACHE_CONSULTAS_BANEADAS: dict = {"expira": 0.0, "mapa": {}, "cargado": False}
+_RE_SOLO_NUMERICO = re.compile(r"^[+\d\s().\-/]+$")
+_RE_PLACA = re.compile(r"^[A-Z0-9]{6}$")
+_TERMINOS_GENERICOS = {
+    "BUSQUEDA FACIAL", "NO INDICADO", "NO INDICADA", "NO REGISTRADO",
+    "NO REGISTRADA", "SIN RESULTADOS", "SIN RESULTADO", "NO ENCONTRADO",
+    "NO ENCONTRADA", "NO EXISTE", "SIN DATOS", "NO APLICA", "DESCONOCIDO",
+    "DESCONOCIDA", "NINGUNO", "NINGUNA", "N A", "NA", "NONE", "NULL",
+    "CONSULTA", "FACIAL", "NO ESPECIFICADO", "NO ESPECIFICADA",
+    "NO DEFINIDO", "NO DEFINIDA", "SIN ESPECIFICAR", "SIN INFORMACION",
+    "NO DISPONIBLE", "ERROR", "FALLO", "NO SE ENCONTRARON DATOS",
+}
+
+
+def _ttl_cache_consultas_baneadas() -> int:
+    try:
+        return max(5, min(300, int(os.getenv("BANNED_QUERY_CACHE_SECONDS", "30"))))
+    except (TypeError, ValueError):
+        return 30
+
+
+def invalidar_cache_consultas_baneadas() -> None:
+    """Fuerza a releer la lista en la siguiente consulta.
+
+    Se llama al cambiar estados de cuenta, al aplicar un baneo automático y
+    al alternar la regla desde el panel. Así un desbaneo deja de bloquear de
+    inmediato y un baneo nuevo empieza a vigilar sin esperar al TTL.
+    """
+    _CACHE_CONSULTAS_BANEADAS["expira"] = 0.0
+    _CACHE_CONSULTAS_BANEADAS["mapa"] = {}
+    _CACHE_CONSULTAS_BANEADAS["cargado"] = False
+
+
+def normalizar_termino_consulta(term, search_type: str | None = None) -> str | None:
+    """Clave estable para comparar consultas de distinto formato.
+
+    Devuelve ``None`` para términos vacíos, demasiado cortos o genéricos.
+    La normalización es deliberadamente conservadora: no convierte un nombre
+    en un documento ni al contrario.
+    """
+    if term is None:
+        return None
+    raw = str(term).replace("\u200b", "").replace("\ufeff", "").strip()
+    if not raw or len(raw) > 300:
+        return None
+    tipo = (search_type or "").strip().lower()
+    digitos = re.sub(r"\D", "", raw)
+    if _RE_SOLO_NUMERICO.match(raw) and digitos:
+        # Teléfono peruano con prefijo país: misma clave que sin prefijo.
+        if tipo.startswith("telefono"):
+            if len(digitos) == 11 and digitos.startswith("51"):
+                digitos = digitos[2:]
+            if len(digitos) == 9:
+                return f"tel9:{digitos}"
+        if len(digitos) == 8:
+            return f"doc8:{digitos}"
+        if len(digitos) == 9:
+            return f"tel9:{digitos}"
+        if len(digitos) == 11:
+            return f"ruc11:{digitos}"
+        if len(digitos) >= 6:
+            return f"num:{digitos}"
+        return None
+    normalizado = unicodedata.normalize("NFKD", raw)
+    normalizado = "".join(c for c in normalizado if not unicodedata.combining(c))
+    normalizado = normalizado.upper()
+    alfanumerico = re.sub(r"[^A-Z0-9]", "", normalizado)
+    # Placas: seis caracteres alfanuméricos, con letras y números, aunque el
+    # usuario escriba guiones o espacios (p. ej. "BKB-259").
+    if (_RE_PLACA.match(alfanumerico) and any(c.isalpha() for c in alfanumerico)
+            and any(c.isdigit() for c in alfanumerico)):
+        return f"placa:{alfanumerico}"
+    texto = re.sub(r"[^A-Z0-9]+", " ", normalizado).strip()
+    if not texto or texto in _TERMINOS_GENERICOS:
+        return None
+    if tipo and texto == re.sub(r"[^A-Z0-9]+", " ", tipo.upper()).strip():
+        return None
+    if len(texto.replace(" ", "")) < 3:
+        return None
+    return f"texto:{texto}"
+
+
+async def _construir_mapa_consultas_baneadas(db) -> dict:
+    filas = await db.get_banned_query_terms()
+    if filas is None:
+        raise RuntimeError("No se pudo leer el historial de usuarios baneados")
+    mapa: dict[str, dict] = {}
+    for fila in filas or []:
+        term = fila.get("search_term")
+        tipo = fila.get("search_type")
+        clave = normalizar_termino_consulta(term, tipo)
+        if not clave:
+            continue
+        item = mapa.get(clave)
+        if item is None:
+            item = {
+                "clave": clave,
+                "tipo": str(tipo or "consulta"),
+                "enmascarado": mask_search_value(term, tipo),
+                "usuarios": set(),
+                "veces": 0,
+            }
+            mapa[clave] = item
+        try:
+            item["usuarios"].add(int(fila.get("user_id")))
+        except (TypeError, ValueError):
+            pass
+        item["veces"] += 1
+    return mapa
+
+
+async def mapa_consultas_baneadas(db, *, forzar: bool = False) -> dict:
+    """Lista en caché de términos que repitieron cuentas baneadas."""
+    ahora = time.monotonic()
+    if (not forzar and _CACHE_CONSULTAS_BANEADAS["cargado"]
+            and ahora < _CACHE_CONSULTAS_BANEADAS["expira"]):
+        return _CACHE_CONSULTAS_BANEADAS["mapa"]
+    try:
+        mapa = await _construir_mapa_consultas_baneadas(db)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[ABUSE] no se pudo cargar la lista de consultas baneadas: %s", exc)
+        # No se sobrescribe ni se renueva la caché con un fallo: si había una
+        # lista válida se conserva (sin extender su vigencia) y, si no, se
+        # reintenta en la siguiente consulta. Un error transitorio no debe
+        # desactivar la vigilancia durante todo el TTL.
+        return _CACHE_CONSULTAS_BANEADAS["mapa"] if _CACHE_CONSULTAS_BANEADAS["cargado"] else {}
+    _CACHE_CONSULTAS_BANEADAS["mapa"] = mapa
+    _CACHE_CONSULTAS_BANEADAS["cargado"] = True
+    _CACHE_CONSULTAS_BANEADAS["expira"] = ahora + _ttl_cache_consultas_baneadas()
+    return mapa
+
+
+async def resumen_consultas_baneadas(db) -> dict:
+    """Datos agregados para el panel (sin exponer los términos)."""
+    mapa = await mapa_consultas_baneadas(db)
+    usuarios = {uid for item in mapa.values() for uid in item["usuarios"]}
+    return {"terminos": len(mapa), "usuarios": len(usuarios),
+            "cache_segundos": _ttl_cache_consultas_baneadas()}
 
 
 def es_entorno_produccion() -> bool:
@@ -217,7 +369,9 @@ async def _exento(db, user: dict | None) -> bool:
 
 async def proteccion_test_dni_activa(db) -> bool:
     config = await db.get_security_config()
-    return _bool(_cfg(config, "test_dni_protection_enabled", False)) and es_entorno_produccion()
+    return (_bool(_cfg(config, "test_dni_protection_enabled", False))
+            and _bool(_cfg(config, "auto_ban_enabled", True))
+            and es_entorno_produccion())
 
 
 async def aplicar_proteccion_test_dni(db, user: dict | None, dni: str, request=None,
@@ -267,6 +421,10 @@ async def aplicar_proteccion_test_dni(db, user: dict | None, dni: str, request=N
         auto_ban_aplicado = bool(res.get("ok") and not res.get("ya_baneado"))
         if not res.get("ok"):
             logger.error("[ABUSE] no se pudo aplicar auto-baneo: %s", res)
+        elif auto_ban_aplicado:
+            # Las consultas de la cuenta recién baneada pasan a la lista de
+            # reincidencia sin esperar a que caduque la caché.
+            invalidar_cache_consultas_baneadas()
 
     # La IP se bloquea siempre, exista o no cuenta y esté o no activado el
     # auto-baneo. Si el incidente de cuenta no se creó, se deja evidencia en
@@ -351,6 +509,178 @@ async def aplicar_proteccion_test_dni(db, user: dict | None, dni: str, request=N
         "bloquear": True, "dni_masked": dni_masked, "motivo": motivo,
         "auto_ban": auto_ban_aplicado, "ip_bloqueada": ip_bloqueada,
         "incident_id": incident_id, "usuario_anonimo": not bool(user),
+    }
+
+
+async def aplicar_proteccion_consulta_baneada(db, user: dict | None, term: str,
+                                              search_type: str, request=None,
+                                              ip: str | None = None) -> dict:
+    """Bloquea a quien repita una consulta hecha por una cuenta baneada.
+
+    Se ejecuta antes de llamar a cualquier bot. Si la regla está activa en
+    producción y la cuenta no está exenta:
+      * banea la cuenta (salvo que ya esté baneada o sea administradora);
+      * bloquea la IP que hizo el intento;
+      * registra un incidente ``banned_query_repeat`` con el término
+        enmascarado y envía una alerta ``AUTO_BAN`` cuando corresponde.
+
+    Un visitante anónimo no tiene cuenta que banear, pero su IP sí se bloquea
+    para impedir que use la lista como atajo. Un fallo de la base de datos no
+    tumba la consulta: se registra y se permite seguir.
+    """
+    clave = normalizar_termino_consulta(term, search_type)
+    if not clave:
+        return {"bloquear": False}
+    try:
+        config = await db.get_security_config()
+        if not _bool(_cfg(config, "banned_query_ban_enabled", True)):
+            return {"bloquear": False}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[ABUSE] no se pudo leer la configuración de reincidencia: %s", exc)
+        return {"bloquear": False}
+    if not es_entorno_produccion():
+        return {"bloquear": False}
+    if user and await _exento(db, user):
+        return {"bloquear": False, "motivo": "cuenta_exenta"}
+    mapa = await mapa_consultas_baneadas(db)
+    item = mapa.get(clave)
+    if not item:
+        return {"bloquear": False}
+
+    estado = str((user or {}).get("status") or "active").strip().lower()
+    if user and estado == "banned":
+        # Ya está baneada: no se vuelve a sancionar ni se alerta otra vez.
+        return {"bloquear": True, "code": "account_banned",
+                "motivo": "La cuenta ya está suspendida", "auto_ban": False,
+                "ip_bloqueada": False}
+
+    request_id = audit.id_peticion(request)
+    ip_request, user_agent = audit.datos_peticion(request)
+    ip = ip or ip_request
+    ahora = datetime.now(timezone.utc)
+    bucket = int(time.time() // 86400)
+    coincidencias = len(item["usuarios"])
+    consulta_enmascarada = item["enmascarado"]
+    tipo = str(search_type or item.get("tipo") or "consulta")
+    dni_masked = consulta_enmascarada if clave.startswith("doc8:") else None
+    motivo = "Repetición de una consulta realizada por un usuario baneado"
+    etiqueta_tipo = query_type_label(tipo)
+    detalles = {
+        "motivo": motivo,
+        "consulta_enmascarada": consulta_enmascarada,
+        "coincidencias_baneados": coincidencias,
+        "tipo_consulta": tipo,
+        "ip": ip,
+        "user_agent": user_agent,
+        "resultado": "sancion_automatica",
+    }
+
+    auto_ban_aplicado = False
+    incident_id = None
+    if user:
+        incident_key = f"banned_query:{int(user['id'])}:{_hash_corto(clave)}:{bucket}"
+        res = await db.auto_ban_usuario(
+            int(user["id"]), motivo,
+            usuario_email=user.get("email"), dni_masked=dni_masked,
+            incident_key=incident_key, incident_kind="banned_query_repeat",
+            severity="alta", audit_action=audit.Accion.CONSULTA_BANEADO_REPETIDA,
+            origin="consulta_baneado_repetida",
+            credit_reason="Baneo automático por repetir consultas de usuario baneado",
+            extra_details=detalles, request_id=request_id, ip=ip,
+            user_agent=user_agent,
+        )
+        auto_ban_aplicado = bool(res.get("ok") and not res.get("ya_baneado"))
+        incident_id = res.get("incident_id")
+        if not res.get("ok"):
+            logger.error("[ABUSE] no se pudo banear por reincidencia: %s", res)
+        else:
+            invalidar_cache_consultas_baneadas()
+    else:
+        incident_key = (
+            f"banned_query_ip:{_hash_corto(ip or 'sin_ip')}:"
+            f"{_hash_corto(clave)}:{bucket}"
+        )
+
+    if not incident_id:
+        try:
+            evento = await db.upsert_abuse_event(
+                incident_key=incident_key, kind="banned_query_repeat",
+                severity="alta", user_id=(user or {}).get("id"),
+                user_email=(user or {}).get("email"), query_count=1,
+                window_start=ahora, window_end=ahora, dni_masked=dni_masked,
+                details={**detalles, "resultado":
+                         "IP bloqueada" if ip else "sin IP"},
+                status="auto_baneado" if auto_ban_aplicado else "bloqueado",
+            )
+            incident_id = evento.get("id")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[ABUSE] no se pudo registrar el incidente de reincidencia: %s", exc)
+
+    ip_bloqueada = False
+    if ip and ip != "unknown":
+        try:
+            ip_bloqueada = bool(await db.ban_ip(ip, motivo))
+            try:
+                await audit.registrar(
+                    db, audit.Accion.IP_BANEADA,
+                    audit.Resultado.OK if ip_bloqueada else audit.Resultado.FALLIDO,
+                    actor={"email": "sistema:auto_ban"},
+                    objetivo=({"id": int(user["id"]), "email": user.get("email")}
+                              if user else None),
+                    detalle={"ip": ip, "motivo": motivo,
+                             "consulta_enmascarada": consulta_enmascarada,
+                             "origen": "consulta_baneado_repetida",
+                             "persistida": ip_bloqueada},
+                    request=request, request_id=request_id,
+                )
+            except Exception:
+                pass
+            try:
+                await db.insert_geo_event(
+                    ip=ip, action="blocked_banned_query_ip", allowed=False,
+                    reason=motivo, user_id=(int(user["id"]) if user else None),
+                    user_agent=user_agent,
+                )
+            except Exception:
+                pass
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("[ABUSE] no se pudo bloquear la IP %s por reincidencia: %s", ip, exc)
+
+    if auto_ban_aplicado:
+        payload = {
+            "user_id": int(user["id"]) if user else None,
+            "user_email": (user or {}).get("email"),
+            "query_type_label": etiqueta_tipo,
+            "ip": ip,
+            "reason": motivo,
+            "detail": f"La consulta coincide con {coincidencias} cuenta(s) baneada(s).",
+            "result": "Cuenta baneada automáticamente · IP bloqueada"
+                      if ip_bloqueada else "Cuenta baneada automáticamente",
+        }
+        # El contrato evita duplicar el DNI: cuando la clave ya es DNI va en
+        # dni_masked; en los demás casos, en search_term enmascarado. Los
+        # campos ausentes no se envían (el saneador no debe convertirlos en
+        # el texto "None").
+        if dni_masked:
+            payload["dni_masked"] = dni_masked
+        else:
+            payload["search_term"] = consulta_enmascarada
+        ev_ban = f"auto_ban_reincidencia_{_hash_corto(incident_key)}"
+        try:
+            out = await alerts.emit(db, "AUTO_BAN", payload, event_id=ev_ban)
+            if out.get("encolado") and incident_id:
+                await db.marcar_abuse_alertado(incident_id, ev_ban)
+        except Exception:
+            logger.exception("[ABUSE] no se pudo emitir la alerta de reincidencia")
+
+    return {
+        "bloquear": True,
+        "code": "banned_query_repeat" if auto_ban_aplicado else "banned_query_repeat_ip",
+        "clave": clave, "motivo": motivo, "auto_ban": auto_ban_aplicado,
+        "cuenta_baneada": auto_ban_aplicado, "ip_bloqueada": ip_bloqueada,
+        "incident_id": incident_id, "usuario_anonimo": not bool(user),
+        "consulta_enmascarada": consulta_enmascarada,
+        "coincidencias_baneados": coincidencias,
     }
 
 

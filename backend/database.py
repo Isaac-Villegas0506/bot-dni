@@ -909,6 +909,7 @@ class Database:
             """)
             security_defaults = [
                 ('test_dni_protection_enabled', False),
+                ('banned_query_ban_enabled', True),
                 ('abuse_enabled', True),
                 ('auto_ban_enabled', True),
                 ('abuse_repeat_threshold', 3),
@@ -5938,13 +5939,56 @@ class Database:
             print(f"Error admin_revocar_rol_admin: {e}")
             return {"ok": False, "error": "No se pudo revocar el rol", "status": 500}
 
-    async def auto_ban_test_dni(self, user_id, dni, motivo, *, usuario_email=None,
-                                 dni_masked=None, incident_key=None, request_id=None,
-                                 ip=None, user_agent=None):
-        """Banea una cuenta por uso de DNI de prueba y registra todo junto.
+    async def get_banned_query_terms(self, max_rows=10000):
+        """Consultas ejecutadas por usuarios actualmente baneados.
 
-        Devuelve el incidente y los datos que permiten enviar alertas después
-        del COMMIT. Nunca guarda el DNI completo en auditoría ni en el incidente.
+        Se usa para detectar evasión de baneo: otra cuenta que repita una de
+        esas búsquedas podrá ser bloqueada antes de consultar al bot. Solo se
+        incluyen intentos que llegaron al servicio (completados, sin resultados
+        o fallidos tras intentarse), no rechazos previos de cuota/seguridad.
+        """
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                """
+                SELECT sh.search_term, sh.search_type, sh.status,
+                       u.id AS user_id
+                  FROM search_history sh
+                  JOIN users u ON u.id = sh.user_id
+                 WHERE u.status = 'banned'
+                   AND sh.search_term IS NOT NULL
+                   AND btrim(sh.search_term) <> ''
+                   AND (sh.status IN ('completed', 'no_results')
+                        OR (sh.attempted = TRUE AND sh.status = 'failed'))
+                 ORDER BY sh.created_at DESC
+                 LIMIT %s
+                """,
+                (max(1, min(int(max_rows or 10000), 50000)),),
+            )
+            filas = cursor.fetchall()
+            cursor.close()
+            return filas
+        except Exception as exc:
+            print(f"Error get_banned_query_terms: {exc}")
+            # `None` distingue un fallo de una lista legítimamente vacía. El
+            # llamador no debe cachear un error como si fuera «no hay nada que
+            # vigilar».
+            return None
+
+    async def auto_ban_usuario(self, user_id, motivo, *, usuario_email=None,
+                               dni_masked=None, incident_key=None,
+                               incident_kind="auto_ban", severity="alta",
+                               audit_action=None, origin="sistema:auto_ban",
+                               credit_reason="Baneo automático",
+                               extra_details=None, request_id=None,
+                               ip=None, user_agent=None):
+        """Banea una cuenta de forma transaccional y deja auditoría/incidente.
+
+        Es la pieza compartida por las reglas automáticas (DNI de prueba y
+        repetición de consultas de usuarios baneados). Nunca guarda el término
+        completo: la auditoría y `abuse_events` reciben solo la versión
+        enmascarada. Las alertas se emiten después del COMMIT, en el llamador.
         """
         from security import audit as audit_mod
         try:
@@ -5957,6 +6001,9 @@ class Database:
                 objetivo = cursor.fetchone()
                 if not objetivo:
                     return {"ok": False, "error": "Usuario no encontrado", "status": 404}
+                if str(objetivo.get("role") or "").lower() == "admin":
+                    return {"ok": False, "error": "No se puede banear automáticamente a un administrador",
+                            "status": 403}
                 estado_anterior = objetivo.get("status") or "active"
                 ya_baneado = estado_anterior == "banned"
                 if not ya_baneado:
@@ -5966,31 +6013,35 @@ class Database:
                     cursor.execute(
                         "INSERT INTO credit_log (user_id, amount, reason, admin_email) "
                         "VALUES (%s, %s, %s, %s)",
-                        (int(user_id), 0, "Baneo automático por uso de DNI de prueba",
+                        (int(user_id), 0, (credit_reason or "Baneo automático")[:120],
                          "sistema:auto_ban"),
                     )
-                audit_ids = [self._insertar_auditoria_tx(
-                    cursor, accion=audit_mod.Accion.TEST_DNI_USED,
-                    resultado=audit_mod.Resultado.OK,
-                    actor={"email": "sistema:auto_ban"}, objetivo=objetivo,
-                    detalle={
-                        "dni_masked": dni_masked or audit_mod.enmascarar_dni(dni),
-                        "motivo": motivo, "estado_anterior": estado_anterior,
-                        "estado_nuevo": "banned", "incidente": incident_key,
-                    },
-                    request_id=request_id, ip=ip, user_agent=user_agent,
-                )]
+                detalle_base = {
+                    "motivo": motivo,
+                    "estado_anterior": estado_anterior,
+                    "estado_nuevo": "banned",
+                    "incidente": incident_key,
+                    "origen": origin,
+                }
+                if dni_masked:
+                    detalle_base["dni_masked"] = dni_masked
+                if extra_details:
+                    detalle_base.update(extra_details)
+                audit_ids = []
+                if audit_action is not None:
+                    audit_ids.append(self._insertar_auditoria_tx(
+                        cursor, accion=audit_action,
+                        resultado=audit_mod.Resultado.OK,
+                        actor={"email": "sistema:auto_ban"}, objetivo=objetivo,
+                        detalle=detalle_base,
+                        request_id=request_id, ip=ip, user_agent=user_agent,
+                    ))
                 if not ya_baneado:
                     audit_ids.append(self._insertar_auditoria_tx(
                         cursor, accion=audit_mod.Accion.AUTO_BAN,
                         resultado=audit_mod.Resultado.OK,
                         actor={"email": "sistema:auto_ban"}, objetivo=objetivo,
-                        detalle={
-                            "dni_masked": dni_masked or audit_mod.enmascarar_dni(dni),
-                            "motivo": motivo, "estado_anterior": estado_anterior,
-                            "estado_nuevo": "banned", "incidente": incident_key,
-                            "origen": "proteccion_dni_prueba",
-                        },
+                        detalle=detalle_base,
                         request_id=request_id, ip=ip, user_agent=user_agent,
                     ))
                 incident = None
@@ -6000,18 +6051,15 @@ class Database:
                         INSERT INTO abuse_events
                             (incident_key, kind, severity, user_id, user_email, query_count,
                              window_start, window_end, dni_masked, details, status)
-                        VALUES (%s, 'test_dni_used', 'alta', %s, %s, 1, NOW(), NOW(),
-                                %s, %s::jsonb, %s)
+                        VALUES (%s, %s, %s, %s, %s, 1, NOW(), NOW(), %s, %s::jsonb, %s)
                         ON CONFLICT (incident_key) DO UPDATE
                            SET detected_at = NOW(), query_count = abuse_events.query_count + 1,
                                details = EXCLUDED.details, status = EXCLUDED.status
                         RETURNING id, (xmax = 0) AS created
                         """,
-                        (incident_key, int(user_id), usuario_email or objetivo.get("email"),
-                         dni_masked or audit_mod.enmascarar_dni(dni),
-                         json.dumps({"motivo": motivo, "resultado": "baneo_automatico",
-                                     "estado_anterior": estado_anterior,
-                                     "estado_nuevo": "banned"}, default=str),
+                        (incident_key, incident_kind, severity, int(user_id),
+                         usuario_email or objetivo.get("email"),
+                         dni_masked, json.dumps(detalle_base, default=str),
                          "auto_baneado" if not ya_baneado else "ya_baneado"),
                     )
                     incident = cursor.fetchone()
@@ -6019,14 +6067,34 @@ class Database:
                     "ok": True, "user_id": int(user_id),
                     "email": objetivo.get("email"), "ya_baneado": ya_baneado,
                     "estado_anterior": estado_anterior, "estado_nuevo": "banned",
-                    "dni_masked": dni_masked or audit_mod.enmascarar_dni(dni),
+                    "dni_masked": dni_masked,
                     "incident_id": incident["id"] if incident else None,
                     "incident_created": bool(incident.get("created")) if incident else False,
                     "audit_ids": audit_ids,
                 }
         except Exception as e:
-            print(f"Error auto_ban_test_dni: {e}")
+            print(f"Error auto_ban_usuario: {e}")
             return {"ok": False, "error": "No se pudo aplicar el baneo automático", "status": 500}
+
+    async def auto_ban_test_dni(self, user_id, dni, motivo, *, usuario_email=None,
+                                 dni_masked=None, incident_key=None, request_id=None,
+                                 ip=None, user_agent=None):
+        """Banea una cuenta por uso de DNI de prueba y registra todo junto.
+
+        Devuelve el incidente y los datos que permiten enviar alertas después
+        del COMMIT. Nunca guarda el DNI completo en auditoría ni en el incidente.
+        """
+        from security import audit as audit_mod
+        return await self.auto_ban_usuario(
+            user_id, motivo, usuario_email=usuario_email,
+            dni_masked=dni_masked or audit_mod.enmascarar_dni(dni),
+            incident_key=incident_key, incident_kind="test_dni_used",
+            severity="alta", audit_action=audit_mod.Accion.TEST_DNI_USED,
+            origin="proteccion_dni_prueba",
+            credit_reason="Baneo automático por uso de DNI de prueba",
+            extra_details={"resultado": "baneo_automatico"},
+            request_id=request_id, ip=ip, user_agent=user_agent,
+        )
 
     # ═══════════════════════════════════════════════════════════════════════
     # BOTS ↔ CUENTAS AUTORIZADAS
