@@ -51,14 +51,17 @@ APP_URL = os.getenv("APP_URL", "https://bot-dni.vercel.app")
 SMTP_USER = os.getenv("SMTP_USER") or ""
 
 BATCH_SIZE = 20          # correos por tanda antes de soltar el proceso
-PAUSA_DEFECTO = 3.0      # segundos entre envíos: Gmail gratuito penaliza ráfagas
+PAUSA_DEFECTO = 2.0      # segundos entre envíos del lote
 
-# Límite real de Gmail para una cuenta gratuita: 500 destinatarios/día y no más
-# de 500 destinatarios por mensaje (support.google.com/mail/answer/22839). Se
-# deja margen para no chocar con el tope y provocar un bloqueo de la cuenta.
-LIMITE_GMAIL_DIA = 500
-MARGEN_SEGURIDAD = 50
-LIMITE_DIA = LIMITE_GMAIL_DIA - MARGEN_SEGURIDAD      # 450 correos/día
+# Cuota real de Google para una cuenta de Gmail gratuita con MailApp:
+#   · 100 destinatarios/día (developers.google.com/apps-script/guides/services/quotas)
+#   · 50 destinatarios por mensaje  · 6 min de ejecución por llamada
+# Se deja margen para no chocar con el tope. Si el envío va por SMTP directo
+# (desarrollo local) el límite de Gmail es 500/día; se usa 90 igualmente para que
+# el tope no dependa del camino.
+LIMITE_APPS_SCRIPT_DIA = 100
+MARGEN_SEGURIDAD = 10
+LIMITE_DIA = LIMITE_APPS_SCRIPT_DIA - MARGEN_SEGURIDAD      # 90 correos/día
 
 # Compatibilidad con el nombre anterior usado por estado_actual/paneles.
 LIMITE_BREVO_DIA = LIMITE_DIA
@@ -383,11 +386,11 @@ def _proveedor_activo() -> str:
 
 def _enviar_uno(transporte, msg, destinatario: str = "", asunto: str = "",
                 html: str = "", unsubscribe_url: str | None = None) -> dict | None:
-    """Envía un MIME por la sesión Gmail abierta, por Brevo o por el servicio local.
+    """Envía un MIME por la sesión Gmail abierta, por Brevo o por la web app.
 
-    Si ``EMAIL_SERVICE_URL`` está configurado (Render gratuito no puede hablar
-    con SMTP), el correo se delega por HTTP al servicio local de envío. En ese
-    caso se devuelve la respuesta del servicio para clasificar el error.
+    Si ``EMAIL_SERVICE_URL`` está configurado (la web app de Apps Script con
+    MailApp), el correo se delega por HTTP firmado. En ese caso se devuelve la
+    respuesta del servicio para clasificar el error.
     """
     import email_service_client
 
@@ -765,16 +768,31 @@ async def probar(
         pass
 
     try:
+        import email_service_client
+
         asunto, html = _asunto_html(nombre, creditos, premium, plantilla)
-        msg = construir_msg(email, f"[PRUEBA] {asunto}", html, "prueba")
-        if _proveedor_activo() == "brevo":
-            await asyncio.to_thread(_send_email_sync, msg)
+        asunto = f"[PRUEBA] {asunto}"
+        if email_service_client.disponible():
+            # Mismo camino que las campañas: web app de Apps Script + MailApp.
+            respuesta = await asyncio.to_thread(
+                email_service_client.enviar, email, asunto, html,
+                _enlace_baja(email, "prueba"),
+            )
+            if isinstance(respuesta, dict) and not respuesta.get("ok"):
+                return {
+                    "ok": False,
+                    "mensaje": respuesta.get("mensaje") or "El servicio rechazó la prueba.",
+                }
         else:
-            transporte = GmailMarketingTransport()
-            try:
-                await asyncio.to_thread(transporte.send, msg)
-            finally:
-                transporte.close()
+            msg = construir_msg(email, asunto, html, "prueba")
+            if _proveedor_activo() == "brevo":
+                await asyncio.to_thread(_send_email_sync, msg)
+            else:
+                transporte = GmailMarketingTransport()
+                try:
+                    await asyncio.to_thread(transporte.send, msg)
+                finally:
+                    transporte.close()
         return {"ok": True, "mensaje": f"Correo de prueba enviado a {email}"}
     except Exception as e:
         return {"ok": False, "mensaje": f"No se pudo enviar: {e}"}
@@ -829,11 +847,12 @@ def estado_actual() -> dict:
     if email_service_client.disponible():
         servicio = email_service_client.estado()
         cfg_gmail = {
-            "configurado": bool(servicio.get("configurado")),
-            "email": servicio.get("remitente") or "",
-            "errores": servicio.get("errores") or [],
+            "configurado": bool(servicio.get("ok") and servicio.get("disponible")),
+            "email": servicio.get("remitente") or "PromosInfodni@gmail.com",
+            "errores": [] if servicio.get("ok") else [servicio.get("mensaje") or
+                                                       "Servicio de promociones sin responder"],
         }
-        transporte_nombre = "Servicio local (Gmail SMTP)"
+        transporte_nombre = "Google Apps Script (MailApp)"
     else:
         servicio = None
         cfg_gmail = gmail_marketing_config()

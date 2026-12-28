@@ -7,9 +7,11 @@ import AlertModal from '../AlertModal';
 /**
  * Envío de campañas de correo desde el panel admin.
  *
- * El backend manda por Gmail SMTP (o Brevo si EMAIL_PROVIDER=brevo) y reanuda
+ * El envío lo hace la web app de Google Apps Script (MailApp) desde
+ * PromosInfodni@gmail.com; el backend delega en ella por HTTP firmado. Reanuda
  * solo si el proceso se reinicia: la tabla email_log marca lo ya entregado,
  * volver a pulsar "Iniciar" continúa donde quedó sin repetir a nadie.
+ * El cupo diario es el real de MailApp (100 destinatarios/día, tope 90).
  */
 export default function EmailCampaigns() {
     const [estado, setEstado] = useState(null);
@@ -180,7 +182,7 @@ export default function EmailCampaigns() {
     const pendientes = estado?.pendientes ?? 0;
     const porcentaje = total > 0 ? Math.min(100, Math.round((enviados / total) * 100)) : 0;
     const restantesHoy = estado?.restantes_hoy ?? 0;
-    const limiteDia = estado?.limite_dia ?? 450;
+    const limiteDia = estado?.limite_dia ?? 90;
     const sinCupo = restantesHoy < pendientes && pendientes > 0;
 
     return (
@@ -195,7 +197,7 @@ export default function EmailCampaigns() {
                 </div>
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
                     <span className="size-1.5 rounded-full bg-emerald-600" />
-                    {estado?.transporte || 'Gmail (SMTP)'}
+                    {estado?.transporte || 'Google Apps Script (MailApp)'}
                 </span>
             </div>
 

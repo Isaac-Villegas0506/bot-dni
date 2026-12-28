@@ -86,29 +86,20 @@ services:
         sync: false
       - key: ADMIN_NOTIFICATION_EMAILS
         sync: false
-      # ── Campañas de email: Gmail SMTP + contraseña de aplicación ──
-      # GMAIL_EMAIL es el remitente de promociones (PromosInfodni@gmail.com) y
-      # GMAIL_APP_PASSWORD su contraseña de aplicación (16 caracteres).
-      # OJO: en el plan gratuito de Render NO se puede enviar por SMTP (puertos
-      # 25/465/587 bloqueados). Las campañas salen del worker local
-      # (backend/email_worker_service.py): define aquí EMAIL_SERVICE_URL y
-      # EMAIL_SERVICE_TOKEN para que el backend de Render delegue en él.
-      - key: GMAIL_EMAIL
-        sync: false
-      - key: GMAIL_APP_PASSWORD
-        sync: false
-      - key: GMAIL_FROM_NAME
-        value: "Info DNI"
-      - key: GMAIL_SMTP_PORT
-        value: "587"
-      - key: UNSUBSCRIBE_SECRET
-        sync: false
-      - key: EMAIL_PROVIDER
-        value: gmail
+      # ── Campañas de email: Google Apps Script + MailApp (sin SMTP) ──
+      # El envío lo hace la web app de backend/apps_script/ en la cuenta
+      # PromosInfodni@gmail.com. Aquí solo van su URL /exec y el token
+      # compartido (mismo valor que SHARED_TOKEN en las propiedades del script).
+      # No hay contraseña de aplicación ni SMTP en ninguna parte.
       - key: EMAIL_SERVICE_URL
         sync: false
       - key: EMAIL_SERVICE_TOKEN
         sync: false
+      # Secreto del enlace de baja (List-Unsubscribe) que firma el backend.
+      - key: UNSUBSCRIBE_SECRET
+        sync: false
+      - key: APP_URL
+        value: "https://www.infodni.online"
       # ── Receipts / banners ──
       - key: IMGBB_API_KEY
         sync: false
