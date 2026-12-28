@@ -1336,6 +1336,53 @@ def _fecha_filtro(valor, fin: bool = False):
         return None
 
 
+# ── Elevación temporal de OTP ─────────────────────────────────────────────────
+# Cambiar el precio de una consulta conlleva riesgo bajo y el administrador lo
+# hace muchas veces seguidas. Tras un código válido, los propósitos de esta
+# lista no vuelven a pedirlo durante unos minutos (por administrador, en este
+# proceso). El resto de operaciones sensibles sigue pidiendo el código siempre.
+OTP_PROPOSITOS_ELEVABLES: frozenset[str] = frozenset({"cambio_costo_creditos"})
+
+# admin_id -> instante (epoch) en que caduca la elevación.
+_otp_elevado: dict[int, float] = {}
+
+
+def _otp_elevacion_segundos() -> int:
+    """Duración de la elevación (por defecto 15 min, configurable con OTP_ELEVACION_MINUTOS)."""
+    try:
+        minutos = int(os.getenv("OTP_ELEVACION_MINUTOS", "15"))
+    except (TypeError, ValueError):
+        minutos = 15
+    return max(1, min(120, minutos)) * 60
+
+
+def _otp_elevado_hasta(admin_id) -> float:
+    """Instante de caducidad de la elevación, o 0 si no hay o ya venció."""
+    try:
+        clave = int(admin_id)
+    except (TypeError, ValueError):
+        return 0.0
+    expira = _otp_elevado.get(clave)
+    if not expira:
+        return 0.0
+    if expira <= time.time():
+        _otp_elevado.pop(clave, None)
+        return 0.0
+    return expira
+
+
+def _elevar_otp(admin_id, proposito: str) -> None:
+    if proposito in OTP_PROPOSITOS_ELEVABLES:
+        _otp_elevado[int(admin_id)] = time.time() + _otp_elevacion_segundos()
+
+
+def _retirar_elevacion(admin_id) -> None:
+    try:
+        _otp_elevado.pop(int(admin_id), None)
+    except (TypeError, ValueError):
+        pass
+
+
 async def _verificar_totp_obligatorio(admin: dict, codigo: str | None, request: Request,
                                        proposito: str) -> None:
     """
@@ -1346,6 +1393,10 @@ async def _verificar_totp_obligatorio(admin: dict, codigo: str | None, request: 
       * el código no es válido,
       * el código ya se usó (anti-reutilización por paso de tiempo),
       * hay un bloqueo activo por intentos fallidos.
+
+    Excepción: los propósitos de `OTP_PROPOSITOS_ELEVABLES` (cambio de precio)
+    reutilizan la verificación durante unos minutos en vez de pedir el código
+    en cada cambio.
 
     La decisión es 100 % del servidor: `otp_verified` enviado por el navegador
     se ignora por completo (no existe ese campo en el modelo de la petición).
@@ -1365,6 +1416,10 @@ async def _verificar_totp_obligatorio(admin: dict, codigo: str | None, request: 
             f"Reintenta en {max(1, bloqueo // 60)} min.",
         )
 
+    # Elevación vigente: no se vuelve a pedir el código.
+    if proposito in OTP_PROPOSITOS_ELEVABLES and _otp_elevado_hasta(admin.get('id')):
+        return
+
     fila = await db.obtener_totp(admin.get('id'))
     if not fila or not fila.get('activo'):
         await audit.registrar(
@@ -1379,7 +1434,9 @@ async def _verificar_totp_obligatorio(admin: dict, codigo: str | None, request: 
         )
 
     if not codigo:
-        raise HTTPException(400, "Introduce el código de tu aplicación autenticadora.")
+        # 428 (Precondition Required): el panel distingue "necesito el código"
+        # de un error de validación y abre el OtpPrompt.
+        raise HTTPException(428, "Introduce el código de tu aplicación autenticadora.")
 
     try:
         secreto = totp_seguro.descifrar_secreto(fila['secret_cifrado'])
@@ -1417,6 +1474,9 @@ async def _verificar_totp_obligatorio(admin: dict, codigo: str | None, request: 
         raise HTTPException(401, "Ese código ya se utilizó. Espera al siguiente.")
 
     await db.limpiar_intentos_totp(admin.get('id'))
+    # Código válido: se abre la elevación temporal para los propósitos de bajo
+    # riesgo (cambio de precio), que no volverán a pedir OTP durante el margen.
+    _elevar_otp(admin.get('id'), proposito)
     await audit.registrar(
         db, audit.Accion.OTP_VERIFICADO, audit.Resultado.OK,
         actor=admin, detalle={"proposito": proposito}, request=request,
@@ -5905,6 +5965,12 @@ async def admin_security_status(request: Request, admin: dict = Depends(get_curr
             "configurado": bool(fila and fila.get('activo')),
             "activado_at": (fila or {}).get('activado_at'),
             "codigos_recuperacion_restantes": await db.contar_codigos_recuperacion(admin.get('id')),
+            # Elevación temporal tras un código válido (cambio de precios).
+            "elevado": bool(_otp_elevado_hasta(admin.get('id'))),
+            "elevado_hasta": (
+                datetime.fromtimestamp(_otp_elevado_hasta(admin.get('id')), tz=timezone.utc).isoformat()
+                if _otp_elevado_hasta(admin.get('id')) else None
+            ),
         },
         "sesiones": {
             "activas": len(sesiones_abiertas),
@@ -5959,6 +6025,8 @@ async def admin_otp_setup(request: Request, admin: dict = Depends(get_current_ad
 
     if not await db.guardar_totp(admin.get('id'), cifrado, activo=False):
         raise HTTPException(500, "No se pudo guardar la configuración del OTP.")
+    # Secreto nuevo: la elevación anterior deja de valer.
+    _retirar_elevacion(admin.get('id'))
 
     await audit.registrar(
         db, audit.Accion.OTP_CONFIGURADO, audit.Resultado.OK,
@@ -6054,6 +6122,7 @@ async def admin_otp_disable(body: VerificarOTP, request: Request,
 
     await db.desactivar_totp(admin.get('id'))
     await db.limpiar_intentos_totp(admin.get('id'))
+    _retirar_elevacion(admin.get('id'))
     await audit.registrar(
         db, audit.Accion.OTP_DESACTIVADO, audit.Resultado.OK,
         actor=admin, request=request,
@@ -6083,6 +6152,7 @@ async def admin_otp_recovery(body: CodigoRecuperacion, request: Request,
 
     await db.desactivar_totp(admin.get('id'))
     await db.limpiar_intentos_totp(admin.get('id'))
+    _retirar_elevacion(admin.get('id'))
     await audit.registrar(
         db, audit.Accion.OTP_RECUPERACION_USADA, audit.Resultado.OK,
         actor=admin, request=request,

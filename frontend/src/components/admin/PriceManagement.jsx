@@ -250,7 +250,7 @@ export default function PriceManagement() {
         const actual = costs[optionId]?.cost;
         const original = costsOriginal[optionId]?.cost;
         if (!codigo) {
-            // Solo pedir OTP si el administrador cambió realmente el valor.
+            // Solo guardar si el administrador cambió realmente el valor.
             if (actual === undefined || Number(actual) === Number(original)) {
                 return { ok: true, sinCambios: true };
             }
@@ -258,8 +258,6 @@ export default function PriceManagement() {
                 setAlert({ isOpen: true, type: 'warning', title: 'Valor inválido', message: 'El costo debe ser un número entero mayor o igual a 0.' });
                 return { error: 'Valor inválido' };
             }
-            setOtpPendiente({ tipo: 'cost', optionId });
-            return { abrioOtp: true };
         }
         setSavingCost(prev => ({ ...prev, [optionId]: true }));
         const token = localStorage.getItem('token');
@@ -267,8 +265,14 @@ export default function PriceManagement() {
             const res = await fetch(getApiUrl(`/api/admin/credits/costs/${optionId}`), {
                 method: 'PUT',
                 headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ cost: costs[optionId]?.cost ?? 1, otp: codigo })
+                body: JSON.stringify({ cost: costs[optionId]?.cost ?? 1, otp: codigo || null })
             });
+            // 428: el servidor pide el código (no había elevación vigente).
+            // Si ya hubo un código válido hace poco, el cambio pasa sin pedirlo.
+            if (res.status === 428) {
+                setOtpPendiente({ tipo: 'cost', optionId });
+                return { abrioOtp: true };
+            }
             if (res.ok) {
                 setOtpPendiente(null);
                 const nuevo = Number(costs[optionId]?.cost);

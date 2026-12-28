@@ -47,6 +47,10 @@ services:
         sync: false
       - key: TELEGRAM_ENCRYPTION_KEY
         sync: false
+      # Duración en minutos de la elevación temporal de OTP tras un código válido
+      # (solo para el cambio de precio de consultas). Por defecto 15.
+      - key: OTP_ELEVACION_MINUTOS
+        value: "15"
       # Lista blanca de administradores (el primer correo es el propietario).
       - key: ADMIN_EMAILS
         sync: false
