@@ -151,7 +151,12 @@ export default function EmailCampaigns() {
             const res = await fetch(getApiUrl('/api/admin/email/campaign/test'), {
                 method: 'POST',
                 headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email: correoPrueba.trim(), plantilla }),
+                body: JSON.stringify({
+                    email: correoPrueba.trim(),
+                    plantilla,
+                    asunto: asunto.trim() ? asunto.trim() : undefined,
+                    contenido: contenido.trim() ? contenido.trim() : undefined,
+                }),
             });
             const data = await res.json();
             avisar(
@@ -295,20 +300,30 @@ export default function EmailCampaigns() {
                     </label>
                     <label className="block">
                         <span className="mb-1.5 block text-xs font-bold text-slate-600 dark:text-slate-300">
-                            Contenido propio (opcional, acepta {`{nombre}`})
+                            HTML del correo (opcional)
                         </span>
                         <textarea
                             value={contenido}
-                            rows={3}
+                            rows={7}
                             maxLength={20000}
                             onChange={(e) => setContenido(e.target.value)}
                             disabled={estado?.corriendo}
-                            placeholder="Escribe el mensaje. Si rellenas asunto y contenido se envía este texto en vez de la plantilla."
-                            className="w-full rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-3 py-2 text-sm text-slate-900 outline-none focus:border-slate-300 focus:ring-2 focus:ring-slate-400/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                            spellCheck={false}
+                            placeholder={'<div style="...">\n  <h1>Hola {nombre}</h1>\n  <p>Te quedan {creditos} créditos.</p>\n  <a href="{baja_url}">Darme de baja</a>\n</div>'}
+                            className="w-full rounded-lg border border-slate-200 bg-white dark:bg-slate-900 px-3 py-2 font-mono text-[12px] leading-relaxed text-slate-900 outline-none focus:border-slate-300 focus:ring-2 focus:ring-slate-400/15 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                         />
                     </label>
-                    <p className="text-[11px] text-slate-400">
-                        Si dejas asunto y contenido vacíos se usa la plantilla elegida arriba.
+                    <p className="text-[11px] leading-relaxed text-slate-400">
+                        Pega aquí tu HTML completo (acepta CSS en línea, tablas, imágenes por URL). Variables por destinatario:
+                        {' '}<code className="rounded bg-slate-100 px-1 dark:bg-slate-800">{'{nombre}'}</code>,
+                        {' '}<code className="rounded bg-slate-100 px-1 dark:bg-slate-800">{'{primer_nombre}'}</code>,
+                        {' '}<code className="rounded bg-slate-100 px-1 dark:bg-slate-800">{'{email}'}</code>,
+                        {' '}<code className="rounded bg-slate-100 px-1 dark:bg-slate-800">{'{creditos}'}</code>,
+                        {' '}<code className="rounded bg-slate-100 px-1 dark:bg-slate-800">{'{premium_texto}'}</code>,
+                        {' '}<code className="rounded bg-slate-100 px-1 dark:bg-slate-800">{'{baja_url}'}</code>,
+                        {' '}<code className="rounded bg-slate-100 px-1 dark:bg-slate-800">{'{app_url}'}</code>,
+                        {' '}<code className="rounded bg-slate-100 px-1 dark:bg-slate-800">{'{anio}'}</code>.
+                        Si dejas asunto y HTML vacíos se usa la plantilla elegida arriba.
                     </p>
                 </div>
 
@@ -494,7 +509,7 @@ export default function EmailCampaigns() {
                     </button>
                 </div>
                 <p className="mt-2 text-[11px] text-slate-400">
-                    Se envía un solo correo con la plantilla elegida. No cuenta como campaña.
+                    Se envía un solo correo. Si rellenaste asunto y HTML propios, la prueba usa tu HTML con tus datos; si no, la plantilla elegida. No cuenta como campaña.
                 </p>
             </div>
 

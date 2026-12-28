@@ -338,15 +338,56 @@ def _asunto_html(nombre: str, creditos: int, premium: bool, clave: str) -> tuple
     return asunto, html
 
 
-def _correo_personalizado(nombre: str, asunto: str, html: str) -> tuple[str, str]:
-    """Redacción propia del admin con saludo e identidad de Info DNI.
+# Variables que el HTML propio del panel puede usar. Se sustituyen POR
+# DESTINATARIO antes de enviar. Los valores del usuario se escapan para HTML.
+_VARS_HTML = ("nombre", "primer_nombre", "email", "creditos", "premium",
+              "premium_texto", "app_url", "baja_url", "anio")
 
-    Sustituye ``{nombre}`` si aparece; si no, se usa tal cual. Devuelve
-    ``(asunto, html)`` como las plantillas.
+
+def _vars_correo(nombre: str = "", email: str = "", creditos: int = 0,
+                 premium: bool = False, baja_url: str = "") -> dict[str, str]:
+    """Valores escapados para las variables que el admin escriba en su HTML."""
+    import html as _html
+    limpio = (nombre or "").strip()
+    primer = limpio.split()[0].capitalize() if limpio else ""
+    return {
+        "nombre": _html.escape(limpio or "amigo"),
+        "primer_nombre": _html.escape(primer or "hola"),
+        "email": _html.escape((email or "").strip()),
+        "creditos": str(int(creditos or 0)),
+        "premium": "true" if premium else "false",
+        "premium_texto": "Premium" if premium else "Gratis",
+        "app_url": _html.escape(APP_URL.rstrip("/")),
+        "baja_url": _html.escape(baja_url or ""),
+        "anio": str(datetime.now().year),
+    }
+
+
+def _aplicar_vars(texto: str, valores: dict[str, str]) -> str:
+    """Sustituye ``{nombre}``, ``{creditos}``... Solo toca los tokens conocidos.
+
+    No usa ``str.format``: el HTML lleva llaves de CSS (``.x{color:red}``) que
+    harían fallar el formateo. Se reemplazan únicamente los nombres de
+    ``_VARS_HTML`` y se dejan intactas todas las demás llaves.
     """
-    saludo = f"Hola {nombre}," if nombre else "Hola,"
-    cuerpo = str(html or "").replace("{nombre}", saludo)
-    return str(asunto or ""), cuerpo
+    import re as _re
+    salida = str(texto or "")
+    for clave in _VARS_HTML:
+        patron = _re.compile(r"\{" + clave + r"\}")
+        salida = patron.sub(lambda m, v=valores.get(clave, ""): v, salida)
+    return salida
+
+
+def _correo_personalizado(nombre: str, asunto: str, html: str, email: str = "",
+                          creditos: int = 0, premium: bool = False,
+                          baja_url: str = "") -> tuple[str, str]:
+    """Redacción propia del admin con variables por destinatario.
+
+    Sustituye las variables de ``_VARS_HTML`` en el asunto y en el HTML; si no
+    aparecen, se usa el texto tal cual. Devuelve ``(asunto, html)``.
+    """
+    valores = _vars_correo(nombre, email, creditos, premium, baja_url)
+    return _aplicar_vars(asunto, valores), _aplicar_vars(html, valores)
 
 
 def _enlace_baja(email: str, campana: str) -> str:
@@ -474,7 +515,10 @@ async def _bucle_envio(
                 try:
                     if asunto_clave or html_clave:
                         asunto, html = _correo_personalizado(
-                            nombre or "", asunto_clave, html_clave
+                            nombre or "", asunto_clave, html_clave,
+                            email=email, creditos=creditos or 0,
+                            premium=bool(premium),
+                            baja_url=_enlace_baja(email, campaña),
                         )
                     else:
                         asunto, html = _asunto_html(
@@ -729,6 +773,8 @@ async def probar(
     email: str,
     plantilla: str = "visual",
     segmento: str = "todos",
+    asunto: str | None = None,
+    contenido: str | None = None,
 ) -> dict:
     """Envía un solo correo de prueba con datos reales del usuario si existe.
 
@@ -770,7 +816,18 @@ async def probar(
     try:
         import email_service_client
 
-        asunto, html = _asunto_html(nombre, creditos, premium, plantilla)
+        asunto_clave = " ".join(str(asunto or "").split())[:200]
+        html_clave = str(contenido or "").strip()[:20000]
+        if bool(asunto_clave) != bool(html_clave):
+            return {"ok": False, "mensaje": "Para una prueba con HTML propio indica asunto y HTML."}
+        if asunto_clave or html_clave:
+            asunto, html = _correo_personalizado(
+                nombre or "", asunto_clave, html_clave, email=email,
+                creditos=creditos or 0, premium=bool(premium),
+                baja_url=_enlace_baja(email, "prueba"),
+            )
+        else:
+            asunto, html = _asunto_html(nombre, creditos, premium, plantilla)
         asunto = f"[PRUEBA] {asunto}"
         if email_service_client.disponible():
             # Mismo camino que las campañas: web app de Apps Script + MailApp.

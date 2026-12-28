@@ -6947,6 +6947,8 @@ async def test_email_campaign(request: Request, admin: dict = Depends(get_curren
         email=email,
         plantilla=body.get("plantilla", "visual"),
         segmento=body.get("segmento", "todos"),
+        asunto=body.get("asunto") or None,
+        contenido=body.get("contenido") or None,
     )
 
 
