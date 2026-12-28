@@ -313,6 +313,10 @@ export default function PriceManagement() {
     const handleSavePackage = async (pkg, codigo = '') => {
         if (!codigo) {
             setOtpPendiente({ tipo: 'package', pkg });
+            // El OTP se abre como diálogo de seguridad independiente. Cerrar
+            // el editor evita que su focus trap deje inerte el campo del OTP;
+            // si se cancela, el editor se reabre con los cambios del usuario.
+            setEditando(null);
             return { abrioOtp: true };
         }
         setSavingPackage(prev => ({ ...prev, [pkg.id]: true }));
@@ -359,7 +363,12 @@ export default function PriceManagement() {
                     ? `Cambiar el costo de ${PRICE_LABELS[otpPendiente.optionId]?.label || otpPendiente.optionId}`
                     : `Guardar el paquete ${otpPendiente?.pkg?.name || ''}`}
                 detalle="Los precios determinan cuántos créditos se cobran o acreditan. Confirma con tu código de autenticación."
-                onCancelar={() => { setOtpPendiente(null); loadCosts(); }}
+                onCancelar={() => {
+                    const pkgPendiente = otpPendiente?.tipo === 'package' ? otpPendiente.pkg : null;
+                    setOtpPendiente(null);
+                    loadCosts();
+                    if (pkgPendiente) setEditando(pkgPendiente);
+                }}
                 onVerificar={async (codigo) => {
                     if (!otpPendiente) return { error: 'Operación cancelada.' };
                     if (otpPendiente.tipo === 'cost') return await handleSaveCost(otpPendiente.optionId, codigo);

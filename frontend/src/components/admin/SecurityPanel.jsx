@@ -484,6 +484,7 @@ export default function SecurityPanel() {
                 abierto={accionOtp === 'recuperar'}
                 titulo="Introduce uno de tus códigos de recuperación."
                 detalle="Cada código sirve una sola vez."
+                modo="recuperacion"
                 onCancelar={() => setAccionOtp(null)}
                 onVerificar={usarRecuperacion}
             />

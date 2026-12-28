@@ -176,7 +176,10 @@ export default function SettingsManagement() {
                                             <p className="text-[11px] text-slate-500 mt-1 font-mono">{key}</p>
                                         </div>
                                         <button
+                                            type="button"
                                             onClick={() => handleToggleSetting(key, setting.value)}
+                                            aria-label={`${setting.value ? 'Ocultar' : 'Mostrar'} ${setting.label || key}`}
+                                            aria-pressed={Boolean(setting.value)}
                                             className={`shrink-0 relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-300 focus:outline-none shadow-inner border border-black/5 ${setting.value ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'}`}
                                         >
                                             <span className={`inline-block h-4 w-4 transform rounded-full bg-white dark:bg-slate-900 shadow-md transition-transform duration-300 ${setting.value ? 'translate-x-6' : 'translate-x-1'}`} />
@@ -232,7 +235,10 @@ export default function SettingsManagement() {
                                                                 <span className="material-icons-round text-2xl">{meta.icon}</span>
                                                             </div>
                                                             <button
+                                                                type="button"
                                                                 onClick={() => handleToggleSetting(key, isActive)}
+                                                                aria-label={`${isActive ? 'Ocultar' : 'Mostrar'} ${meta.label}`}
+                                                                aria-pressed={Boolean(isActive)}
                                                                 className={`shrink-0 relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-300 focus:outline-none shadow-inner border border-black/5 ${isActive ? 'bg-slate-100 dark:bg-slate-8000' : 'bg-slate-300 dark:bg-slate-700'}`}
                                                             >
                                                                 <span className={`inline-block h-4 w-4 transform rounded-full bg-white dark:bg-slate-900 shadow-md transition-transform duration-300 ${isActive ? 'translate-x-6' : 'translate-x-1'}`} />

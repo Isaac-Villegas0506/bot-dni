@@ -9,7 +9,8 @@ export const Z_INDEX = {
  sidebarBackdrop: 60, // overlay tras sidebar
  sidebar: 70, // drawer
  modal: 100, // modales principales (auth, search options, alerts)
- modalAbove: 200, // modales nested o que aparecen sobre otro modal
- lightbox: 300, // visor de comprobantes sobre el detalle de la solicitud
- toast: 1000,
+    modalAbove: 200, // modales nested o que aparecen sobre otro modal
+    lightbox: 300, // visor de comprobantes sobre el detalle de la solicitud
+    toast: 1000,
+    otp: 10000, // verificación de seguridad: por encima de QR, detalles y modales
 };

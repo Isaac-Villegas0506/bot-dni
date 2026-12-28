@@ -307,6 +307,17 @@ export default function BotManagement() {
     };
 
     const filtered = filterType === 'all' ? bots : bots.filter(b => b.bot_type === filterType);
+    const botsActivos = bots.filter(b => String(b.status || '').toLowerCase() !== 'disabled');
+    const asignacionConsulta = ['dni', 'nombre', 'operadora'].map(tipo => {
+        const especificos = botsActivos.filter(b => String(b.bot_type || '').toLowerCase() === tipo);
+        const comodines = botsActivos.filter(b => String(b.bot_type || '').toLowerCase() === 'todas');
+        return {
+            tipo,
+            label: BOT_TYPES.find(t => t.value === tipo)?.label || tipo,
+            usados: especificos.length ? especificos : comodines,
+            esRespaldo: !especificos.length && comodines.length > 0,
+        };
+    });
 
     return (
         <div className="space-y-6 w-full">
@@ -334,6 +345,39 @@ export default function BotManagement() {
                     </button>
                 </div>
             </div>
+
+            <section
+                aria-label="Cobertura actual de consultas gratuitas"
+                className="rounded-xl border border-slate-200/80 bg-white p-4 dark:border-slate-700/80 dark:bg-slate-900"
+            >
+                <div className="flex items-center gap-2">
+                    <span className="material-icons-round text-[17px] text-slate-400" aria-hidden="true">hub</span>
+                    <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Cobertura actual de consultas gratuitas
+                    </h3>
+                </div>
+                <dl className="mt-3 grid gap-2 sm:grid-cols-3">
+                    {asignacionConsulta.map(a => (
+                        <div key={a.tipo} className="rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-800/40">
+                            <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                {a.label}
+                            </dt>
+                            <dd className={`mt-0.5 text-[11px] font-semibold ${a.usados.length
+                                ? 'text-slate-700 dark:text-slate-200'
+                                : 'text-amber-700 dark:text-amber-300'}`}
+                            >
+                                {a.usados.length
+                                    ? `${a.usados.map(b => b.username).join(', ')}${a.esRespaldo ? ' (respaldo: Todas)' : ''}`
+                                    : 'Sin bot asignado'}
+                            </dd>
+                        </div>
+                    ))}
+                </dl>
+                <p className="mt-2 text-[10px] leading-relaxed text-slate-500 dark:text-slate-400">
+                    Los bots de un tipo específico tienen prioridad. «Todas las opciones» solo se usa
+                    como respaldo cuando no hay un bot asignado a ese tipo.
+                </p>
+            </section>
 
             <AnimatePresence>
                 {showForm && (

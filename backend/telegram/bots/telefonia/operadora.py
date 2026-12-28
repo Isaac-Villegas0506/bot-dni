@@ -152,6 +152,13 @@ async def query_operadora(
         candidatos = list(bot_pool.orden)
     else:
         candidatos = list(dict.fromkeys([b for b in FREE_BOTS if b]))
+    if not candidatos:
+        print("[POOL] Sin bot asignado para operadora: se requiere un bot de tipo 'operadora' o 'todas'.")
+        raise BotsNoDisponiblesError(
+            "El servicio de verificación de operadora no está disponible en este momento. "
+            "Inténtalo más tarde.",
+            reintentar_en=60,
+        )
     last_err = None
     turno = 0
     probados = 0

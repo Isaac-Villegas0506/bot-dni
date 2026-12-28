@@ -1,47 +1,76 @@
-import { useState, useRef, useEffect } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import Modal from '../ui/Modal';
+import { ModalButton, ModalHeader } from '../ui/ModalElements';
+import { Z_INDEX } from '../../lib/zIndex';
 
 /**
- * Modal de verificación en dos pasos para operaciones que mueven créditos.
+ * Verificación en dos pasos para operaciones sensibles.
  *
- * POR QUÉ UN MODAL Y NO UN CAMPO INLINE
- * ─────────────────────────────────────
- * La verificación es responsabilidad del servidor: este componente SÓLO
- * recoge el código y lo envía. Nunca marca nada como «verificado» por su
- * cuenta; si el backend responde 401/429 se muestra el error y no se ejecuta
- * la operación. Aun así, la autoridad es el backend: aunque alguien llame a la
- * API sin pasar por aquí, recibe exactamente la misma validación.
+ * Se monta como un Modal con portal (Headless UI Dialog) para que funcione
+ * aunque se abra desde una tarjeta, un modal de edición o una confirmación:
+ * el overlay anterior quedaba dentro del contenedor de la página y podía
+ * quedar inerte o tapado por otro modal.
  *
- * Props:
- *   abierto     — controla la visibilidad
- *   titulo      — p. ej. «Otorgar 100 créditos a María»
- *   onCancelar  — cierra sin ejecutar
- *   onVerificar — recibe (codigo) y devuelve {ok:true} o {error:'texto'}
+ * `modo="recuperacion"` acepta los códigos alfanuméricos de 10 caracteres;
+ * el modo por defecto sólo acepta el código TOTP de 6 dígitos.
  */
-export default function OtpPrompt({ abierto, titulo, detalle, onCancelar, onVerificar }) {
+export default function OtpPrompt({
+    abierto,
+    titulo,
+    detalle,
+    onCancelar,
+    onVerificar,
+    modo = 'totp',
+}) {
     const [codigo, setCodigo] = useState('');
     const [error, setError] = useState('');
     const [enviando, setEnviando] = useState(false);
     const inputRef = useRef(null);
+    const baseId = useId();
+    const inputId = `${baseId}-otp`;
+    const errorId = `${baseId}-otp-error`;
+    const hintId = `${baseId}-otp-hint`;
+    const esRecuperacion = modo === 'recuperacion';
 
     useEffect(() => {
         if (!abierto) {
             setCodigo('');
             setError('');
             setEnviando(false);
-            return;
+            return undefined;
         }
         // Foco al campo: en móvil se abre el teclado numérico directamente.
-        const t = setTimeout(() => inputRef.current?.focus(), 50);
+        const t = setTimeout(() => inputRef.current?.focus(), 80);
         return () => clearTimeout(t);
     }, [abierto]);
 
-    if (!abierto) return null;
+    const cerrar = () => {
+        // Cerrar no cancela la petición si ya se envió, pero el modal siempre
+        // debe poder cerrarse con X, Cancelar, Escape o clic fuera.
+        onCancelar?.();
+    };
+
+    const cambiarCodigo = (e) => {
+        const raw = e.target.value;
+        if (esRecuperacion) {
+            setCodigo(raw.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 11));
+        } else {
+            setCodigo(raw.replace(/\D/g, '').slice(0, 6));
+        }
+        if (error) setError('');
+    };
 
     const enviar = async (e) => {
         e?.preventDefault?.();
-        const limpio = codigo.replace(/\D/g, '');
-        if (limpio.length !== 6) {
-            setError('El código tiene 6 dígitos.');
+        if (enviando) return;
+        const limpio = esRecuperacion
+            ? codigo.toUpperCase().replace(/[^A-Z0-9]/g, '')
+            : codigo.replace(/\D/g, '');
+        if (esRecuperacion ? limpio.length !== 10 : limpio.length !== 6) {
+            setError(esRecuperacion
+                ? 'El código de recuperación tiene 10 caracteres.'
+                : 'El código tiene 6 dígitos.');
+            inputRef.current?.focus();
             return;
         }
         setEnviando(true);
@@ -57,65 +86,88 @@ export default function OtpPrompt({ abierto, titulo, detalle, onCancelar, onVeri
     };
 
     return (
-        <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="otp-titulo"
-            className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-            onClick={(e) => { if (e.target === e.currentTarget) onCancelar(); }}
+        <Modal
+            isOpen={abierto}
+            onClose={cerrar}
+            size="sm"
+            zIndex={Z_INDEX.otp}
+            ariaLabel="Verificación en dos pasos"
+            panelClassName="overflow-hidden"
         >
-            <form
-                onSubmit={enviar}
-                className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#0f172a] p-6 shadow-2xl"
-            >
-                <div className="mb-1 flex items-center gap-2 text-cyan-300">
-                    <span className="material-icons-round text-[22px]">verified_user</span>
-                    <h2 id="otp-titulo" className="text-base font-semibold">Verificación en dos pasos</h2>
-                </div>
-                <p className="mb-4 text-sm text-slate-400">
-                    {titulo || 'Esta operación requiere el código de tu aplicación autenticadora.'}
-                </p>
-                {detalle && (
-                    <p className="mb-4 rounded-lg bg-white/5 px-3 py-2 text-sm text-slate-300">{detalle}</p>
-                )}
+            <form onSubmit={enviar}>
+                <div className="space-y-5 p-5 pt-6">
+                    <ModalHeader
+                        title="Verificación en dos pasos"
+                        description={titulo || 'Esta operación requiere el código de tu aplicación autenticadora.'}
+                        icon={esRecuperacion ? 'key' : 'verified_user'}
+                        tone="info"
+                    />
 
-                <label htmlFor="otp-input" className="mb-1 block text-xs font-medium text-slate-400">
-                    Código de 6 dígitos
-                </label>
-                <input
-                    id="otp-input"
-                    ref={inputRef}
-                    value={codigo}
-                    onChange={(e) => setCodigo(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    placeholder="000000"
-                    aria-invalid={Boolean(error)}
-                    aria-describedby={error ? 'otp-error' : undefined}
-                    className="w-full rounded-xl border border-white/15 bg-black/40 px-4 py-3 text-center text-2xl tracking-[0.4em] text-white outline-none focus:border-cyan-400 focus-ring"
-                />
+                    {detalle && (
+                        <p className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-600 dark:border-slate-700/70 dark:bg-slate-800/50 dark:text-slate-300">
+                            {detalle}
+                        </p>
+                    )}
 
-                {error && (
-                    <p id="otp-error" role="alert" className="mt-2 text-sm text-rose-400">{error}</p>
-                )}
+                    <div>
+                        <label
+                            htmlFor={inputId}
+                            className="mb-1.5 block text-xs font-semibold text-slate-600 dark:text-slate-300"
+                        >
+                            {esRecuperacion ? 'Código de recuperación' : 'Código de 6 dígitos'}
+                        </label>
+                        <input
+                            id={inputId}
+                            ref={inputRef}
+                            name="codigo"
+                            type="text"
+                            value={codigo}
+                            onChange={cambiarCodigo}
+                            inputMode={esRecuperacion ? 'text' : 'numeric'}
+                            autoComplete={esRecuperacion ? 'off' : 'one-time-code'}
+                            autoCapitalize={esRecuperacion ? 'characters' : 'off'}
+                            spellCheck={false}
+                            maxLength={esRecuperacion ? 11 : 6}
+                            placeholder={esRecuperacion ? 'XXXXX-XXXXX' : '000000'}
+                            aria-invalid={Boolean(error)}
+                            aria-describedby={error ? errorId : esRecuperacion ? hintId : undefined}
+                            className={`w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-center font-mono font-semibold text-slate-900 outline-none transition placeholder:text-slate-300 focus:border-slate-400 focus-ring dark:border-slate-700 dark:bg-slate-950/40 dark:text-white dark:placeholder:text-slate-600 ${esRecuperacion
+                                ? 'text-lg tracking-[0.18em]'
+                                : 'text-2xl tracking-[0.35em]'}`}
+                        />
+                        {esRecuperacion && !error && (
+                            <p id={hintId} className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                10 caracteres. Puedes escribirlo con o sin guion.
+                            </p>
+                        )}
+                    </div>
 
-                <div className="mt-5 flex gap-2">
-                    <button
-                        type="button"
-                        onClick={onCancelar}
-                        className="flex-1 rounded-xl border border-white/15 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-white/5 focus-ring"
-                    >
-                        Cancelar
-                    </button>
-                    <button
-                        type="submit"
-                        disabled={enviando || codigo.length !== 6}
-                        className="flex-1 rounded-xl bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50 focus-ring"
-                    >
-                        {enviando ? 'Verificando…' : 'Confirmar'}
-                    </button>
+                    {error && (
+                        <p id={errorId} role="alert" className="text-sm text-rose-600 dark:text-rose-400">
+                            {error}
+                        </p>
+                    )}
+
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                        <ModalButton
+                            type="button"
+                            variant="secondary"
+                            className="w-full flex-1"
+                            onClick={cerrar}
+                        >
+                            Cancelar
+                        </ModalButton>
+                        <ModalButton
+                            type="submit"
+                            variant="primary"
+                            className="w-full flex-1"
+                            disabled={enviando}
+                        >
+                            {enviando ? 'Verificando…' : 'Confirmar'}
+                        </ModalButton>
+                    </div>
                 </div>
             </form>
-        </div>
+        </Modal>
     );
 }

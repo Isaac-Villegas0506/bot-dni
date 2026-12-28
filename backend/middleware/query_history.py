@@ -122,13 +122,18 @@ def _tipo_por_ruta(path: str, query: dict, body: dict) -> str:
     return _PATH_TYPES.get(path) or "consulta"
 
 
-def _proveedor_por_ruta(path: str, tipo: str, query: dict) -> str:
+def _proveedor_por_ruta(path: str, tipo: str, query: dict) -> str | None:
     if path.startswith("/api/dni/"):
-        return "InfOrDAtaa1_BoT" if tipo == "dni_premium" else "SINGDATA_BOT"
+        # El DNI básico usa el pool gratuito: el bot real llega por
+        # `set_execution_meta`. No se debe inventar SINGDATA_BOT cuando la
+        # consulta ni siquiera llegó a un bot.
+        return "InfOrDAtaa1_BoT" if tipo == "dni_premium" else None
     if path.startswith("/api/search/name") or path.startswith("/api/fiscalia/"):
-        return "SINGDATA_BOT"
+        return None
     if path == "/api/telefono/verificador-operadora":
-        return "SINGDATA_BOT"
+        return None
+    if path.startswith("/api/vehiculos/record"):
+        return None
     return "InfOrDAtaa1_BoT"
 
 

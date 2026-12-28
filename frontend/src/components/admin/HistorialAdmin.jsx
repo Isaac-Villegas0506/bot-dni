@@ -46,6 +46,22 @@ const HIST_FILTERS = [
     { id: 'Policiales', label: 'Policiales', icon: 'local_police', types: ['policiales_antpo', 'policiales_antpol', 'penales_antpen', 'judiciales_antjud'] },
 ];
 
+// En estas consultas el bot sale del pool gratuito y debe quedar en
+// `bot_username` cuando realmente se ejecutó. El `provider` antiguo era un
+// valor por defecto (p. ej. SINGDATA_BOT) y no debe mostrarse como si fuera
+// el bot que atendió una consulta que nunca llegó a un bot.
+const TIPOS_BOT_GRATUITO = new Set([
+    'dni', 'name', 'telefono_verificador',
+    'fiscalia_dni', 'fiscalia_nombre', 'fiscalia_ruc', 'caso_fiscal',
+    'record_vehicular',
+]);
+
+function botUsado(h) {
+    if (h?.bot_username) return h.bot_username;
+    if (TIPOS_BOT_GRATUITO.has(h?.search_type)) return '';
+    return h?.provider || '';
+}
+
 function estadoDetallado(h) {
     const st = String(h?.status || '').toLowerCase();
     const code = String(h?.error_code || '').toLowerCase();
@@ -208,7 +224,7 @@ function HistoryModal({ h, onClose }) {
                                 Operación y ejecución
                             </h4>
                             <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-4 border border-slate-100 dark:border-slate-700/50 space-y-3">
-                                <DetailItem label="Bot utilizado" value={h.bot_username || h.provider || 'No registrado'} />
+                                <DetailItem label="Bot utilizado" value={botUsado(h) || 'No registrado'} />
                                 <DetailItem label="Cuenta utilizada" value={h.account_label || (h.account_id ? `ID ${h.account_id}` : 'No registrada')} />
                                 <DetailItem label="Duración" value={duracionTexto(h.duration_ms)} />
                                 <DetailItem label="Se intentó ejecutar" value={h.attempted === true ? 'Sí' : h.attempted === false ? 'No' : 'No disponible'} />
@@ -615,7 +631,7 @@ export default function HistorialAdmin() {
 </div>
 <div className="mt-1.5 flex items-center gap-2">
 {estadoChip(h)}
-{h.provider && <span className="text-[9px] text-slate-400">{h.provider}</span>}
+{botUsado(h) && <span className="text-[9px] text-slate-400">{botUsado(h)}</span>}
 </div>
 </div>
                         </motion.div>

@@ -221,6 +221,13 @@ async def busqueda_por_nombre(
         candidatos = list(bot_pool.orden)
     else:
         candidatos = list(dict.fromkeys([b for b in FREE_BOTS if b]))
+    if not candidatos:
+        print("[POOL] Sin bot asignado para nombre: se requiere un bot de tipo 'nombre' o 'todas'.")
+        raise BotsNoDisponiblesError(
+            "La búsqueda por nombre no está disponible en este momento. "
+            "Inténtalo más tarde.",
+            reintentar_en=60,
+        )
     last_error = None
     turno = 0
     probados = 0

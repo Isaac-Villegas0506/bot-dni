@@ -134,16 +134,19 @@ class BotPool:
     def candidates_for(self, kind: str | None) -> List[str]:
         """Bots del pool aptos para un tipo de consulta.
 
-        Un bot `todas` sirve para cualquier tipo; uno específico solo para el
-        suyo. Los bots de nombre no se usan para DNI ni al revés.
+        Los bots asignados explícitamente a ese tipo tienen prioridad. Los
+        bots ``todas`` son el respaldo cuando no existe ninguno específico;
+        así un bot de nombre no se usa para DNI ni al revés.
         """
         if not kind:
             return list(self.orden)
         k = str(kind).lower()
-        aptos = {"todas", k}
         if k == "dni_gratis":
-            aptos.add("dni")
-        return [b for b in self.orden if self.type_of(b) in aptos]
+            k = "dni"
+        especificos = [b for b in self.orden if self.type_of(b) == k]
+        if especificos:
+            return especificos
+        return [b for b in self.orden if self.type_of(b) == "todas"]
 
     def add_bot(self, bot_name: str, bot_type: str = "todas", account_ids=None) -> bool:
         """Añade un bot en caliente (panel: alta de bot)."""

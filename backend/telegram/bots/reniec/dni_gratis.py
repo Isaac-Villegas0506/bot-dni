@@ -169,7 +169,12 @@ async def query_dni_gratis(
     else:
         candidatos = list(dict.fromkeys([b for b in FREE_BOTS if b]))
     if not candidatos:
-        raise Exception("No hay ningún bot configurado para consultas gratuitas.")
+        print("[POOL] Sin bot asignado para DNI: se requiere un bot de tipo 'dni' o 'todas'.")
+        raise BotsNoDisponiblesError(
+            "La consulta de DNI gratuita no está disponible en este momento. "
+            "Inténtalo más tarde.",
+            reintentar_en=60,
+        )
 
     global _ACCOUNT_TURN
     last_err = None
