@@ -10,6 +10,19 @@
  * devuelven volcados con **, emojis y a veces datos de otra persona.
  */
 
+/** Códigos estandarizados de error devueltos por el backend. */
+export const CODIGOS_ERROR = {
+    INVALID_INPUT: 'INVALID_INPUT',
+    NO_DATA_FOUND: 'NO_DATA_FOUND',
+    NO_RESULTS: 'NO_RESULTS',
+    SERVER_ERROR: 'SERVER_ERROR',
+    SERVER_TIMEOUT: 'SERVER_TIMEOUT',
+    BOT_NO_RESPONSE: 'BOT_NO_RESPONSE',
+    BOT_UNAVAILABLE: 'BOT_UNAVAILABLE',
+    PROVIDER_ERROR: 'PROVIDER_ERROR',
+    UNKNOWN_ERROR: 'UNKNOWN_ERROR',
+};
+
 /** Errores de red y tiempo de espera (los más comunes). */
 export const ERRORES_RED = {
     timeout:
@@ -193,9 +206,15 @@ export function mensajeDeExcepcion(e) {
  * @param {string} [valor] DNI, teléfono o placa consultada (para personalizar).
  */
 export function mensajeDeError(error, contexto = 'generico', valor = '') {
-    // Respuesta HTTP ya inspeccionada por el componente
-    if (error && typeof error.status === 'number') {
-        return mensajeDeRespuesta(error.status, error.detail, contexto, valor);
+    // Respuesta HTTP ya inspeccionada por el componente (soporta error_code)
+    if (error && (typeof error.status === 'number' || error.error_code || error.errorCode)) {
+        return mensajeDeRespuesta(
+            typeof error.status === 'number' ? error.status : 0,
+            error.detail || error.message,
+            contexto,
+            valor,
+            error.error_code || error.errorCode || null,
+        );
     }
     // Excepción lanzada con un mensaje ya redactado por el backend
     const detalle = typeof error?.message === 'string' ? error.message : '';
@@ -260,7 +279,7 @@ function SIN_DATOS_POR_CONTEXTO(contexto, valor) {
  * volcados del proveedor (markdown, emojis) y los mensajes en mayúsculas del
  * bot como "POR FAVOR ESPERA".
  */
-export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '') {
+export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '', errorCode = null) {
     const limpio = typeof detail === 'string' ? detail.trim() : '';
     // Un volcado del bot trae markdown, emojis o enlaces; no se muestra.
     // Tampoco los avisos en mayúsculas del proveedor ("POR FAVOR ESPERA").
@@ -269,6 +288,66 @@ export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '')
         limpio.length < 180 &&
         !/[*`➮➾➟➡]|tg:\/\//.test(limpio) &&
         limpio !== limpio.toUpperCase();
+
+    // Clasificación explícita por código del backend (fuente de verdad).
+    if (errorCode) {
+        const porCodigo = {
+            [CODIGOS_ERROR.INVALID_INPUT]: {
+                type: 'warning', errorCode, retryable: false,
+                title: 'Formato de datos incorrecto',
+                message: esLegible
+                    ? limpio
+                    : (contexto === 'name'
+                        ? ERRORES_CONSULTA.nombreInvalido
+                        : contexto === 'telefono'
+                            ? ERRORES_CONSULTA.telefonoInvalido
+                            : contexto === 'placa'
+                                ? ERRORES_CONSULTA.placaInvalida
+                                : ERRORES_CONSULTA.dniIncompleto),
+            },
+            [CODIGOS_ERROR.NO_DATA_FOUND]: {
+                type: 'warning', errorCode, retryable: false,
+                title: 'No se encontraron datos',
+                message: SIN_DATOS_POR_CONTEXTO(contexto, valor),
+            },
+            [CODIGOS_ERROR.NO_RESULTS]: {
+                type: 'info', errorCode, retryable: false,
+                title: 'Consulta sin resultados',
+                message: 'La consulta se procesó correctamente, pero no se obtuvieron coincidencias. Prueba verificando los datos o utilizando otros criterios.',
+            },
+            [CODIGOS_ERROR.SERVER_TIMEOUT]: {
+                type: 'error', errorCode, retryable: true,
+                title: 'El servidor no respondió a tiempo',
+                message: ERRORES_RED.timeout,
+            },
+            [CODIGOS_ERROR.BOT_NO_RESPONSE]: {
+                type: 'error', errorCode, retryable: true,
+                title: 'El proveedor no devolvió respuesta',
+                message: 'El proveedor recibió la consulta, pero no respondió dentro del tiempo esperado. El sistema cambia automáticamente a otro proveedor disponible; vuelve a intentarlo en unos segundos.',
+            },
+            [CODIGOS_ERROR.BOT_UNAVAILABLE]: {
+                type: 'warning', errorCode, retryable: true,
+                title: 'Proveedor temporalmente no disponible',
+                message: 'El servicio de consulta está temporalmente pausado o en enfriamiento. Espera un momento y vuelve a intentarlo.',
+            },
+            [CODIGOS_ERROR.PROVIDER_ERROR]: {
+                type: 'error', errorCode, retryable: true,
+                title: 'Error temporal del proveedor',
+                message: 'El proveedor externo devolvió un error técnico al procesar la consulta. No es un problema de tus datos; vuelve a intentarlo en unos segundos.',
+            },
+            [CODIGOS_ERROR.SERVER_ERROR]: {
+                type: 'error', errorCode, retryable: true,
+                title: 'El servidor no responde',
+                message: ERRORES_RED.generico,
+            },
+            [CODIGOS_ERROR.UNKNOWN_ERROR]: {
+                type: 'error', errorCode, retryable: true,
+                title: 'No se pudo completar la consulta',
+                message: 'Ocurrió un problema inesperado al interpretar la respuesta. El evento fue registrado; vuelve a intentarlo en un momento.',
+            },
+        };
+        if (porCodigo[errorCode]) return porCodigo[errorCode];
+    }
 
     switch (status) {
         case 400:
@@ -337,12 +416,28 @@ export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '')
                     ? ERRORES_CONSULTA.mantenimiento
                     : ERRORES_CONSULTA.servicioPausado,
             };
-        case 500:
         case 502:
+            return {
+                type: 'error',
+                errorCode: CODIGOS_ERROR.BOT_NO_RESPONSE,
+                retryable: true,
+                title: 'El proveedor no devolvió respuesta',
+                message: 'El proveedor recibió la consulta, pero no devolvió una respuesta válida. Vuelve a intentarlo en unos segundos.',
+            };
         case 504:
             return {
                 type: 'error',
-                title: 'Problema en el servidor',
+                errorCode: CODIGOS_ERROR.SERVER_TIMEOUT,
+                retryable: true,
+                title: 'El servidor no respondió a tiempo',
+                message: ERRORES_RED.timeout,
+            };
+        case 500:
+            return {
+                type: 'error',
+                errorCode: CODIGOS_ERROR.SERVER_ERROR,
+                retryable: true,
+                title: 'El servidor no responde',
                 message: ERRORES_RED.generico,
             };
         default:

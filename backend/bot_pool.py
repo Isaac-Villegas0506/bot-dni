@@ -39,6 +39,14 @@ from bot_commands import (
 COOLDOWN_SEGUNDOS = int(os.getenv("BOT_COOLDOWN_SECONDS", "5"))
 # Penalización cuando el bot falla (desconexión, timeout, error del parser).
 COOLDOWN_ERROR_SEGUNDOS = int(os.getenv("BOT_ERROR_COOLDOWN_SECONDS", "20"))
+# Circuit breaker: fallos consecutivos antes de apartar temporalmente el bot.
+BOT_BREAKER_FAIL_THRESHOLD = max(2, int(os.getenv("BOT_BREAKER_FAIL_THRESHOLD", "3")))
+# Enfriamiento inicial al abrir el circuito (escala exponencialmente hasta MAX).
+BOT_BREAKER_COOLDOWN_SECONDS = max(30, int(os.getenv("BOT_BREAKER_COOLDOWN_SECONDS", "120")))
+BOT_BREAKER_MAX_COOLDOWN_SECONDS = max(
+    BOT_BREAKER_COOLDOWN_SECONDS,
+    int(os.getenv("BOT_BREAKER_MAX_COOLDOWN_SECONDS", "900")),
+)
 # Si una reserva queda colgada (tarea cancelada sin liberar), deja de contar
 # como ocupada pasado este tiempo. Holgado: una consulta gratis tarda < 30 s.
 MAX_OCUPADO_SEGUNDOS = int(os.getenv("BOT_MAX_BUSY_SECONDS", "120"))
@@ -86,6 +94,13 @@ class BotPool:
                 "last_error": None,
                 "last_ok": 0.0,
                 "ultimo_uso": 0.0,
+                "consecutive_failures": 0,
+                "breaker_state": "closed",  # closed | open | half_open
+                "breaker_trips": 0,
+                "breaker_opened_at": 0.0,
+                "breaker_reason": None,
+                "total_failures": 0,
+                "total_success": 0,
             }
             for bot in self.orden
         }
@@ -313,6 +328,10 @@ class BotPool:
             self._estado[clave] = {
                 "cooldown_hasta": 0.0, "status": "available",
                 "last_error": None, "last_ok": 0.0, "ultimo_uso": 0.0,
+                "consecutive_failures": 0, "breaker_state": "closed",
+                "breaker_trips": 0, "breaker_opened_at": 0.0,
+                "breaker_reason": None, "total_failures": 0,
+                "total_success": 0,
             }
             self._ocupados[clave] = []
             print(f"[POOL] Bot {clave} añadido en caliente ({len(self.orden)} activos)")
@@ -409,12 +428,21 @@ class BotPool:
             return False
         if ignorar_cooldown:
             return True
-        return self._estado[bot]["cooldown_hasta"] <= ahora
+        e = self._estado[bot]
+        if e["cooldown_hasta"] <= ahora:
+            # Recuperación automática: al vencer el enfriamiento pasa a half_open
+            # para permitir una consulta controlada de comprobación.
+            if e.get("breaker_state") == "open":
+                e["breaker_state"] = "half_open"
+            return True
+        return False
 
     def _estado_publico_bot(self, bot: str, ahora: float) -> dict:
         self._podar_ocupados(bot, ahora)
         e = self._estado[bot]
         restante = max(0.0, e["cooldown_hasta"] - ahora)
+        if e.get("breaker_state") == "open" and restante <= 0:
+            e["breaker_state"] = "half_open"
         if self._ocupados.get(bot):
             status = "busy"
         elif restante > 0:
@@ -438,6 +466,17 @@ class BotPool:
                 else None
             ),
             "ultimo_uso": e["ultimo_uso"] or None,
+            "breaker_state": e.get("breaker_state", "closed"),
+            "consecutive_failures": int(e.get("consecutive_failures", 0)),
+            "breaker_trips": int(e.get("breaker_trips", 0)),
+            "breaker_reason": e.get("breaker_reason"),
+            "breaker_opened_at": (
+                datetime.fromtimestamp(e["breaker_opened_at"], tz=timezone.utc).isoformat()
+                if e.get("breaker_opened_at", 0.0) > 0
+                else None
+            ),
+            "total_failures": int(e.get("total_failures", 0)),
+            "total_success": int(e.get("total_success", 0)),
         }
 
     # ── Selección ────────────────────────────────────────────────────────
@@ -529,6 +568,21 @@ class BotPool:
                 self._ocupados[bot_name].pop()
             e = self._estado[bot_name]
             e["status"] = "available"
+            # Una respuesta válida ("success" o "sin_resultados") confirma que
+            # el bot funciona: se resetea el circuit breaker automáticamente.
+            if outcome in ("success", "sin_resultados"):
+                if e.get("breaker_state") != "closed":
+                    print(f"[POOL] Circuit breaker CERRADO (recuperado): {bot_name}")
+                e["consecutive_failures"] = 0
+                e["breaker_state"] = "closed"
+                e["breaker_reason"] = None
+                e["breaker_opened_at"] = 0.0
+                if outcome == "success":
+                    e["total_success"] = int(e.get("total_success", 0)) + 1
+            elif outcome == "error":
+                e["consecutive_failures"] = int(e.get("consecutive_failures", 0)) + 1
+                e["total_failures"] = int(e.get("total_failures", 0)) + 1
+
             if aplicar_cooldown:
                 segundos = 0
                 if outcome == "success":
@@ -539,8 +593,20 @@ class BotPool:
                     segundos = int(cooldown_segundos or self.cooldown_segundos)
                     e["last_error"] = error or "El bot pidió esperar"
                 elif outcome == "error":
-                    segundos = int(cooldown_segundos or COOLDOWN_ERROR_SEGUNDOS)
                     e["last_error"] = error or "Error de conexión con el bot"
+                    if e["consecutive_failures"] >= BOT_BREAKER_FAIL_THRESHOLD:
+                        e["breaker_trips"] = int(e.get("breaker_trips", 0)) + 1
+                        e["breaker_state"] = "open"
+                        e["breaker_opened_at"] = ahora
+                        e["breaker_reason"] = e["last_error"]
+                        backoff = BOT_BREAKER_COOLDOWN_SECONDS * (2 ** min(4, e["breaker_trips"] - 1))
+                        segundos = int(cooldown_segundos or min(BOT_BREAKER_MAX_COOLDOWN_SECONDS, backoff))
+                        print(
+                            f"[POOL] Circuit breaker ABIERTO para {bot_name} "
+                            f"({e['consecutive_failures']} fallos consecutivos, enfriamiento {segundos}s): {e['last_error']}"
+                        )
+                    else:
+                        segundos = int(cooldown_segundos or COOLDOWN_ERROR_SEGUNDOS)
                 elif outcome == "sin_resultados":
                     e["last_error"] = None
                 if segundos > 0:

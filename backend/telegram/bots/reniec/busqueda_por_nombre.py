@@ -5,6 +5,18 @@ import re
 import time
 from pathlib import Path
 from telegram.guards import check_antispam
+from telegram.error_classifier import (
+    BOT_NO_RESPONSE,
+    BOT_UNAVAILABLE,
+    INVALID_INPUT,
+    NO_DATA_FOUND,
+    NO_RESULTS,
+    OK,
+    PROVIDER_ERROR,
+    UNKNOWN_ERROR,
+    classify_bot_response,
+    log_bot_event,
+)
 from config.bots import FREE_BOTS
 from bot_pool import BotsNoDisponiblesError
 from query_context import set_execution_meta
@@ -100,6 +112,7 @@ def _segundos(texto: str):
 
 
 async def _consultar_en(bot: str, active_client, query: str, static_base_dir: Path) -> dict:
+    inicio = time.monotonic()
     print(f"🚀 Enviando {query} a {bot}...")
     await active_client.send_message(bot, query)
     await asyncio.sleep(2)
@@ -109,6 +122,7 @@ async def _consultar_en(bot: str, active_client, query: str, static_base_dir: Pa
     file_path_rel = None
     all_results = []
     total_count = 0
+    ultimo_texto = ""
 
     for i in range(10):
         msgs = await active_client.get_messages(bot, limit=1)
@@ -118,30 +132,64 @@ async def _consultar_en(bot: str, active_client, query: str, static_base_dir: Pa
 
         msg = msgs[0]
         text = msg.text or ""
+        ultimo_texto = text
 
         spam = check_antispam(text)
         if spam:
             found_spam = spam
+            log_bot_event(
+                bot_name=bot, query_type="name", classification=BOT_UNAVAILABLE,
+                latency_ms=(time.monotonic() - inicio) * 1000,
+                has_valid_data=False, final_result="antispam", response_snippet=text,
+            )
             break
 
         if any(k in text.lower() for k in _WAIT_KWS):
             await asyncio.sleep(2)
             continue
 
-        text_lower = text.lower()
-        if "formato inválido" in text_lower or "formato incorrecto" in text_lower or "ejemplo correcto" in text_lower:
-            raise Exception("INVALID_FORMAT: El formato del nombre es incorrecto.")
-        if "no se encontró" in text_lower or "no se encontro" in text_lower or "sin resultados" in text_lower:
-            raise Exception("NO_FOUND_404: No se encontraron resultados para ese nombre.")
+        clasif = classify_bot_response(text, bot_name=bot, has_media=bool(msg.document))
+        lat_ms = (time.monotonic() - inicio) * 1000
 
+        if clasif.code == INVALID_INPUT:
+            log_bot_event(
+                bot_name=bot, query_type="name", classification=INVALID_INPUT,
+                latency_ms=lat_ms, has_valid_data=False, final_result="invalid_input",
+                response_snippet=text,
+            )
+            raise Exception("INVALID_INPUT: El formato del nombre es incorrecto. Usa solo letras y espacios.")
+
+        if clasif.code == NO_DATA_FOUND:
+            log_bot_event(
+                bot_name=bot, query_type="name", classification=NO_DATA_FOUND,
+                latency_ms=lat_ms, has_valid_data=False, final_result="no_data_found",
+                response_snippet=text,
+            )
+            raise Exception("NO_DATA_FOUND: No se encontraron datos asociados a ese nombre.")
+
+        if clasif.code == NO_RESULTS:
+            log_bot_event(
+                bot_name=bot, query_type="name", classification=NO_RESULTS,
+                latency_ms=lat_ms, has_valid_data=False, final_result="no_results",
+                response_snippet=text,
+            )
+            return {"resultados": [], "archivo_url": None, "total_count": 0, "error_code": NO_RESULTS}
+
+        if clasif.code in (BOT_UNAVAILABLE, PROVIDER_ERROR):
+            log_bot_event(
+                bot_name=bot, query_type="name", classification=clasif.code,
+                latency_ms=lat_ms, has_valid_data=False, final_result="provider_error",
+                response_snippet=text,
+            )
+            raise RuntimeError(f"{clasif.code}: {clasif.reason}")
+
+        text_lower = text.lower()
         is_success = msg.document or "resultados" in text_lower or "coincidencias" in text_lower or "dni" in text_lower
-        if is_success:
+        if is_success or clasif.code == OK:
             found_result = True
             if msg.document:
                 files_dir = static_base_dir / "files"
                 files_dir.mkdir(parents=True, exist_ok=True)
-                # Nombre impredecible: el resultado contiene datos personales
-                # y /api/files nunca debe servir nada legible en el nombre.
                 huella = hashlib.sha256(
                     f"{query}|{time.time_ns()}".encode("utf-8")
                 ).hexdigest()[:32]
@@ -157,17 +205,33 @@ async def _consultar_en(bot: str, active_client, query: str, static_base_dir: Pa
                 results = _parse_sirius_re(text)
                 if results:
                     all_results.extend(results)
+            log_bot_event(
+                bot_name=bot, query_type="name", classification=OK,
+                latency_ms=lat_ms, has_valid_data=True, final_result="ok",
+                response_snippet=text,
+            )
             break
 
-        if any(phrase in text_lower for phrase in ["no se encontraron", "sin resultados", "no results"]):
-            return {"resultados": [], "archivo_url": None, "total_count": 0}
+        if clasif.code == UNKNOWN_ERROR:
+            log_bot_event(
+                bot_name=bot, query_type="name", classification=UNKNOWN_ERROR,
+                latency_ms=lat_ms, has_valid_data=False, final_result="unknown_response",
+                response_snippet=text,
+            )
+            raise RuntimeError(f"{UNKNOWN_ERROR}: Respuesta no reconocida de {bot}")
 
         await asyncio.sleep(2)
 
     if found_spam:
         raise RuntimeError(found_spam)
     if not found_result:
-        raise RuntimeError(f"{bot} timeout")
+        log_bot_event(
+            bot_name=bot, query_type="name", classification=BOT_NO_RESPONSE,
+            latency_ms=(time.monotonic() - inicio) * 1000,
+            has_valid_data=False, final_result="timeout",
+            response_snippet=ultimo_texto,
+        )
+        raise RuntimeError(f"{BOT_NO_RESPONSE}: {bot} no devolvió respuesta a tiempo")
 
     return {
         "resultados": all_results,
@@ -271,7 +335,7 @@ async def busqueda_por_nombre(
                     await account_manager.mark_unavailable(active_client, err_str, fatal=True)
                 except Exception:
                     pass
-            if "NO_FOUND_404" in err_str or "INVALID_FORMAT" in err_str:
+            if any(tag in err_str for tag in ("NO_FOUND_404", "NO_DATA_FOUND", "INVALID_FORMAT", "INVALID_INPUT")):
                 await _liberar(bot_pool, bot, "sin_resultados")
                 raise
             if "POR FAVOR ESPERA" in err_str:

@@ -56,6 +56,9 @@ export default function AlertModal({
     title,
     message,
     type = 'info',
+    errorCode = null,
+    retryable = false,
+    onRetry = null,
     autoClose = true,
     duration = 10000
 }) {
@@ -63,6 +66,7 @@ export default function AlertModal({
     const { user } = useAuth();
     const show = isOpen !== undefined ? isOpen : !!message;
     const [timeLeft, setTimeLeft] = useState(duration);
+    const [retrying, setRetrying] = useState(false);
     const prevShowRef = useRef(show);
 
     const normalizedMessage = message?.toLowerCase() || '';
@@ -72,21 +76,40 @@ export default function AlertModal({
         normalizedMessage.includes('no tienes créditos') ||
         normalizedMessage.includes('necesitas más créditos');
 
-    const isBotError = normalizedMessage.includes('no se encontró') || 
-                       normalizedMessage.includes('sin resultados') || 
-                       normalizedMessage.includes('no hay resultados') || 
-                       normalizedMessage.includes('no existe') || 
-                       normalizedMessage.includes('❰❌❱') || 
-                       normalizedMessage.includes('❰⚠️❱') ||
-                       normalizedMessage.includes('error en el reconocimiento facial');
+    // Priorizar el código explícito del backend antes de inferir por texto.
+    const isTechnicalCode = ['SERVER_ERROR', 'SERVER_TIMEOUT', 'BOT_NO_RESPONSE', 'BOT_UNAVAILABLE', 'PROVIDER_ERROR', 'UNKNOWN_ERROR'].includes(errorCode);
+    const isNoDataCode = errorCode === 'NO_DATA_FOUND' || errorCode === 'NO_RESULTS';
+    const isInvalidInputCode = errorCode === 'INVALID_INPUT';
+
+    const isBotNoData = isNoDataCode || (!isTechnicalCode && !isInvalidInputCode && (
+        normalizedMessage.includes('no se encontró') ||
+        normalizedMessage.includes('sin resultados') ||
+        normalizedMessage.includes('no hay resultados') ||
+        normalizedMessage.includes('no existe')
+    ));
 
     let resolvedType = type;
     if (isInsufficientCredits) resolvedType = 'insufficient_credits';
-    else if (isBotError) resolvedType = 'warning';
+    else if (isTechnicalCode) resolvedType = errorCode === 'BOT_UNAVAILABLE' ? 'warning' : 'error';
+    else if (isInvalidInputCode) resolvedType = 'warning';
+    else if (isBotNoData && type !== 'error') resolvedType = errorCode === 'NO_RESULTS' ? 'info' : 'warning';
 
     const config = TYPE_CONFIG[resolvedType] || TYPE_CONFIG.info;
-    const displayTitle = title || (isBotError ? 'Búsqueda sin resultados' : config.title);
-    const progress = autoClose ? Math.max(0, Math.min(100, (timeLeft / duration) * 100)) : 100;
+    const defaultTitleByCode = {
+        INVALID_INPUT: 'Formato de datos incorrecto',
+        NO_DATA_FOUND: 'No se encontraron datos',
+        NO_RESULTS: 'Consulta sin resultados',
+        SERVER_TIMEOUT: 'El servidor no respondió a tiempo',
+        BOT_NO_RESPONSE: 'El proveedor no devolvió respuesta',
+        BOT_UNAVAILABLE: 'Proveedor temporalmente no disponible',
+        PROVIDER_ERROR: 'Error temporal del proveedor',
+        SERVER_ERROR: 'El servidor no responde',
+        UNKNOWN_ERROR: 'No se pudo completar la consulta',
+    };
+    const displayTitle = title || defaultTitleByCode[errorCode] || (isBotNoData ? 'Sin resultados' : config.title);
+    const canRetry = Boolean(onRetry) && (retryable || isTechnicalCode);
+    const effectiveAutoClose = autoClose && !canRetry;
+    const progress = effectiveAutoClose ? Math.max(0, Math.min(100, (timeLeft / duration) * 100)) : 100;
     const secondsLeft = Math.ceil(timeLeft / 1000);
 
     useEffect(() => {
@@ -99,20 +122,31 @@ export default function AlertModal({
     }, [show, duration]);
 
     useEffect(() => {
-        if (!show || !autoClose) return;
+        if (!show || !effectiveAutoClose) return;
         if (timeLeft <= 0) {
             onClose();
             return;
         }
         const tick = setTimeout(() => setTimeLeft(t => t - 100), 100);
         return () => clearTimeout(tick);
-    }, [show, autoClose, timeLeft, onClose]);
+    }, [show, effectiveAutoClose, timeLeft, onClose]);
 
     const handleAction = () => {
         if (isInsufficientCredits) {
             navigate('/tienda');
         }
         onClose();
+    };
+
+    const handleRetry = async () => {
+        if (retrying || !onRetry) return;
+        setRetrying(true);
+        try {
+            onClose();
+            await onRetry();
+        } finally {
+            setRetrying(false);
+        }
     };
 
     return (
@@ -156,22 +190,35 @@ export default function AlertModal({
                     </ModalSection>
                 )}
 
-                <ModalButton
-                    onClick={handleAction}
-                    variant={isInsufficientCredits ? 'info' : 'primary'}
-                    className="w-full"
-                >
-                    {isInsufficientCredits && <span className="material-icons-round text-[18px]" aria-hidden="true">shopping_cart</span>}
-                    <span>{isInsufficientCredits ? 'Comprar créditos' : 'Entendido'}</span>
-                    {autoClose && (
-                        <span className="text-xs font-medium opacity-70">
-                            ({secondsLeft}s)
-                        </span>
+                <div className={canRetry ? 'grid grid-cols-2 gap-2.5' : ''}>
+                    {canRetry && (
+                        <ModalButton
+                            onClick={handleRetry}
+                            disabled={retrying}
+                            variant="secondary"
+                            className="w-full"
+                        >
+                            <span className="material-icons-round text-[18px]" aria-hidden="true">refresh</span>
+                            <span>{retrying ? 'Reintentando…' : 'Reintentar'}</span>
+                        </ModalButton>
                     )}
-                </ModalButton>
+                    <ModalButton
+                        onClick={handleAction}
+                        variant={isInsufficientCredits ? 'info' : 'primary'}
+                        className="w-full"
+                    >
+                        {isInsufficientCredits && <span className="material-icons-round text-[18px]" aria-hidden="true">shopping_cart</span>}
+                        <span>{isInsufficientCredits ? 'Comprar créditos' : 'Entendido'}</span>
+                        {effectiveAutoClose && (
+                            <span className="text-xs font-medium opacity-70">
+                                ({secondsLeft}s)
+                            </span>
+                        )}
+                    </ModalButton>
+                </div>
             </div>
 
-            {autoClose && (
+            {effectiveAutoClose && (
                 <div className="h-1 w-full bg-slate-100 dark:bg-slate-800" aria-hidden="true">
                     <motion.div
                         className={`h-full ${config.progress}`}

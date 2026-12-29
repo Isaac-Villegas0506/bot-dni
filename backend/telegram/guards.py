@@ -47,7 +47,9 @@ def check_antispam(text: str) -> str | None:
     return "POR FAVOR ESPERA UN MOMENTO Y VUELVE A GENERAR TU CONSULTA"
 
 
-# Términos exactos que indican "sin resultados" en los bots
+# Términos exactos que indican "sin resultados" o "no encontrado" en los bots.
+# Se excluyen errores técnicos de proveedor (p. ej. "ERROR EN EL RECONOCIMIENTO
+# FACIAL") y términos demasiado amplios (p. ej. "INFORMACIÓN BIOMÉTRICA" solo).
 _SIN_RESULTADOS_TERMS = [
     "SIN RESULTADOS",
     "NO SE ENCONTRÓ INFORMACIÓN",
@@ -57,17 +59,17 @@ _SIN_RESULTADOS_TERMS = [
     "NO SE ENCONTRARON DATOS EN LA BASE DE DATOS",
     "DNI NO ENCONTRADO",
     "NO SE HALLÓ INFORMACIÓN BIOMÉTRICA",
-    "INFORMACIÓN BIOMÉTRICA",
+    "NO SE HALLO INFORMACION BIOMETRICA",
+    "NO SE ENCONTRÓ INFORMACIÓN BIOMÉTRICA",
+    "NO SE ENCONTRO INFORMACION BIOMETRICA",
     "NO EXISTE EN LA BASE DE DATOS",
     "CRÉDITOS NO DESCONTADOS",
     "SIN RESULTADOS. VERIFIQUE LOS DATOS",
-    "VERIFIQUE LOS DATOS E INTENTE NUEVAMENTE",
     "NO EXISTE O NO FUE ENCONTRADO",
     "NO HAY RESULTADOS",
     "NO SE ENCONTRARON DATOS",
     "NO SE ENCONTRÓ ÁRBOL",
     "NO SE ENCONTRO ARBOL",
-    "ERROR EN EL RECONOCIMIENTO FACIAL",
 ]
 
 # Palabras clave de espera/procesamiento (bot aún calculando)
@@ -116,3 +118,12 @@ def is_waiting_message(text: str) -> bool:
         return False
     text_lower = text.lower()
     return any(kw in text_lower for kw in WAIT_KEYWORDS)
+
+
+def classify_bot_text(text: str | None, *, bot_name: str | None = None,
+                      has_media: bool = False, timed_out: bool = False):
+    """Atajo hacia el clasificador estandarizado de respuestas por proveedor."""
+    from telegram.error_classifier import classify_bot_response
+    return classify_bot_response(
+        text, bot_name=bot_name, has_media=has_media, timed_out=timed_out
+    )
