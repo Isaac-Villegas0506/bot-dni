@@ -46,6 +46,7 @@ def enviar(
     remitente: str | None = None,
     responder_a: str | None = None,
     etiquetas: list[str] | None = None,
+    texto: str | None = None,
 ) -> tuple[bool, str]:
     """
     Envía un correo por la API de Brevo.
@@ -69,6 +70,8 @@ def enviar(
         "subject": str(asunto),
         "htmlContent": html,
     }
+    if texto:
+        cuerpo["textContent"] = texto
     if responder_a:
         cuerpo["replyTo"] = {"email": responder_a}
     if etiquetas:

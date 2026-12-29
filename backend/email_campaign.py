@@ -47,7 +47,7 @@ import brevo_client
 
 load_dotenv()
 
-APP_URL = os.getenv("APP_URL", "https://bot-dni.vercel.app")
+APP_URL = os.getenv("APP_URL", "https://www.infodni.online")
 SMTP_USER = os.getenv("SMTP_USER") or ""
 
 BATCH_SIZE = 20          # correos por tanda antes de soltar el proceso
@@ -62,6 +62,22 @@ PAUSA_DEFECTO = 2.0      # segundos entre envíos del lote
 LIMITE_APPS_SCRIPT_DIA = 100
 MARGEN_SEGURIDAD = 10
 LIMITE_DIA = LIMITE_APPS_SCRIPT_DIA - MARGEN_SEGURIDAD      # 90 correos/día
+LIMITE_GMAIL_SMTP_DIA = 400   # Gmail gratuito: 500/día, con margen de seguridad
+
+
+def _limite_diario_activo() -> int:
+    """Tope real según el transporte: 90 en Apps Script, 400 en Gmail SMTP."""
+    try:
+        import email_service_client
+        if email_service_client.disponible():
+            return LIMITE_DIA
+    except Exception:
+        pass
+    try:
+        valor = int(os.getenv("EMAIL_DAILY_LIMIT") or LIMITE_GMAIL_SMTP_DIA)
+    except (TypeError, ValueError):
+        valor = LIMITE_GMAIL_SMTP_DIA
+    return max(1, min(valor, 500))
 
 # Compatibilidad con el nombre anterior usado por estado_actual/paneles.
 LIMITE_BREVO_DIA = LIMITE_DIA
@@ -71,6 +87,10 @@ _TOKEN_BAJA_RE = "hmac-sha256"
 # ── Plantillas disponibles ───────────────────────────────────────────────────
 # clave -> (etiqueta para el panel, nombre del módulo, id de campaña)
 PLANTILLAS = {
+    "privacidad": {
+        "etiqueta": "Privacidad del DNI (gancho)",
+        "modulo": "campana_privacidad",
+    },
     "visual": {
         "etiqueta": "Consultas y novedades",
         "modulo": "campana_contenido",
@@ -151,6 +171,30 @@ def asegurar_tabla(con) -> None:
                 creado_at TIMESTAMPTZ DEFAULT NOW()
             )
         """)
+        # Estado del envío compartido entre el panel (otro proceso) y el
+        # script local `enviar_servicios_activos.py`: así el panel muestra el
+        # progreso en vivo aunque el envío lo haga el script.
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS email_campaign_run (
+                campaign VARCHAR(120) PRIMARY KEY,
+                plantilla VARCHAR(60),
+                segmento VARCHAR(40),
+                pausa DOUBLE PRECISION,
+                total INTEGER NOT NULL DEFAULT 0,
+                enviados INTEGER NOT NULL DEFAULT 0,
+                fallidos INTEGER NOT NULL DEFAULT 0,
+                pendientes INTEGER NOT NULL DEFAULT 0,
+                ultimo TEXT,
+                iniciado TIMESTAMPTZ DEFAULT NOW(),
+                terminado BOOLEAN NOT NULL DEFAULT FALSE,
+                motivo_parada TEXT,
+                origen VARCHAR(20) DEFAULT 'panel',
+                actualizado TIMESTAMPTZ DEFAULT NOW()
+            )
+        """)
+        cur.execute(
+            "ALTER TABLE email_campaign_run ADD COLUMN IF NOT EXISTS origen VARCHAR(20) DEFAULT 'panel'"
+        )
     con.commit()
 
 
@@ -214,6 +258,9 @@ def contar(con, campaña: str, segmento: str = "todos", emails=None) -> dict:
               AND COALESCE(u.status, 'active') = 'active'
               {filtro}
               {fragmento_email}
+              AND NOT EXISTS (
+                  SELECT 1 FROM promo_suppression s WHERE s.email = lower(u.email)
+              )
         """, tuple(params_email))
         total = cur.fetchone()[0]
         cur.execute("""
@@ -266,6 +313,120 @@ def _registrar(con, email: str, campaña: str, estado: str, error: str | None = 
             SET estado = EXCLUDED.estado, error = EXCLUDED.error, enviado_at = NOW()
         """, (email, campaña, estado, error))
     con.commit()
+
+
+def guardar_estado_envio(con, campana: str, **datos) -> bool:
+    """Guarda el avance de una campaña para que el panel lo vea en vivo.
+
+    Lo usan tanto el bucle del panel como el script local. `actualizado` cambia
+    en cada llamada; el panel considera activo un envío si no está terminado y
+    se actualizó en los últimos minutos (así un proceso caído no queda
+    "enviando" para siempre).
+    """
+    campos = {
+        "plantilla": datos.get("plantilla"),
+        "segmento": datos.get("segmento") or "todos",
+        "pausa": datos.get("pausa"),
+        "total": int(datos.get("total") or 0),
+        "enviados": int(datos.get("enviados") or 0),
+        "fallidos": int(datos.get("fallidos") or 0),
+        "pendientes": int(datos.get("pendientes") or 0),
+        "ultimo": datos.get("ultimo"),
+        "terminado": bool(datos.get("terminado")),
+        "motivo_parada": datos.get("motivo_parada"),
+        "origen": datos.get("origen") or "panel",
+    }
+    try:
+        with con.cursor() as cur:
+            cur.execute("""
+                INSERT INTO email_campaign_run
+                    (campaign, plantilla, segmento, pausa, total, enviados,
+                     fallidos, pendientes, ultimo, iniciado, terminado,
+                     motivo_parada, origen, actualizado)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, NOW(), %s, %s, %s, NOW())
+                ON CONFLICT (campaign) DO UPDATE SET
+                    plantilla = COALESCE(EXCLUDED.plantilla, email_campaign_run.plantilla),
+                    segmento = EXCLUDED.segmento,
+                    pausa = COALESCE(EXCLUDED.pausa, email_campaign_run.pausa),
+                    total = EXCLUDED.total,
+                    enviados = EXCLUDED.enviados,
+                    fallidos = EXCLUDED.fallidos,
+                    pendientes = EXCLUDED.pendientes,
+                    ultimo = EXCLUDED.ultimo,
+                    terminado = EXCLUDED.terminado,
+                    motivo_parada = EXCLUDED.motivo_parada,
+                    origen = COALESCE(EXCLUDED.origen, email_campaign_run.origen),
+                    actualizado = NOW()
+            """, (
+                campana, campos["plantilla"], campos["segmento"], campos["pausa"],
+                campos["total"], campos["enviados"], campos["fallidos"],
+                campos["pendientes"], campos["ultimo"], campos["terminado"],
+                (campos["motivo_parada"] or "")[:500] or None, campos["origen"],
+            ))
+        con.commit()
+        return True
+    except Exception as exc:  # noqa: BLE001
+        try:
+            con.rollback()
+        except Exception:
+            pass
+        print(f"[CORREO] No se pudo guardar el estado de la campaña: {exc}")
+        return False
+
+
+def leer_ultimo_estado_envio(con) -> dict | None:
+    """Última fila de `email_campaign_run` serializada, o None."""
+    try:
+        with con.cursor() as cur:
+            cur.execute("""
+                SELECT campaign, plantilla, segmento, pausa, total, enviados,
+                       fallidos, pendientes, ultimo, iniciado, terminado,
+                       motivo_parada, origen, actualizado
+                FROM email_campaign_run
+                ORDER BY actualizado DESC
+                LIMIT 1
+            """)
+            fila = cur.fetchone()
+        if not fila:
+            return None
+        from datetime import datetime as _dt, timezone as _tz
+        actualizado = fila[13]
+        corriendo = bool(fila[10]) is False
+        if corriendo and actualizado is not None:
+            try:
+                ahora = _dt.now(_tz.utc)
+                if getattr(actualizado, "tzinfo", None) is None:
+                    actualizado = actualizado.replace(tzinfo=_tz.utc)
+                corriendo = (ahora - actualizado).total_seconds() <= 180
+            except Exception:
+                corriendo = False
+        return {
+            "campaign": fila[0],
+            "plantilla": fila[1],
+            "segmento": fila[2],
+            "pausa": fila[3],
+            "total": int(fila[4] or 0),
+            "enviados": int(fila[5] or 0),
+            "fallidos": int(fila[6] or 0),
+            "pendientes": int(fila[7] or 0),
+            "ultimo": fila[8],
+            "iniciado": fila[9].isoformat() if hasattr(fila[9], "isoformat") else (fila[9] or None),
+            "terminado": bool(fila[10]),
+            "motivo_parada": fila[11],
+            "origen": fila[12] or "panel",
+            "actualizado": actualizado.isoformat() if hasattr(actualizado, "isoformat") else (actualizado or None),
+            "corriendo": corriendo,
+        }
+    except Exception:
+        return None
+
+
+def _envio_externo_activo(con) -> dict | None:
+    """Devuelve la campaña activa (de cualquier proceso) o None."""
+    run = leer_ultimo_estado_envio(con)
+    if run and run.get("corriendo") and not run.get("terminado"):
+        return run
+    return None
 
 
 def _secreto_baja() -> bytes:
@@ -327,10 +488,25 @@ def _cargar_plantilla(clave: str):
     return modulo.construir_correo
 
 
-def _asunto_html(nombre: str, creditos: int, premium: bool, clave: str) -> tuple[str, str]:
-    """Normaliza la salida de las plantillas: 2 o 3 valores."""
+def _asunto_html(
+    nombre: str, creditos: int, premium: bool, clave: str,
+    email: str = "", campana: str = "",
+) -> tuple[str, str]:
+    """Normaliza la salida de las plantillas: 2 o 3 valores.
+
+    Las plantillas nuevas aceptan ``email`` y ``baja_url`` para incluir en el
+    pie el enlace de baja firmado; las antiguas (3 argumentos) siguen
+    funcionando sin cambios.
+    """
     construir = _cargar_plantilla(clave)
-    salida = construir(nombre, creditos, premium)
+    baja_url = _enlace_baja(email, campana or clave) if email else ""
+    try:
+        salida = construir(
+            nombre, creditos, premium, email=email, baja_url=baja_url,
+        )
+    except TypeError:
+        # Plantillas heredadas: construir_correo(nombre, creditos, premium).
+        salida = construir(nombre, creditos, premium)
     if len(salida) == 3:
         asunto, _preheader, html = salida
     else:
@@ -450,7 +626,10 @@ def _correos_enviados_hoy() -> int:
     try:
         con = _conectar()
         with con.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM email_log WHERE estado='ok' AND enviado_at::date = CURRENT_DATE")
+            cur.execute("""
+                SELECT COUNT(*) FROM email_log
+                WHERE estado IN ('ok', 'error') AND enviado_at::date = CURRENT_DATE
+            """)
             n = cur.fetchone()[0]
         con.close()
         return n
@@ -476,6 +655,12 @@ async def _bucle_envio(
         _estado["iniciado"] = datetime.now(timezone.utc).isoformat()
         _estado["terminado"] = False
         _estado["motivo_parada"] = None
+        guardar_estado_envio(
+            con, campaña, plantilla=plantilla, segmento=segmento, pausa=pausa,
+            total=_estado.get("total", 0), enviados=0, fallidos=0,
+            pendientes=_estado.get("total", 0), ultimo=None, terminado=False,
+            origen="panel",
+        )
 
         import email_service_client
 
@@ -489,7 +674,7 @@ async def _bucle_envio(
             # contraseña de aplicación (nunca SMTP_USER si es otra cuenta).
             transporte = GmailMarketingTransport()
 
-        tope = LIMITE_DIA
+        tope = _limite_diario_activo()
         while _estado["corriendo"]:
             # Cortar si ya se alcanzó el tope diario de Gmail.
             if _correos_enviados_hoy() >= tope:
@@ -522,7 +707,8 @@ async def _bucle_envio(
                         )
                     else:
                         asunto, html = _asunto_html(
-                            nombre or "", creditos or 0, bool(premium), plantilla
+                            nombre or "", creditos or 0, bool(premium), plantilla,
+                            email=email, campana=campaña,
                         )
                     msg = construir_msg(email, asunto, html, campaña)
                     respuesta = await asyncio.to_thread(
@@ -563,11 +749,37 @@ async def _bucle_envio(
                         break
 
                 await asyncio.sleep(max(0.2, pausa))
+                guardar_estado_envio(
+                    con, campaña, plantilla=plantilla, segmento=segmento,
+                    pausa=pausa, total=_estado.get("total", 0),
+                    enviados=_estado.get("enviados", 0),
+                    fallidos=_estado.get("fallidos", 0),
+                    pendientes=max(0, _estado.get("total", 0) - _estado.get("enviados", 0)),
+                    ultimo=_estado.get("ultimo"),
+                    terminado=False,
+                    motivo_parada=_estado.get("motivo_parada"),
+                    origen="panel",
+                )
 
             _estado["total"] = contar(con, campaña, segmento, emails)["total"]
     except Exception as e:
         _estado["motivo_parada"] = f"Error: {e}"
     finally:
+        if con is not None:
+            try:
+                guardar_estado_envio(
+                    con, campaña, plantilla=plantilla, segmento=segmento,
+                    pausa=pausa, total=_estado.get("total", 0),
+                    enviados=_estado.get("enviados", 0),
+                    fallidos=_estado.get("fallidos", 0),
+                    pendientes=max(0, _estado.get("total", 0) - _estado.get("enviados", 0)),
+                    ultimo=_estado.get("ultimo"),
+                    terminado=True,
+                    motivo_parada=_estado.get("motivo_parada"),
+                    origen="panel",
+                )
+            except Exception:
+                pass
         if con is not None:
             try:
                 con.close()
@@ -673,6 +885,7 @@ async def iniciar(
         # Con servicio local configurado no se exige configuración Gmail local:
         # el envío lo hace ese proceso, que es el dueño de las credenciales.
         import email_service_client
+        proveedor = _proveedor_activo()
 
         if email_service_client.disponible():
             pass
@@ -718,6 +931,17 @@ async def iniciar(
 
         con = _conectar()
         asegurar_tabla(con)
+        activo = _envio_externo_activo(con)
+        if activo and activo.get("campaign") != campaña:
+            con.close()
+            return {
+                "ok": False,
+                "mensaje": (
+                    f"Ya hay un envío en curso ({activo.get('campaign')}). "
+                    "Espera a que termine o detenlo antes de iniciar otro."
+                ),
+                **activo,
+            }
         progreso = contar(con, campaña, segmento, lista_emails)
         con.close()
 
@@ -827,7 +1051,10 @@ async def probar(
                 baja_url=_enlace_baja(email, "prueba"),
             )
         else:
-            asunto, html = _asunto_html(nombre, creditos, premium, plantilla)
+            asunto, html = _asunto_html(
+                nombre, creditos, premium, plantilla,
+                email=email, campana="prueba",
+            )
         asunto = f"[PRUEBA] {asunto}"
         if email_service_client.disponible():
             # Mismo camino que las campañas: web app de Apps Script + MailApp.
@@ -861,18 +1088,73 @@ async def detener() -> dict:
     return {"ok": True, "mensaje": "Detención solicitada; lo enviado queda registrado", **_estado}
 
 
+def previsualizar(
+    plantilla: str = "privacidad",
+    asunto: str | None = None,
+    contenido: str | None = None,
+    nombre: str = "Juan Carlos",
+    creditos: int = 3,
+    premium: bool = False,
+    email: str = "demo@infodni.online",
+) -> dict:
+    """Vista previa del correo con datos de ejemplo, sin enviar ni tocar la BD."""
+    if plantilla not in PLANTILLAS:
+        return {"ok": False, "mensaje": f"Plantilla desconocida: {plantilla}"}
+    asunto_clave = " ".join(str(asunto or "").split())[:200]
+    html_clave = str(contenido or "").strip()[:20000]
+    if bool(asunto_clave) != bool(html_clave):
+        return {"ok": False, "mensaje": "Para una redacción propia indica asunto y contenido."}
+    try:
+        if asunto_clave:
+            if "<" not in html_clave:
+                html_clave = html_clave.replace("&", "&amp;").replace("<", "&lt;")
+                html_clave = "<p>" + html_clave.replace("\n", "<br>") + "</p>"
+            asunto_final, html = _correo_personalizado(
+                nombre, asunto_clave, html_clave, email=email,
+                creditos=creditos, premium=premium,
+                baja_url=_enlace_baja(email, "preview"),
+            )
+        else:
+            asunto_final, html = _asunto_html(
+                nombre, creditos, premium, plantilla,
+                email=email, campana="preview",
+            )
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "mensaje": f"No se pudo generar la vista previa: {exc}"}
+    return {"ok": True, "asunto": asunto_final, "html": html}
+
+
 def estado_actual() -> dict:
-    """Progreso actual + información del transporte + últimos errores."""
-    campaña = _estado.get("campaña")
+    """Progreso en vivo (panel o script local) + transporte + errores/bajas."""
+    run = None
+    errores: list[dict] = []
+    recientes: list[dict] = []
+    supresiones: list[dict] = []
+    suprimidos = 0
+    campania_actual = _estado.get("campaña")
+    progreso = {
+        "total": int(_estado.get("total") or 0),
+        "enviados": int(_estado.get("enviados") or 0),
+        "fallidos": int(_estado.get("fallidos") or 0),
+        "pendientes": max(0, int(_estado.get("total") or 0) - int(_estado.get("enviados") or 0)),
+    }
     try:
         con = _conectar()
         asegurar_tabla(con)
-        if campaña:
-            progreso = contar(con, campaña, _estado.get("segmento") or "todos")
-        else:
-            progreso = {"total": 0, "enviados": 0, "fallidos": 0, "pendientes": 0}
-        # Últimos errores registrados (para diagnosticar sin abrir la BD).
+        run = leer_ultimo_estado_envio(con)
+        if run and run.get("campaign"):
+            campania_actual = run["campaign"]
+            progreso = {
+                "total": int(run.get("total") or 0),
+                "enviados": int(run.get("enviados") or 0),
+                "fallidos": int(run.get("fallidos") or 0),
+                "pendientes": int(run.get("pendientes") or 0),
+            }
+        elif campania_actual:
+            progreso = contar(con, campania_actual, _estado.get("segmento") or "todos")
+
         with con.cursor() as cur:
+            # Últimos errores registrados (para diagnosticar sin abrir la BD).
             cur.execute("""
                 SELECT email, campaign, error, enviado_at
                 FROM email_log
@@ -881,23 +1163,63 @@ def estado_actual() -> dict:
                 LIMIT 20
             """)
             filas = cur.fetchall() or []
-        errores = [
-            {
-                "email": f[0],
-                "campana": f[1],
-                "error": (f[2] or "")[:300],
-                "fecha": f[3].isoformat() if hasattr(f[3], "isoformat") else str(f[3] or ""),
-            }
-            for f in filas
-        ]
-        with con.cursor() as cur:
+            errores = [
+                {
+                    "email": f[0],
+                    "campana": f[1],
+                    "error": (f[2] or "")[:300],
+                    "fecha": f[3].isoformat() if hasattr(f[3], "isoformat") else str(f[3] or ""),
+                }
+                for f in filas
+            ]
+
+            # Actividad reciente de la campaña en curso para que el panel
+            # muestre los correos saliendo en vivo.
+            if campania_actual:
+                cur.execute("""
+                    SELECT email, campaign, estado, error, enviado_at
+                    FROM email_log
+                    WHERE campaign = %s
+                    ORDER BY enviado_at DESC
+                    LIMIT 18
+                """, (campania_actual,))
+            else:
+                cur.execute("""
+                    SELECT email, campaign, estado, error, enviado_at
+                    FROM email_log
+                    ORDER BY enviado_at DESC
+                    LIMIT 18
+                """)
+            recientes = [
+                {
+                    "email": f[0],
+                    "campaign": f[1],
+                    "estado": f[2],
+                    "error": (f[3] or "")[:300],
+                    "fecha": f[4].isoformat() if hasattr(f[4], "isoformat") else str(f[4] or ""),
+                }
+                for f in (cur.fetchall() or [])
+            ]
+
             cur.execute("SELECT COUNT(*) FROM promo_suppression")
             suprimidos = int(cur.fetchone()[0] or 0)
+            cur.execute("""
+                SELECT email, motivo, creado_at
+                FROM promo_suppression
+                ORDER BY creado_at DESC
+                LIMIT 15
+            """)
+            supresiones = [
+                {
+                    "email": f[0],
+                    "motivo": (f[1] or "")[:200],
+                    "fecha": f[2].isoformat() if hasattr(f[2], "isoformat") else str(f[2] or ""),
+                }
+                for f in (cur.fetchall() or [])
+            ]
         con.close()
     except Exception:
-        progreso = {"total": 0, "enviados": 0, "fallidos": 0, "pendientes": 0}
-        errores = []
-        suprimidos = 0
+        pass
 
     import email_service_client
 
@@ -918,18 +1240,35 @@ def estado_actual() -> dict:
         )
 
     hoy = _correos_enviados_hoy()
+    limite_activo = _limite_diario_activo()
+    # El estado en memoria manda si es el que está ejecutando; si no, el que
+    # dejó el script local en `email_campaign_run`.
+    corriendo = bool(_estado.get("corriendo")) or bool(run and run.get("corriendo"))
+    terminado = bool((run or {}).get("terminado")) and not _estado.get("corriendo")
     return {
         **_estado,
+        **(run or {}),
         **progreso,
+        "campaña": campania_actual,
+        "campania_actual": campania_actual,
+        "corriendo": corriendo,
+        "terminado": terminado,
+        "ultimo": (run or {}).get("ultimo") or _estado.get("ultimo"),
+        "motivo_parada": (run or {}).get("motivo_parada") or _estado.get("motivo_parada"),
+        "iniciado": (run or {}).get("iniciado") or _estado.get("iniciado"),
+        "actualizado_at": (run or {}).get("actualizado"),
+        "run": run,
         "hoy": hoy,
-        "limite_dia": LIMITE_DIA,
-        "restantes_hoy": max(0, LIMITE_DIA - hoy),
+        "limite_dia": limite_activo,
+        "restantes_hoy": max(0, limite_activo - hoy),
         "transporte": transporte_nombre,
         "remitente": cfg_gmail.get("email"),
         "gmail_configurado": bool(cfg_gmail.get("configurado")),
         "servicio_local": servicio,
         "usa_servicio_local": servicio is not None,
         "errores": errores,
+        "recientes": recientes,
+        "supresiones": supresiones,
         "suprimidos": suprimidos,
         "plantillas": {k: v["etiqueta"] for k, v in PLANTILLAS.items()},
         "segmentos": SEGMENTOS,

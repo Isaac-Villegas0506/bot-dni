@@ -6957,6 +6957,24 @@ async def email_campaign_status(admin: dict = Depends(get_current_admin)):
     return email_campaign.estado_actual()
 
 
+@app.post("/api/admin/email/campaign/preview")
+async def preview_email_campaign(request: Request, admin: dict = Depends(get_current_admin)):
+    """Vista previa del correo (plantilla o redacción propia) sin enviar nada."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    return email_campaign.previsualizar(
+        plantilla=body.get("plantilla", "privacidad"),
+        asunto=body.get("asunto") or None,
+        contenido=body.get("contenido") or None,
+        nombre=body.get("nombre") or "Juan Carlos",
+        creditos=int(body.get("creditos") or 3),
+        premium=bool(body.get("premium")),
+        email=body.get("email") or "demo@infodni.online",
+    )
+
+
 @app.post("/api/admin/email/campaign/stop")
 async def stop_email_campaign(admin: dict = Depends(get_current_admin)):
     return await email_campaign.detener()
