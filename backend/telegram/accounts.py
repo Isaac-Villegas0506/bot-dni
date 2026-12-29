@@ -22,9 +22,10 @@ para qué sirve:
     role = 'both'     → ambas
 
 Los bots gratuitos usan únicamente las cuentas con role 'free' o 'both'
-(ver `free_clients()`), y las consultas premium usan la de role 'premium'
-o 'both' (ver `premium_client()`). Así se puede añadir una tercera cuenta
-solo para lo gratis sin tocar la cuenta que ya hace lo premium.
+(ver `free_clients()`). Las consultas premium usan SIEMPRE una sola cuenta
+fija, `ivi_xc` (ver `premium_client()`): no rotan entre cuentas ni hacen
+respaldo en otra cuenta. Si esa cuenta no está disponible, la consulta
+premium falla en vez de usar una cuenta equivocada.
 
 SEGURIDAD
 ─────────
@@ -47,6 +48,11 @@ ROLE_FREE = "free"
 ROLE_PREMIUM = "premium"
 ROLE_BOTH = "both"
 VALID_ROLES = (ROLE_FREE, ROLE_PREMIUM, ROLE_BOTH)
+
+# Cuenta fija que atiende TODAS las consultas premium del bot @BitxData.
+# Se puede sobreescribir con PREMIUM_ACCOUNT_ID, pero nunca se usa otra cuenta
+# como respaldo si esta falla o está deshabilitada.
+PREMIUM_ACCOUNT_LABEL = os.getenv("PREMIUM_ACCOUNT_LABEL", "ivi_xc")
 
 # Cuánto se espera a que Telegram responda al probar una cuenta.
 TEST_TIMEOUT = 25
@@ -306,10 +312,52 @@ class AccountManager:
         """True si ya hay cuentas de PostgreSQL cargadas en memoria."""
         return bool(self._clients)
 
-    def premium_client(self) -> TelegramClient | None:
-        """Cuenta de las consultas de pago (la de menor prioridad)."""
+    def premium_account_id(self) -> int | None:
+        """ID de la única cuenta autorizada para el bot premium.
+
+        Prioridad de selección:
+        1. PREMIUM_ACCOUNT_ID (fijo por entorno), si está configurado.
+        2. La cuenta con etiqueta `ivi_xc` (u PREMIUM_ACCOUNT_LABEL).
+        3. Si no existe esa etiqueta, una sola cuenta premium/both estable
+           (menor prioridad e ID), siempre la misma.
+
+        No hay rotación ni segunda cuenta de respaldo.
+        """
+        fijo = (os.getenv("PREMIUM_ACCOUNT_ID") or "").strip()
+        if fijo:
+            try:
+                account_id = int(fijo)
+            except ValueError:
+                return None
+            meta = self._meta.get(account_id)
+            if not meta or not meta.get("enabled", True):
+                return None
+            if meta.get("role") not in (ROLE_PREMIUM, ROLE_BOTH):
+                return None
+            return account_id if account_id in self._clients else None
+
+        etiqueta = (PREMIUM_ACCOUNT_LABEL or "").strip().lower()
+        for account_id, meta in sorted(
+            self._meta.items(),
+            key=lambda item: (item[1].get("priority", 100), item[0]),
+        ):
+            if (meta.get("label") or "").strip().lower() != etiqueta:
+                continue
+            if not meta.get("enabled", True):
+                return None
+            if meta.get("role") not in (ROLE_PREMIUM, ROLE_BOTH):
+                return None
+            return account_id if account_id in self._clients else None
+
         ids = self._sorted_ids((ROLE_PREMIUM, ROLE_BOTH))
-        return self._clients[ids[0]] if ids else None
+        return ids[0] if ids else None
+
+    def premium_client(self) -> TelegramClient | None:
+        """Cliente de la cuenta fija de consultas de pago (sin respaldo)."""
+        account_id = self.premium_account_id()
+        if account_id is None:
+            return None
+        return self._clients.get(account_id)
 
     def label_of(self, client: TelegramClient | None) -> str | None:
         """Nombre de la cuenta a la que pertenece un cliente (para logs)."""
