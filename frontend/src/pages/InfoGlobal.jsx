@@ -31,7 +31,13 @@ export default function InfoGlobal() {
     const [showInputModal, setShowInputModal] = useState(false);
     const [dni, setDni] = useState('');
     const [result, setResult] = useState(null);
-    const [alertMessage, setAlertMessage] = useState(null);
+    const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: null, message: null, errorCode: null, field: null, retryable: false });
+    const mostrarAlerta = (type, title, message, meta = {}) => setAlert({
+        isOpen: true, type, title, message,
+        errorCode: meta.errorCode || null,
+        field: meta.field || null,
+        retryable: Boolean(meta.retryable),
+    });
     const [helpModal, setHelpModal] = useState({ isOpen: false, title: '', description: '', details: [] });
 
     const [hasDownloaded, setHasDownloaded] = useState(false);
@@ -77,12 +83,12 @@ export default function InfoGlobal() {
 
     const handleGenerate = useCallback(async (targetDni = dni) => {
         if (!targetDni || targetDni.length !== 8) {
-            setAlertMessage(ERRORES_CONSULTA.dniIncompleto);
+            mostrarAlerta('warning', 'DNI incompleto', ERRORES_CONSULTA.dniIncompleto, { errorCode: 'INVALID_INPUT', field: 'dni' });
             return;
         }
 
         if (!user) {
-            setAlertMessage(ERRORES_CONSULTA.requiereSesion);
+            mostrarAlerta('warning', 'Necesitas una cuenta', ERRORES_CONSULTA.requiereSesion);
             setShowInputModal(false);
             openLoginModal();
             return;
@@ -91,7 +97,7 @@ export default function InfoGlobal() {
         setShowInputModal(false);
         setLoading(true);
     showLoading(null, 'metadata');
-        setAlertMessage(null);
+        setAlert((prev) => ({ ...prev, isOpen: false }));
 
         try {
             const response = await queryFetch(getApiUrl('/api/metadata'), {
@@ -106,15 +112,11 @@ export default function InfoGlobal() {
             const data = await response.json();
 
             if (!response.ok) {
-                if (response.status === 402) {
-                    setAlertMessage(data.detail?.message || 'Créditos insuficientes para realizar esta consulta.');
-                } else if (response.status === 404) {
-                    setAlertMessage(ERRORES_CONSULTA.dniSinDatosOtro);
-                } else if (response.status === 429) {
-                    setAlertMessage(ERRORES_CONSULTA.demasiadasConsultas);
-                } else {
-                    setAlertMessage(data.detail || 'Error al buscar información.');
-                }
+                const fallo = mensajeDeError(
+                    { status: response.status, detail: data.detail, error_code: data.error_code, field: data.field },
+                    'dni', targetDni,
+                );
+                mostrarAlerta(fallo.type, fallo.title, fallo.message, fallo);
                 return;
             }
 
@@ -122,7 +124,8 @@ export default function InfoGlobal() {
             setHasDownloaded(false);
             setView('result');
         } catch (e) {
-            setAlertMessage(e?.name === 'TimeoutError' || e?.name === 'AbortError' ? mensajeDeError(e, 'dni').message : 'Error de conexión con el servidor.');
+            const fallo = mensajeDeError(e, 'dni', targetDni);
+            mostrarAlerta(fallo.type, fallo.title, fallo.message, fallo);
         } finally {
             setLoading(false);
     hideLoading();
@@ -172,7 +175,7 @@ export default function InfoGlobal() {
             setHasDownloaded(true);
         } catch (error) {
             console.error('Error downloading PDF:', error);
-            setAlertMessage(ERRORES_CONSULTA.archivoNoDisponible);
+            mostrarAlerta('error', 'Descarga fallida', ERRORES_CONSULTA.archivoNoDisponible);
         }
     };
 
@@ -445,7 +448,16 @@ export default function InfoGlobal() {
                 onExit={confirmExit}
             />
 
-            <AlertModal isOpen={!!alertMessage} message={alertMessage} onClose={() => setAlertMessage(null)} />
+            <AlertModal
+                isOpen={alert.isOpen}
+                type={alert.type}
+                title={alert.title}
+                message={alert.message}
+                errorCode={alert.errorCode}
+                field={alert.field}
+                retryable={alert.retryable}
+                onClose={() => setAlert((prev) => ({ ...prev, isOpen: false }))}
+            />
         </div>
     );
 }

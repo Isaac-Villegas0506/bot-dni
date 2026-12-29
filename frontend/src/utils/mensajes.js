@@ -26,16 +26,17 @@ export const CODIGOS_ERROR = {
 /** Errores de red y tiempo de espera (los más comunes). */
 export const ERRORES_RED = {
     timeout:
-        'La consulta está tardando más de lo normal. ' +
-        'El proveedor de datos puede estar saturado. Vuelve a intentarlo en un momento.',
+        'La consulta tardó más de lo permitido y se canceló. ' +
+        'El proveedor de datos puede estar saturado. Vuelve a intentarlo en unos segundos; ' +
+        'si el servidor alcanzó a responder, el resultado se recupera sin cobrar dos veces.',
     sinConexion:
         'No pudimos conectar con el servidor. ' +
         'Revisa tu conexión a internet y vuelve a intentarlo.',
-    cancelado: 'Cancelaste la consulta.',
-     generico:
-    'La consulta no llegó a completarse. ' +
-    'Revisa tu conexión y vuelve a intentarlo; si el servidor alcanzó a responder, ' +
-    'el resultado se recuperará sin cobrar dos veces.',
+    cancelado: 'Cancelaste la consulta. Si no querías cancelarla, vuelve a intentarlo.',
+    generico:
+        'La consulta no llegó a completarse por un problema de conexión. ' +
+        'Revisa tu conexión y vuelve a intentarlo; si el servidor alcanzó a responder, ' +
+        'el resultado se recuperará sin cobrar dos veces.',
 };
 
 /** Errores por tipo de consulta. */
@@ -46,7 +47,7 @@ export const ERRORES_CONSULTA = {
 
     dniIncompleto:
         'El DNI debe tener exactamente 8 números. ' +
-        'Escríbelo de nuevo sin espacios ni guiones.',
+        'Escríbelo de nuevo sin espacios ni guiones. Ejemplo: 12345678.',
 
     nombreSinDatos:
         'No encontramos a nadie con ese nombre. ' +
@@ -54,14 +55,16 @@ export const ERRORES_CONSULTA = {
         'o revisa si está bien escrito.',
 
     nombreInvalido:
-        'Ese texto no parece un nombre. ' +
-        'Escribe el nombre completo con letras, por ejemplo: JUAN PEREZ GARCIA.',
+        'El nombre escrito no es válido. ' +
+        'Escribe solo nombres y apellidos reales, con letras y espacios, sin frases ni signos. ' +
+        'Ejemplo: JUAN PEREZ GARCIA.',
 
     nombreVacio:
-        'Escribe al menos un nombre para poder buscar.',
+        'No escribiste ningún nombre. ' +
+        'Escribe al menos un nombre para poder buscar. Ejemplo: JUAN PEREZ.',
 
     captchaVencido:
-        'La verificación de seguridad caducó mientras escribías. ' +
+        'La verificación de seguridad caducó o no se completó mientras escribías. ' +
         'Vuelve a intentarlo y complétala de nuevo.',
 
     sinCreditos: (tienes = 0, necesitas = 1) =>
@@ -73,27 +76,49 @@ export const ERRORES_CONSULTA = {
         'Hiciste varias consultas muy seguidas. ' +
         'Espera unos segundos y vuelve a intentarlo.',
 
+    esperaProveedor: (segundos) =>
+        `El proveedor de datos pidió esperar ${segundos} segundo${segundos === 1 ? '' : 's'} ` +
+        'antes de otra consulta. ' +
+        'No es un error de tus datos; espera ese tiempo y vuelve a intentarlo.',
+
+    servicioOcupado:
+        'El servicio está ocupado porque los proveedores están atendiendo otras consultas. ' +
+        'No es un error de tus datos; espera unos segundos y vuelve a intentarlo.',
+
+    opcionDesactivada:
+        'Esta opción está desactivada por el momento. ' +
+        'Elige otra opción disponible o vuelve a intentarlo más tarde.',
+
+    servicioNoDisponible:
+        'No hay un proveedor disponible para esta consulta en este momento. ' +
+        'No es un error de tus datos; vuelve a intentarlo en unos segundos.',
+
+    errorInterno:
+        'El servidor tuvo un problema interno al procesar la consulta. ' +
+        'No es un error de tus datos; vuelve a intentarlo en unos segundos.',
+
     servicioPausado:
         'Esta función está desactivada por el momento. ' +
         'Estamos trabajando en ello; prueba más tarde.',
 
     mantenimiento:
         'El servicio está en mantenimiento. ' +
-        'Volverá a estar disponible en unos minutos.',
+        'No es un error de tus datos; volverá a estar disponible en unos minutos.',
 
     requiereSesion:
         'Necesitas iniciar sesión para usar esta función. ' +
         'Entra con tu cuenta de Google y vuelve a intentarlo.',
 
     documentoBloqueado:
-        'Has sido baneado: esta consulta no está permitida porque el documento o nombre está bloqueado en el sistema.',
+        'Has sido baneado: esta consulta no está permitida porque el documento o nombre está bloqueado en el sistema. ' +
+        'Si crees que fue un error, puedes apelar por WhatsApp.',
 
     sinPermisos:
         'Tu cuenta no tiene acceso a esta función. ' +
-        'Si crees que es un error, escríbenos.',
+        'Si crees que es un error, escríbenos por WhatsApp.',
 
     archivoNoDisponible:
-        'No pudimos preparar el archivo. ' +
+        'No pudimos preparar el archivo solicitado. ' +
         'Vuelve a generar la consulta e inténtalo otra vez.',
 
     archivoVacio:
@@ -103,11 +128,11 @@ export const ERRORES_CONSULTA = {
     // ── Otros apartados ────────────────────────────────────────────────────
     telefonoSinDatos: (num) =>
         `No encontramos información para el número ${num}. ` +
-        'Revisa que tenga 9 dígitos y que sea un celular peruano.',
+        'Revisa que tenga 9 dígitos y que sea un celular peruano (empieza por 9).',
 
     telefonoInvalido:
         'El número debe tener 9 dígitos y empezar por 9. ' +
-        'Escríbelo de nuevo sin espacios ni guiones.',
+        'Escríbelo de nuevo sin espacios ni guiones. Ejemplo: 987654321.',
 
     placaSinDatos: (placa) =>
         `No encontramos información para la placa ${placa}. ` +
@@ -123,7 +148,7 @@ export const ERRORES_CONSULTA = {
 
     rucInvalido:
         'El RUC debe tener 11 dígitos. ' +
-        'Escríbelo de nuevo sin espacios ni guiones.',
+        'Escríbelo de nuevo sin espacios ni guiones. Ejemplo: 20467534026.',
 
     imagenInvalida:
         'Ese archivo no es una imagen válida. ' +
@@ -173,8 +198,119 @@ export const ERRORES_CUENTA = {
         'Revisa que la dirección esté bien escrita e inténtalo otra vez.',
 
     cuentaBaneada:
-        'Has sido baneado: tu cuenta está suspendida.',
+        'Has sido baneado: tu cuenta está suspendida. ' +
+        'Si crees que fue un error, puedes apelar por WhatsApp.',
 };
+
+const CODIGOS_POR_PREFIJO =
+    Object.keys(CODIGOS_ERROR).sort((a, b) => b.length - a.length);
+
+function limpiarTexto(msg) {
+    if (typeof msg !== 'string') return '';
+    return msg
+        .replace(/^[A-Z_]+:\s*/, '')
+        .replace(/❰[^❱]*❱/g, '')
+        .replace(/\\u274c|\\u2705/gi, '')
+        .replace(/[*`➮➾➟➡➣➤]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+/** Extrae texto legible y datos de cualquier formato de `detail`. */
+function extraerDetalle(detail) {
+    if (detail == null) return { texto: '', datos: {} };
+    if (typeof detail === 'string') return { texto: detail.trim(), datos: {} };
+    if (Array.isArray(detail)) {
+        const partes = detail.map((item) => {
+            if (typeof item === 'string') return item;
+            if (!item || typeof item !== 'object') return '';
+            const loc = Array.isArray(item.loc) ? item.loc : [];
+            const campo = loc.length ? String(loc[loc.length - 1]) : '';
+            const msg = item.msg || item.message || '';
+            if (!msg) return '';
+            return campo && !/^(body|query|path|header)$/i.test(campo)
+                ? `El campo ${campo} tiene un formato incorrecto.`
+                : String(msg);
+        }).filter(Boolean);
+        return { texto: partes.join(' '), datos: {} };
+    }
+    if (typeof detail === 'object') {
+        const texto = String(detail.message || detail.detail || detail.error || '').trim();
+        return { texto, datos: detail };
+    }
+    return { texto: '', datos: {} };
+}
+
+function esLegible(texto) {
+    if (!texto) return false;
+    if (texto.length < 4 || texto.length > 240) return false;
+    if (/[*`➮➾➟➡➣➤]|tg:\/\//.test(texto)) return false;
+    if (texto === texto.toUpperCase()) return false;
+    return true;
+}
+
+function segundosEspera(texto) {
+    const m = String(texto || '').match(
+        /(?:espera|espere)[^\d]{0,15}(\d+(?:[.,]\d+)?)\s*(?:s\b|seg|segundos)?|(\d+(?:[.,]\d+)?)\s*(?:s\b|seg|segundos)\b/i,
+    );
+    if (!m) return null;
+    const n = Number(String(m[1] || m[2]).replace(',', '.'));
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return Math.max(1, Math.ceil(n));
+}
+
+function mensajeDatoInvalido(contexto, limpio, legible, detalleDatos = {}) {
+    const low = `${limpio} ${String(detalleDatos.code || '')}`.toLowerCase();
+    if (/captcha|turnstile|verificaci[oó]n/i.test(low)) {
+        return {
+            type: 'warning', errorCode: CODIGOS_ERROR.INVALID_INPUT, retryable: false,
+            title: 'Verificación de seguridad',
+            message: ERRORES_CONSULTA.captchaVencido,
+        };
+    }
+    if (contexto === 'name') {
+        if (/formato|inv[aá]lido|no es v[aá]lido|no acept[oó]|solo letras|letras y espacios/i.test(limpio)) {
+            return {
+                type: 'warning', errorCode: CODIGOS_ERROR.INVALID_INPUT, retryable: false,
+                title: 'Revisa el nombre',
+                message: legible ? limpio : ERRORES_CONSULTA.nombreInvalido,
+            };
+        }
+    }
+    if (contexto === 'telefono' && /n[uú]mero|celular|tel[eé]fono/i.test(limpio)) {
+        return {
+            type: 'warning', errorCode: CODIGOS_ERROR.INVALID_INPUT, retryable: false,
+            title: 'Revisa el número',
+            message: ERRORES_CONSULTA.telefonoInvalido,
+        };
+    }
+    if (contexto === 'placa' && /placa/i.test(limpio)) {
+        return {
+            type: 'warning', errorCode: CODIGOS_ERROR.INVALID_INPUT, retryable: false,
+            title: 'Revisa la placa',
+            message: ERRORES_CONSULTA.placaInvalida,
+        };
+    }
+    if (contexto !== 'name' && /dni/i.test(limpio)) {
+        return {
+            type: 'warning', errorCode: CODIGOS_ERROR.INVALID_INPUT, retryable: false,
+            title: 'Revisa el DNI',
+            message: ERRORES_CONSULTA.dniIncompleto,
+        };
+    }
+    const porContexto =
+        contexto === 'name' ? ERRORES_CONSULTA.nombreInvalido
+            : contexto === 'telefono' ? ERRORES_CONSULTA.telefonoInvalido
+                : contexto === 'placa' ? ERRORES_CONSULTA.placaInvalida
+                    : contexto === 'dni' ? ERRORES_CONSULTA.dniIncompleto
+                        : 'Los datos enviados tienen un formato incorrecto. Revisa lo que escribiste y vuelve a intentarlo.';
+    const mensaje = legible && limpio.length >= 18 ? limpio : porContexto;
+    return {
+        type: 'warning', errorCode: CODIGOS_ERROR.INVALID_INPUT, retryable: false,
+        title: 'Revisa los datos',
+        message: mensaje,
+    };
+}
 
 /**
  * Convierte un error de fetch/excepción en un mensaje para el usuario.
@@ -194,38 +330,70 @@ export function mensajeDeExcepcion(e) {
 /**
  * Resuelve cualquier error de una consulta a { type, title, message }.
  *
- * Es el punto único que deben usar los componentes de consulta: acepta tanto
- * una excepción de red como la respuesta de un endpoint con error, así que
- * sustituye al uso directo de `getQueryErrorMessage(error)` + `type: 'error'`
- * (que mostraba "Error en la consulta" para todo y dejaba el mensaje vacío
- * cuando el error venía del backend).
- *
- * @param {Error|{status:number, detail?:string}} error
- * @param {'dni'|'name'|'telefono'|'placa'|'generico'} contexto
- * @param {string} [valor] DNI, teléfono o placa consultada (para personalizar).
+ * Acepta una excepción de red, un error de `queryFetch` o una respuesta de
+ * endpoint con error ({status, detail, error_code, field}).
  */
 export function mensajeDeError(error, contexto = 'generico', valor = '') {
+    if (!error) {
+        return {
+            type: 'error',
+            title: 'No se pudo completar la consulta',
+            message: ERRORES_RED.generico,
+            errorCode: null, field: null, retryable: true,
+        };
+    }
+
+    // Consulta que sigue procesándose o falló al recuperar su resultado.
+    if (error.name === 'QueryPendingError') {
+        return {
+            type: 'warning',
+            title: 'La consulta sigue en proceso',
+            message: error.message || 'La consulta sigue procesándose en el servidor. Al volver a la página se recuperará sin cobrar dos veces.',
+            errorCode: null, field: null, retryable: false,
+        };
+    }
+    if (error.name === 'QueryFailedError') {
+        return {
+            type: 'warning',
+            title: 'No se pudo recuperar la consulta',
+            message: error.message || 'La consulta anterior no se pudo completar. Inicia una nueva.',
+            errorCode: null, field: null, retryable: true,
+        };
+    }
+
     // Respuesta HTTP ya inspeccionada por el componente (soporta error_code)
     if (error && (typeof error.status === 'number' || error.error_code || error.errorCode)) {
-        return mensajeDeRespuesta(
+        const res = mensajeDeRespuesta(
             typeof error.status === 'number' ? error.status : 0,
-            error.detail || error.message,
+            error.detail ?? error.message,
             contexto,
             valor,
             error.error_code || error.errorCode || null,
         );
+        return { ...res, field: error.field || res.field || null };
     }
-    // Excepción con código estandarizado (p. ej. BotResponseError o fetch
-    // envuelto por el componente).
+    // Excepción con código estandarizado
     if (error && error.code && CODIGOS_ERROR[error.code]) {
-        return mensajeDeRespuesta(
+        const res = mensajeDeRespuesta(
             typeof error.status === 'number' ? error.status : 0,
             error.detail || error.message,
             contexto,
             valor,
             error.code,
         );
+        return { ...res, field: error.field || res.field || null };
     }
+    if (error instanceof TypeError || error.name === 'TimeoutError' || error.name === 'AbortError') {
+        return {
+            type: 'error',
+            title: error.name === 'TimeoutError' ? 'La consulta tardó demasiado' : 'Problema de conexión',
+            message: mensajeDeExcepcion(error),
+            errorCode: error.name === 'TimeoutError' ? CODIGOS_ERROR.SERVER_TIMEOUT : CODIGOS_ERROR.SERVER_ERROR,
+            field: null,
+            retryable: true,
+        };
+    }
+
     // Excepción lanzada con un mensaje ya redactado por el backend
     const detalle = typeof error?.message === 'string' ? error.message : '';
     if (detalle) {
@@ -235,35 +403,20 @@ export function mensajeDeError(error, contexto = 'generico', valor = '') {
             contexto,
             valor,
         );
-        const { type, title } = resultado;
-        // Si el mensaje del backend es legible se respeta; si no, catálogo.
-        const legible =
-            detalle.length > 12 &&
-            detalle.length < 180 &&
-            !/[*`➮➾➟➡]|tg:\/\//.test(detalle) &&
-            detalle !== detalle.toUpperCase();
-        return {
-            type,
-            title,
-            message: legible ? detalle : mensajeDeExcepcion(error),
-            errorCode: resultado?.errorCode || null,
-            retryable: Boolean(resultado?.retryable),
-        };
+        return { ...resultado, field: error.field || null };
     }
     return {
         type: 'error',
         title: 'No se pudo completar la consulta',
-        message: mensajeDeExcepcion(error),
+        message: ERRORES_RED.generico,
         errorCode: null,
-        retryable: false,
+        field: null,
+        retryable: true,
     };
 }
 
 /**
  * Elige el texto de "sin resultados" según lo que se consultó.
- *
- * Cada apartado busca cosas distintas (DNI, nombre, teléfono, placa), así que
- * decir siempre "para ese DNI" confundía en búsquedas de teléfono o vehículos.
  */
 function SIN_DATOS_POR_CONTEXTO(contexto, valor) {
     const v = valor || '';
@@ -281,140 +434,180 @@ function SIN_DATOS_POR_CONTEXTO(contexto, valor) {
     }
 }
 
+function mensajeBotsNoDisponible(limpio, low, legible) {
+    if (/mantenimiento/i.test(low)) {
+        return {
+            type: 'warning', errorCode: CODIGOS_ERROR.BOT_UNAVAILABLE, retryable: true,
+            title: 'Servicio en mantenimiento',
+            message: ERRORES_CONSULTA.mantenimiento,
+        };
+    }
+    if (/deshabilitad|desactivad|no está disponible en este momento|no esta disponible en este momento/i.test(low)) {
+        return {
+            type: 'warning', errorCode: CODIGOS_ERROR.BOT_UNAVAILABLE, retryable: true,
+            title: 'Opción no disponible',
+            message: ERRORES_CONSULTA.opcionDesactivada,
+        };
+    }
+    if (/ocupad|espera|satura|anti.?spam|en pausa/i.test(low)) {
+        const seg = segundosEspera(limpio);
+        return {
+            type: 'warning', errorCode: CODIGOS_ERROR.BOT_UNAVAILABLE, retryable: true,
+            title: 'Servicio ocupado temporalmente',
+            message: seg
+                ? ERRORES_CONSULTA.esperaProveedor(seg)
+                : ERRORES_CONSULTA.servicioOcupado,
+        };
+    }
+    return {
+        type: 'warning', errorCode: CODIGOS_ERROR.BOT_UNAVAILABLE, retryable: true,
+        title: 'Servicio no disponible temporalmente',
+        message: legible && limpio.length >= 18 ? limpio : ERRORES_CONSULTA.servicioNoDisponible,
+    };
+}
+
 /**
  * Traduce un status HTTP + detalle del backend al mensaje del catálogo.
- *
- * @param {number} status       Código HTTP de la respuesta.
- * @param {string} detail       `detail` del backend (puede venir sucio).
- * @param {'dni'|'name'} contexto Tipo de búsqueda.
- * @param {string} [valor]      El DNI consultado, para personalizar el mensaje.
- *
- * Devuelve { type, title, message } listo para AlertModal. El `detail` del
- * backend solo se usa si ya viene redactado para el usuario: descartamos los
- * volcados del proveedor (markdown, emojis) y los mensajes en mayúsculas del
- * bot como "POR FAVOR ESPERA".
  */
 export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '', errorCode = null) {
-    const limpio = typeof detail === 'string' ? detail.trim() : '';
-    // Un volcado del bot trae markdown, emojis o enlaces; no se muestra.
-    // Tampoco los avisos en mayúsculas del proveedor ("POR FAVOR ESPERA").
-    const esLegible =
-        limpio.length > 12 &&
-        limpio.length < 180 &&
-        !/[*`➮➾➟➡]|tg:\/\//.test(limpio) &&
-        limpio !== limpio.toUpperCase();
+    const { texto: rawDetalle, datos: detailData } = extraerDetalle(detail);
+    const limpio = limpiarTexto(rawDetalle);
+    const legible = esLegible(limpio);
+    const low = `${limpio} ${String(detailData.code || '')}`.toLowerCase();
 
-    // Clasificación explícita por código del backend (fuente de verdad).
-    if (errorCode) {
-        const porCodigo = {
-            [CODIGOS_ERROR.INVALID_INPUT]: {
-                type: 'warning', errorCode, retryable: false,
-                title: /captcha|turnstile|verificaci/i.test(limpio)
-                    ? 'Verificación de seguridad'
-                    : 'Formato de datos incorrecto',
-                message: /captcha|turnstile|verificaci/i.test(limpio)
-                    ? ERRORES_CONSULTA.captchaVencido
-                    : (limpio || '').length > 0
-                        ? limpio
-                        : (contexto === 'name'
-                            ? ERRORES_CONSULTA.nombreInvalido
-                            : contexto === 'telefono'
-                                ? ERRORES_CONSULTA.telefonoInvalido
-                                : contexto === 'placa'
-                                    ? ERRORES_CONSULTA.placaInvalida
-                                    : ERRORES_CONSULTA.dniIncompleto),
-            },
-            [CODIGOS_ERROR.NO_DATA_FOUND]: {
-                type: 'warning', errorCode, retryable: false,
+    const codeBackend = errorCode ||
+        (detailData.code && CODIGOS_ERROR[String(detailData.code).toUpperCase()]
+            ? String(detailData.code).toUpperCase()
+            : null);
+
+    // 0. Límite de espera del proveedor (429 / "POR FAVOR ESPERA 42 SEGUNDOS")
+    if (status === 429 || /por favor espera|demasiadas (solicitudes|consultas)|rate.?limit/i.test(limpio)) {
+        const seg = segundosEspera(limpio);
+        return {
+            type: 'warning', errorCode: null, retryable: true,
+            title: 'Espera un momento',
+            message: seg
+                ? ERRORES_CONSULTA.esperaProveedor(seg)
+                : ERRORES_CONSULTA.demasiadasConsultas,
+        };
+    }
+
+    // 1. Captcha / verificación de seguridad
+    if (/captcha|turnstile|verificaci[oó]n de seguridad/i.test(limpio)) {
+        return {
+            type: 'warning', errorCode: CODIGOS_ERROR.INVALID_INPUT, retryable: false,
+            title: 'Verificación de seguridad',
+            message: ERRORES_CONSULTA.captchaVencido,
+        };
+    }
+
+    // 2. Créditos insuficientes (402 o detail {code: INSUFFICIENT_CREDITS})
+    if (status === 402 || /insufficient_credits/i.test(low) || /cr[eé]ditos? insuficiente/i.test(limpio)) {
+        const req = Number(detailData.required);
+        const avail = detailData.available;
+        const mensaje = (Number.isFinite(req) && req > 0)
+            ? ERRORES_CONSULTA.sinCreditos(avail ?? 0, req)
+            : (legible && /cr[eé]dito/i.test(limpio) ? limpio : ERRORES_CONSULTA.sinCreditos());
+        return {
+            type: 'insufficient_credits', errorCode: null, retryable: false,
+            title: 'Saldo insuficiente',
+            message: mensaje,
+        };
+    }
+
+    // 3. Baneo / bloqueo de IP o cuenta
+    if (status === 403 && /banead|bloquead|suspendid|no est[aá] permitida/i.test(low)) {
+        return {
+            type: 'warning', errorCode: null, retryable: false,
+            title: 'Has sido baneado',
+            message: legible ? limpio : ERRORES_CONSULTA.documentoBloqueado,
+        };
+    }
+
+    // 4. Clasificación explícita por código del backend
+    if (codeBackend) {
+        if (codeBackend === CODIGOS_ERROR.INVALID_INPUT) {
+            return mensajeDatoInvalido(contexto, limpio, legible, detailData);
+        }
+        if (codeBackend === CODIGOS_ERROR.NO_DATA_FOUND) {
+            return {
+                type: 'warning', errorCode: codeBackend, retryable: false,
                 title: 'No se encontraron datos',
                 message: SIN_DATOS_POR_CONTEXTO(contexto, valor),
-            },
-            [CODIGOS_ERROR.NO_RESULTS]: {
-                type: 'info', errorCode, retryable: false,
+            };
+        }
+        if (codeBackend === CODIGOS_ERROR.NO_RESULTS) {
+            return {
+                type: 'info', errorCode: codeBackend, retryable: false,
                 title: 'Consulta sin resultados',
-                message: 'La consulta se procesó correctamente, pero no se obtuvieron coincidencias. Prueba verificando los datos o utilizando otros criterios.',
-            },
-            [CODIGOS_ERROR.SERVER_TIMEOUT]: {
-                type: 'error', errorCode, retryable: true,
-                title: 'El servidor no respondió a tiempo',
+                message: 'La consulta se procesó correctamente, pero no se encontraron coincidencias. Revisa que los datos estén bien escritos o prueba con otros criterios.',
+            };
+        }
+        if (codeBackend === CODIGOS_ERROR.SERVER_TIMEOUT) {
+            return {
+                type: 'error', errorCode: codeBackend, retryable: true,
+                title: 'La consulta tardó demasiado',
                 message: ERRORES_RED.timeout,
-            },
-            [CODIGOS_ERROR.BOT_NO_RESPONSE]: {
-                type: 'error', errorCode, retryable: true,
-                title: 'El proveedor no devolvió respuesta',
-                message: 'El proveedor recibió la consulta, pero no respondió dentro del tiempo esperado. El sistema cambia automáticamente a otro proveedor disponible; vuelve a intentarlo en unos segundos.',
-            },
-            [CODIGOS_ERROR.BOT_UNAVAILABLE]: {
-                type: 'warning', errorCode, retryable: true,
-                title: 'Proveedor temporalmente no disponible',
-                message: 'El servicio de consulta está temporalmente pausado o en enfriamiento. Espera un momento y vuelve a intentarlo.',
-            },
-            [CODIGOS_ERROR.PROVIDER_ERROR]: {
-                type: 'error', errorCode, retryable: true,
+            };
+        }
+        if (codeBackend === CODIGOS_ERROR.BOT_NO_RESPONSE) {
+            return {
+                type: 'error', errorCode: codeBackend, retryable: true,
+                title: 'El proveedor no respondió',
+                message: 'El proveedor recibió la consulta, pero no respondió dentro del tiempo esperado. ' +
+                    'No es un error de tus datos; el sistema cambia de proveedor automáticamente. Vuelve a intentarlo en unos segundos.',
+            };
+        }
+        if (codeBackend === CODIGOS_ERROR.BOT_UNAVAILABLE) {
+            return mensajeBotsNoDisponible(limpio, low, legible);
+        }
+        if (codeBackend === CODIGOS_ERROR.PROVIDER_ERROR) {
+            return {
+                type: 'error', errorCode: codeBackend, retryable: true,
                 title: 'Error temporal del proveedor',
-                message: 'El proveedor externo devolvió un error técnico al procesar la consulta. No es un problema de tus datos; vuelve a intentarlo en unos segundos.',
-            },
-            [CODIGOS_ERROR.SERVER_ERROR]: {
-                type: 'error', errorCode, retryable: true,
-                title: 'El servidor no responde',
-                message: ERRORES_RED.generico,
-            },
-            [CODIGOS_ERROR.UNKNOWN_ERROR]: {
-                type: 'error', errorCode, retryable: true,
+                message: 'El proveedor externo devolvió un error al procesar la consulta. ' +
+                    'No es un problema de tus datos; vuelve a intentarlo en unos segundos.',
+            };
+        }
+        if (codeBackend === CODIGOS_ERROR.SERVER_ERROR) {
+            return {
+                type: 'error', errorCode: codeBackend, retryable: true,
+                title: 'Error interno del servidor',
+                message: ERRORES_CONSULTA.errorInterno,
+            };
+        }
+        if (codeBackend === CODIGOS_ERROR.UNKNOWN_ERROR) {
+            return {
+                type: 'error', errorCode: codeBackend, retryable: true,
                 title: 'No se pudo completar la consulta',
-                message: 'Ocurrió un problema inesperado al interpretar la respuesta. El evento fue registrado; vuelve a intentarlo en un momento.',
-            },
-        };
-        if (porCodigo[errorCode]) return porCodigo[errorCode];
+                message: 'El proveedor devolvió una respuesta que no se pudo interpretar. ' +
+                    'No es un error de tus datos; vuelve a intentarlo en unos segundos.',
+            };
+        }
     }
 
     switch (status) {
         case 400:
-            return {
-                type: 'warning',
-                errorCode: CODIGOS_ERROR.INVALID_INPUT,
-                retryable: false,
-                title: 'Revisa los datos',
-                message: esLegible
-                    ? limpio
-                    : contexto === 'name'
-                        ? ERRORES_CONSULTA.nombreInvalido
-                        : ERRORES_CONSULTA.dniIncompleto,
-            };
+        case 422:
+            return mensajeDatoInvalido(contexto, limpio, legible, detailData);
         case 401:
             return {
-                type: 'warning',
+                type: 'warning', errorCode: null, retryable: false,
                 title: 'Inicia sesión',
                 message: ERRORES_CONSULTA.requiereSesion,
             };
-        case 402:
         case 403: {
-            // 403 se usa tanto para captcha como para créditos y permisos.
-            if (/captcha|turnstile|verificaci/i.test(limpio)) {
+            if (/boleto|permiso|no tienes acceso|no autorizado|admin/i.test(limpio)) {
                 return {
-                    type: 'warning',
-                    title: 'Verificación caducada',
-                    message: ERRORES_CONSULTA.captchaVencido,
-                };
-            }
-            if (/bloquead|no est[aá] permitida/i.test(limpio)) {
-                return {
-                    type: 'warning',
-                    title: 'Has sido baneado',
-                    message: ERRORES_CONSULTA.documentoBloqueado,
-                };
-            }
-            if (status === 402 || /cr[eé]dito/i.test(limpio)) {
-                return {
-                    type: 'insufficient_credits',
-                    title: null,
-                    message: ERRORES_CONSULTA.sinCreditos(),
+                    type: 'warning', errorCode: null, retryable: false,
+                    title: 'Sin acceso',
+                    message: legible ? limpio : ERRORES_CONSULTA.sinPermisos,
                 };
             }
             return {
-                type: 'warning',
+                type: 'warning', errorCode: null, retryable: false,
                 title: 'Sin acceso',
-                message: esLegible ? limpio : ERRORES_CONSULTA.sinPermisos,
+                message: legible ? limpio : ERRORES_CONSULTA.sinPermisos,
             };
         }
         case 404:
@@ -425,36 +618,23 @@ export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '',
                 title: 'No se encontraron datos',
                 message: SIN_DATOS_POR_CONTEXTO(contexto, valor),
             };
-        case 429:
-            return {
-                type: 'warning',
-                title: 'Espera un momento',
-                message: ERRORES_CONSULTA.demasiadasConsultas,
-            };
         case 503:
-            return {
-                type: 'warning',
-                errorCode: CODIGOS_ERROR.BOT_UNAVAILABLE,
-                retryable: true,
-                title: 'Función pausada',
-                message: /mantenimiento/i.test(limpio)
-                    ? ERRORES_CONSULTA.mantenimiento
-                    : ERRORES_CONSULTA.servicioPausado,
-            };
+            return mensajeBotsNoDisponible(limpio, low, legible);
         case 502:
             return {
                 type: 'error',
                 errorCode: CODIGOS_ERROR.BOT_NO_RESPONSE,
                 retryable: true,
-                title: 'El proveedor no devolvió respuesta',
-                message: 'El proveedor recibió la consulta, pero no devolvió una respuesta válida. El sistema intenta con otro proveedor; vuelve a intentarlo en unos segundos.',
+                title: 'El proveedor no respondió',
+                message: 'El proveedor recibió la consulta, pero no devolvió una respuesta válida. ' +
+                    'No es un error de tus datos; vuelve a intentarlo en unos segundos.',
             };
         case 504:
             return {
                 type: 'error',
                 errorCode: CODIGOS_ERROR.SERVER_TIMEOUT,
                 retryable: true,
-                title: 'El servidor no respondió a tiempo',
+                title: 'La consulta tardó demasiado',
                 message: ERRORES_RED.timeout,
             };
         case 500:
@@ -462,14 +642,25 @@ export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '',
                 type: 'error',
                 errorCode: CODIGOS_ERROR.SERVER_ERROR,
                 retryable: true,
-                title: 'El servidor no responde',
-                message: ERRORES_RED.generico,
+                title: 'Error interno del servidor',
+                message: ERRORES_CONSULTA.errorInterno,
             };
         default:
+            if (legible && /cr[eé]dito/i.test(limpio)) {
+                return {
+                    type: 'insufficient_credits', errorCode: null, retryable: false,
+                    title: 'Saldo insuficiente',
+                    message: limpio,
+                };
+            }
             return {
                 type: 'error',
-                title: 'No se pudo completar la consulta',
-                message: ERRORES_RED.generico,
+                errorCode: status === 0 ? null : CODIGOS_ERROR.UNKNOWN_ERROR,
+                retryable: true,
+                title: status === 0 ? 'No se pudo completar la consulta' : 'Error al procesar la consulta',
+                message: status === 0 && legible
+                    ? limpio
+                    : (legible && status >= 400 && status < 500 ? limpio : ERRORES_CONSULTA.errorInterno),
             };
     }
 }

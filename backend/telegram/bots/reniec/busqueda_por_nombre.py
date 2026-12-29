@@ -157,7 +157,10 @@ async def _consultar_en(bot: str, active_client, query: str, static_base_dir: Pa
                 latency_ms=lat_ms, has_valid_data=False, final_result="invalid_input",
                 response_snippet=text,
             )
-            raise Exception("INVALID_INPUT: El formato del nombre es incorrecto. Usa solo letras y espacios.")
+            raise Exception(
+                "INVALID_INPUT: El proveedor no aceptó ese nombre. Escribe solo nombres "
+                "y apellidos reales, sin frases ni signos. Ejemplo: JUAN PEREZ GARCIA."
+            )
 
         if clasif.code == NO_DATA_FOUND:
             log_bot_event(

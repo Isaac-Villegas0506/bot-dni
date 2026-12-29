@@ -614,7 +614,8 @@ def internal_server_error(detail: str = (
             reintentar = getattr(exc, "reintentar_en", 60)
             return _http_error(
                 503,
-                "El servicio está temporalmente ocupado. Inténtalo nuevamente en unos momentos.",
+                "El servicio está ocupado porque los proveedores están atendiendo otras consultas. "
+                "No es un error de tus datos; vuelve a intentarlo en unos segundos.",
                 ERR_BOT_UNAVAILABLE,
                 headers={"Retry-After": str(reintentar)},
             )
@@ -3880,9 +3881,11 @@ async def get_verificador_operadora(request: Request, body: PhoneRequest, Author
         }
     except BotsNoDisponiblesError as e:
         logger.info("Verificador operadora sin combinación libre: %s", e)
-        raise HTTPException(
+        raise _http_error(
             503,
-            detail="El servicio está temporalmente ocupado. Inténtalo nuevamente en unos momentos.",
+            "El servicio está ocupado porque los proveedores están atendiendo otras consultas. "
+            "No es un error de tus datos; vuelve a intentarlo en unos segundos.",
+            ERR_BOT_UNAVAILABLE,
             headers={"Retry-After": str(e.reintentar_en)},
         )
     except SinResultadosError as e:
@@ -4225,9 +4228,11 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
         # técnico va al log; al usuario nunca le llegan nombres de bots.
         logger.info("DNI gratuito sin combinación libre: %s", e)
         set_execution_meta(error_code="bot_busy", error_message=str(e))
-        raise HTTPException(
+        raise _http_error(
             503,
-            detail="El servicio está temporalmente ocupado. Inténtalo nuevamente en unos momentos.",
+            "El servicio está ocupado porque los proveedores están atendiendo otras consultas. "
+            "No es un error de tus datos; vuelve a intentarlo en unos segundos.",
+            ERR_BOT_UNAVAILABLE,
             headers={"Retry-After": str(e.reintentar_en)},
         )
     except SinResultadosError as e:
@@ -4332,9 +4337,11 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
     except BotsNoDisponiblesError as e:
         logger.info("Búsqueda por nombre sin combinación libre: %s", e)
         set_execution_meta(error_code="bot_busy", error_message=str(e))
-        raise HTTPException(
+        raise _http_error(
             503,
-            detail="El servicio está temporalmente ocupado. Inténtalo nuevamente en unos momentos.",
+            "El servicio está ocupado porque los proveedores están atendiendo otras consultas. "
+            "No es un error de tus datos; vuelve a intentarlo en unos segundos.",
+            ERR_BOT_UNAVAILABLE,
             headers={"Retry-After": str(e.reintentar_en)},
         )
     except HTTPException:

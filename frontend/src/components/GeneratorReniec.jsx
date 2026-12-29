@@ -178,7 +178,7 @@ export default function GeneratorReniec() {
       } else if (selectedOption.id === 'arbol') {
         endpoint = '/api/reniec/arbol';
       } else {
-        setAlert({ isOpen: true, type: 'warning', title: 'No disponible', message: ERRORES_CONSULTA.servicioPausado });
+        setAlert({ isOpen: true, type: 'warning', title: 'Opción no disponible', message: ERRORES_CONSULTA.opcionDesactivada });
         hideLoading();
         return;
       }

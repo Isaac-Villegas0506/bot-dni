@@ -277,7 +277,16 @@ export default function Fiscalia() {
 
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.detail || 'Error al generar la búsqueda');
+        const fallo = mensajeDeError(
+          { status: res.status, detail: data.detail, error_code: data.error_code, field: data.field },
+          selectedOption.id === 'fiscalia_ruc' ? 'generico' : 'dni', finalTargetId,
+        );
+        setAlert({
+          isOpen: true, type: fallo.type, title: fallo.title, message: fallo.message,
+          errorCode: fallo.errorCode || null, field: fallo.field || null,
+          retryable: Boolean(fallo.retryable),
+        });
+        return;
       }
 
       setGeneratedData({

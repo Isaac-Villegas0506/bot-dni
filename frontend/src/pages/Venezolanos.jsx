@@ -93,7 +93,12 @@ export default function Venezolanos() {
         return () => clearTimeout(timer);
     }, [showExitModal, exitCountDown]);
 
-    const mostrarAlerta = (type, title, message) => setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
+    const mostrarAlerta = (type, title, message, meta = {}) => setAlert({
+        isOpen: true, type, title, message,
+        errorCode: meta.errorCode || null,
+        field: meta.field || null,
+        retryable: Boolean(meta.retryable),
+    });
 
     const abrirOpcion = (option) => {
         setSelectedOption(option);
@@ -152,7 +157,7 @@ export default function Venezolanos() {
             const data = await res.json();
             if (!res.ok) {
                 const error = mensajeDeError({ status: res.status, detail: data.detail, error_code: data.error_code, field: data.field }, 'dni');
-                mostrarAlerta(error.type, error.title, error.message);
+                mostrarAlerta(error.type, error.title, error.message, error);
                 return;
             }
             const archivos = data.file_paths || (data.file_path ? [data.file_path] : []);
@@ -165,7 +170,7 @@ export default function Venezolanos() {
             setExitCountDown(5);
         } catch (error) {
             const mensaje = mensajeDeError(error, 'dni');
-            mostrarAlerta(mensaje.type, mensaje.title, mensaje.message);
+            mostrarAlerta(mensaje.type, mensaje.title, mensaje.message, mensaje);
         } finally {
             enviandoRef.current = false;
             hideLoading();

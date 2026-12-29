@@ -107,15 +107,20 @@ export default function AlertModal({
 
     const config = TYPE_CONFIG[resolvedType] || TYPE_CONFIG.info;
     const defaultTitleByCode = {
-        INVALID_INPUT: 'Formato de datos incorrecto',
+        INVALID_INPUT: 'Revisa los datos',
         NO_DATA_FOUND: 'No se encontraron datos',
         NO_RESULTS: 'Consulta sin resultados',
-        SERVER_TIMEOUT: 'El servidor no respondió a tiempo',
-        BOT_NO_RESPONSE: 'El proveedor no devolvió respuesta',
-        BOT_UNAVAILABLE: 'Proveedor temporalmente no disponible',
+        SERVER_TIMEOUT: 'La consulta tardó demasiado',
+        BOT_NO_RESPONSE: 'El proveedor no respondió',
+        BOT_UNAVAILABLE: 'Servicio no disponible temporalmente',
         PROVIDER_ERROR: 'Error temporal del proveedor',
-        SERVER_ERROR: 'El servidor no responde',
+        SERVER_ERROR: 'Error interno del servidor',
         UNKNOWN_ERROR: 'No se pudo completar la consulta',
+    };
+    const FIELD_LABELS = {
+        dni: 'DNI', nombres: 'Nombres', nombre: 'Nombre', ap_paterno: 'Apellido paterno',
+        ap_materno: 'Apellido materno', phone: 'Número de celular', celular: 'Número de celular',
+        placa: 'Placa', ruc: 'RUC', image: 'Foto', fecha: 'Fecha', monto: 'Monto',
     };
     const displayTitle = title || defaultTitleByCode[errorCode] || (isBotNoData ? 'Sin resultados' : config.title);
     const isBanNotice = type !== 'success' && RE_AVISO_BANEO.test(`${displayTitle || ''} ${message || ''}`);
@@ -218,7 +223,7 @@ export default function AlertModal({
 
                 {field && isInvalidInputCode && (
                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/20 dark:text-amber-200">
-                        Campo con error: <strong>{field}</strong>
+                        Revisa este campo: <strong>{FIELD_LABELS[field] || field}</strong>
                     </p>
                 )}
 

@@ -4,8 +4,7 @@ import { useLoading } from '../context/LoadingContext';
 import { getApiUrl, queryFetch, QUERY_TIMEOUTS } from '../utils/api';
 import {
     ERRORES_CONSULTA,
-    ERRORES_RED,
-    mensajeDeExcepcion,
+    mensajeDeError,
     mensajeDeRespuesta,
 } from '../utils/mensajes';
 
@@ -184,20 +183,14 @@ export function useSearch({ notify, onQuotaBlocked } = {}) {
             setResult(data);
             if (token) refreshUser();
         } catch (e) {
-            if (e?.name === 'TimeoutError') {
-                avisar(ERRORES_RED.timeout, 'error', 'El servidor no respondió a tiempo', {
-                    errorCode: 'SERVER_TIMEOUT',
-                    retryable: true,
-                    onRetry: token ? () => searchDirectDni(dniVal, type) : null,
-                });
-            } else {
-                avisar(mensajeDeExcepcion(e), 'error', 'No se pudo completar la consulta', {
-                    errorCode: e instanceof TypeError ? 'SERVER_ERROR' : null,
-                    retryable: true,
-                    onRetry: token ? () => searchDirectDni(dniVal, type) : null,
-                });
-                if (e?.message?.includes('Regístrate')) openWelcomeModal();
-            }
+            const fallo = mensajeDeError(e, 'dni', dniVal);
+            avisar(fallo.message, fallo.type, fallo.title, {
+                errorCode: fallo.errorCode || (e instanceof TypeError ? 'SERVER_ERROR' : null),
+                field: fallo.field || null,
+                retryable: Boolean(fallo.retryable),
+                onRetry: token && fallo.retryable ? () => searchDirectDni(dniVal, type) : null,
+            });
+            if (e?.message?.includes('Regístrate')) openWelcomeModal();
         } finally {
             hideLoading();
             refreshFreeQuota();
@@ -283,19 +276,13 @@ export function useSearch({ notify, onQuotaBlocked } = {}) {
             setDownloadUrl(data.archivo_url || null);
             setTotalResults(data.total_count || lista.length);
         } catch (e) {
-            if (e?.name === 'TimeoutError') {
-                avisar(ERRORES_RED.timeout, 'error', 'El servidor no respondió a tiempo', {
-                    errorCode: 'SERVER_TIMEOUT',
-                    retryable: true,
-                    onRetry: token ? () => searchByName(n, apP, apM) : null,
-                });
-            } else {
-                avisar(mensajeDeExcepcion(e), 'error', 'No se pudo completar la búsqueda', {
-                    errorCode: e instanceof TypeError ? 'SERVER_ERROR' : null,
-                    retryable: true,
-                    onRetry: token ? () => searchByName(n, apP, apM) : null,
-                });
-            }
+            const fallo = mensajeDeError(e, 'name');
+            avisar(fallo.message, fallo.type, fallo.title, {
+                errorCode: fallo.errorCode || (e instanceof TypeError ? 'SERVER_ERROR' : null),
+                field: fallo.field || null,
+                retryable: Boolean(fallo.retryable),
+                onRetry: token && fallo.retryable ? () => searchByName(n, apP, apM) : null,
+            });
         } finally {
             hideLoading();
             refreshFreeQuota();

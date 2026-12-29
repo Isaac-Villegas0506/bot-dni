@@ -313,6 +313,11 @@ class BotPool:
         especificos = [b for b in self.orden if self.type_of(b) == k]
         if especificos:
             return especificos
+        if k in ("nombre", "operadora"):
+            # Los bots marcados como 'dni' también atienden /nmdb y /op: si no
+            # se incluyen, al forzar los bots a 'dni' esas consultas se quedan
+            # sin candidatos y responden 503 tras cada despliegue.
+            return [b for b in self.orden if self.type_of(b) in ("todas", "dni")]
         return [b for b in self.orden if self.type_of(b) == "todas"]
 
     def add_bot(self, bot_name: str, bot_type: str = "todas", account_ids=None) -> bool:

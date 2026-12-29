@@ -161,7 +161,11 @@ export default function Facial() {
             return;
         }
         if (!selectedFile) {
-            toast.error(ERRORES_CONSULTA.imagenFaltante);
+            setAlert({
+                isOpen: true, type: 'warning', title: 'Falta la foto',
+                message: ERRORES_CONSULTA.imagenFaltante,
+                errorCode: 'INVALID_INPUT', field: 'image', retryable: false,
+            });
             return;
         }
 
@@ -181,12 +185,15 @@ export default function Facial() {
 
             const data = await res.json();
             if (!res.ok) {
-                if (res.status === 402) {
-                    throw new Error("Créditos insuficientes. Recarga en la tienda.");
-                }
-                const err = new Error(data.detail || "Error al buscar el rostro");
-                err.status = res.status;
-                throw err;
+                const fallo = mensajeDeError(
+                    { status: res.status, detail: data.detail, error_code: data.error_code, field: data.field },
+                    'generico',
+                );
+                setAlert({
+                    isOpen: true, type: fallo.type, title: fallo.title, message: fallo.message,
+                    errorCode: fallo.errorCode, field: fallo.field, retryable: Boolean(fallo.retryable),
+                });
+                return;
             }
 
             setResultData(data.data);
@@ -195,13 +202,11 @@ export default function Facial() {
 
         } catch (error) {
             console.error(error);
-            if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
-                toast.error(mensajeDeError(error, 'generico').message);
-            } else if (error.status === 404 || error.status === 400 || error.message.includes('Créditos insuficientes')) {
-                setAlert({ isOpen: true, type: 'error', message: error.message });
-            } else {
-                toast.error(error.message);
-            }
+            const fallo = mensajeDeError(error, 'generico');
+            setAlert({
+                isOpen: true, type: fallo.type, title: fallo.title, message: fallo.message,
+                errorCode: fallo.errorCode, field: fallo.field, retryable: Boolean(fallo.retryable),
+            });
         } finally {
             hideLoading();
         }
@@ -262,6 +267,7 @@ export default function Facial() {
                 isOpen={alert.isOpen}
                 onClose={() => setAlert({ ...alert, isOpen: false })}
                 type={alert.type}
+                title={alert.title || null}
                 message={alert.message}
                 autoClose={true}
                 duration={15000}

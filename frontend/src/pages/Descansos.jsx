@@ -170,7 +170,12 @@ export default function Descansos() {
         return () => clearTimeout(timer);
     }, [showExitModal, exitCountDown]);
 
-    const mostrarAlerta = (type, title, message) => setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
+    const mostrarAlerta = (type, title, message, meta = {}) => setAlert({
+        isOpen: true, type, title, message,
+        errorCode: meta.errorCode || null,
+        field: meta.field || null,
+        retryable: Boolean(meta.retryable),
+    });
 
     const abrirOpcion = (option) => {
         setSelectedOption(option);
@@ -219,7 +224,7 @@ export default function Descansos() {
             const data = await res.json();
             if (!res.ok) {
                 const fallo = mensajeDeError({ status: res.status, detail: data.detail, error_code: data.error_code, field: data.field }, 'documento');
-                mostrarAlerta(fallo.type, fallo.title, fallo.message);
+                mostrarAlerta(fallo.type, fallo.title, fallo.message, fallo);
                 return;
             }
             const archivos = data.file_paths || (data.file_path ? [data.file_path] : []);
@@ -232,7 +237,7 @@ export default function Descansos() {
             setExitCountDown(5);
         } catch (err) {
             const fallo = mensajeDeError(err, 'documento');
-            mostrarAlerta(fallo.type, fallo.title, fallo.message);
+            mostrarAlerta(fallo.type, fallo.title, fallo.message, fallo);
         } finally {
             enviandoRef.current = false;
             hideLoading();

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLoading } from '../context/LoadingContext';
 import { useCreditCosts } from '../hooks/useCredits';
+import { useSettings } from '../context/settingsContextValue';
 import AlertModal from './AlertModal';
 import HelpModal from './HelpModal';
 import { toast } from 'sonner';
@@ -1301,11 +1302,20 @@ export default function TelefonoDNI() {
 
 
 
+  const { isFeatureEnabled } = useSettings();
+  const opcionesVisibles = TELEFONO_OPTIONS.filter((opt) => isFeatureEnabled(`option_${opt.id}`));
   const selectedOption = TELEFONO_OPTIONS.find(o => o.id === activeModal);
   const isNumerosDni = activeModal === 'numeros_dni';
   const isInfoLinea = activeModal === 'info_linea';
   const isVerificadorOp = activeModal === 'verificador_op';
   const isTitularNumero = activeModal === 'titular_numero';
+
+  const mostrarError = (type, title, message, meta = {}) => setAlert({
+    isOpen: true, type, title, message,
+    errorCode: meta.errorCode || null,
+    field: meta.field || null,
+    retryable: Boolean(meta.retryable),
+  });
 
   const handleSubmitNumerosDNI = useCallback(async (dni) => {
     if (!user) { openLoginModal(); return; }
@@ -1314,7 +1324,7 @@ export default function TelefonoDNI() {
     try {
       const token = localStorage.getItem('token');
       if (!token) {
-        setAlert({ isOpen: true, type: 'warning', message: ERRORES_CONSULTA.requiereSesion });
+        mostrarError('warning', 'Necesitas una cuenta', ERRORES_CONSULTA.requiereSesion);
         hideLoading();
         return;
       }
@@ -1329,16 +1339,11 @@ export default function TelefonoDNI() {
       const data = await res.json();
 
       if (!res.ok) {
-        if (res.status === 402) {
-          const detail = data.detail || {};
-          setAlert({ isOpen: true, type: 'insufficient_credits', message: detail.message || 'No tienes suficientes créditos para esta consulta.' });
-        } else if (res.status === 404) {
-          setAlert({ isOpen: true, type: 'warning', message: typeof data.detail === 'string' ? data.detail : '「❌️」Sin Resultados. Verifique los datos e intente nuevamente.' });
-        } else if (res.status === 429) {
-          setAlert({ isOpen: true, type: 'error', message: data.detail || 'Demasiadas solicitudes. Espere un momento.' });
-        } else {
-          setAlert({ isOpen: true, type: 'error', message: data.detail || 'Error al consultar. Intente nuevamente.' });
-        }
+        const fallo = mensajeDeError(
+          { status: res.status, detail: data.detail, error_code: data.error_code, field: data.field },
+          'dni', dni,
+        );
+        mostrarError(fallo.type, fallo.title, fallo.message, fallo);
         hideLoading();
         return;
       }
@@ -1353,7 +1358,8 @@ export default function TelefonoDNI() {
         data: data.data || {},
       });
     } catch (e) {
-      setAlert({ isOpen: true, type: 'error', message: e?.name === 'TimeoutError' || e?.name === 'AbortError' ? mensajeDeError(e, 'telefono').message : 'Error de conexión. Verifique su internet e intente nuevamente.' });
+      const fallo = mensajeDeError(e, 'dni', dni);
+      mostrarError(fallo.type, fallo.title, fallo.message, fallo);
     } finally {
       hideLoading();
     }
@@ -1366,7 +1372,7 @@ export default function TelefonoDNI() {
     try {
       const token = localStorage.getItem('token');
       if (!token) {
-        setAlert({ isOpen: true, type: 'warning', message: ERRORES_CONSULTA.requiereSesion });
+        mostrarError('warning', 'Necesitas una cuenta', ERRORES_CONSULTA.requiereSesion);
         hideLoading();
         return;
       }
@@ -1381,25 +1387,19 @@ export default function TelefonoDNI() {
       const data = await res.json();
 
       if (!res.ok) {
-        if (res.status === 404) {
-          setAlert({ isOpen: true, type: 'warning', title: 'Sin resultados', message: ERRORES_CONSULTA.telefonoSinDatos(phone) });
-        } else if (res.status === 422) {
-          setAlert({ isOpen: true, type: 'warning', title: 'Sin resultados', message: ERRORES_CONSULTA.telefonoSinDatos(phone) });
-        } else if (res.status === 402) {
-          const detail = data.detail || {};
-          setAlert({ isOpen: true, type: 'warning', message: detail.message || 'Créditos insuficientes.' });
-        } else if (res.status === 429) {
-          setAlert({ isOpen: true, type: 'error', message: data.detail || 'Demasiadas solicitudes. Espere un momento.' });
-        } else {
-          setAlert({ isOpen: true, type: 'error', message: data.detail || 'Error al consultar. Intente nuevamente.' });
-        }
+        const fallo = mensajeDeError(
+          { status: res.status, detail: data.detail, error_code: data.error_code, field: data.field },
+          'telefono', phone,
+        );
+        mostrarError(fallo.type, fallo.title, fallo.message, fallo);
         hideLoading();
         return;
       }
 
       setInfoLineaResult({ phone: data.phone, rawText: data.raw_text });
     } catch (e) {
-      setAlert({ isOpen: true, type: 'error', message: e?.name === 'TimeoutError' || e?.name === 'AbortError' ? mensajeDeError(e, 'telefono').message : 'Error de conexión. Verifique su internet e intente nuevamente.' });
+      const fallo = mensajeDeError(e, 'telefono', phone);
+      mostrarError(fallo.type, fallo.title, fallo.message, fallo);
     } finally {
       hideLoading();
     }
@@ -1412,7 +1412,7 @@ export default function TelefonoDNI() {
     try {
       const token = localStorage.getItem('token');
       if (!token) {
-        setAlert({ isOpen: true, type: 'warning', message: ERRORES_CONSULTA.requiereSesion });
+        mostrarError('warning', 'Necesitas una cuenta', ERRORES_CONSULTA.requiereSesion);
         hideLoading();
         return;
       }
@@ -1426,13 +1426,18 @@ export default function TelefonoDNI() {
       }, { timeoutMs: QUERY_TIMEOUTS.telefonos, registerAbort });
       const data = await res.json();
       if (!res.ok) {
-        setAlert({ isOpen: true, type: 'warning', message: data.detail || 'No se pudo verificar la operadora.' });
+        const fallo = mensajeDeError(
+          { status: res.status, detail: data.detail, error_code: data.error_code, field: data.field },
+          'telefono', phone,
+        );
+        mostrarError(fallo.type, fallo.title, fallo.message, fallo);
         hideLoading();
         return;
       }
       setOperadoraResult(data);
     } catch (e) {
-      setAlert({ isOpen: true, type: 'error', message: e?.name === 'TimeoutError' || e?.name === 'AbortError' ? mensajeDeError(e, 'telefono').message : 'Error de conexión.' });
+      const fallo = mensajeDeError(e, 'telefono', phone);
+      mostrarError(fallo.type, fallo.title, fallo.message, fallo);
     } finally {
       hideLoading();
     }
@@ -1445,7 +1450,7 @@ export default function TelefonoDNI() {
     try {
       const token = localStorage.getItem('token');
       if (!token) {
-        setAlert({ isOpen: true, type: 'warning', message: ERRORES_CONSULTA.requiereSesion });
+        mostrarError('warning', 'Necesitas una cuenta', ERRORES_CONSULTA.requiereSesion);
         hideLoading();
         return;
       }
@@ -1460,25 +1465,19 @@ export default function TelefonoDNI() {
       const data = await res.json();
 
       if (!res.ok) {
-        if (res.status === 404) {
-          setAlert({ isOpen: true, type: 'warning', title: 'Sin resultados', message: ERRORES_CONSULTA.telefonoSinDatos(phone) });
-        } else if (res.status === 422) {
-          setAlert({ isOpen: true, type: 'warning', title: 'Sin resultados', message: ERRORES_CONSULTA.telefonoSinDatos(phone) });
-        } else if (res.status === 402) {
-          const detail = data.detail || {};
-          setAlert({ isOpen: true, type: 'warning', message: detail.message || 'Créditos insuficientes.' });
-        } else if (res.status === 429) {
-          setAlert({ isOpen: true, type: 'error', message: data.detail || 'Demasiadas solicitudes. Espere un momento.' });
-        } else {
-          setAlert({ isOpen: true, type: 'error', message: data.detail || 'Error al consultar. Intente nuevamente.' });
-        }
+        const fallo = mensajeDeError(
+          { status: res.status, detail: data.detail, error_code: data.error_code, field: data.field },
+          'telefono', phone,
+        );
+        mostrarError(fallo.type, fallo.title, fallo.message, fallo);
         hideLoading();
         return;
       }
 
       setTitularResult({ phone: data.phone, rawText: data.raw_text });
     } catch (e) {
-      setAlert({ isOpen: true, type: 'error', message: e?.name === 'TimeoutError' || e?.name === 'AbortError' ? mensajeDeError(e, 'telefono').message : 'Error de conexión. Verifique su internet e intente nuevamente.' });
+      const fallo = mensajeDeError(e, 'telefono', phone);
+      mostrarError(fallo.type, fallo.title, fallo.message, fallo);
     } finally {
       hideLoading();
     }
@@ -1560,7 +1559,7 @@ export default function TelefonoDNI() {
 
       {/* Options grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {TELEFONO_OPTIONS.map((opt) => (
+        {opcionesVisibles.map((opt) => (
           <OptionCard
             key={opt.id}
             option={opt}
@@ -1616,6 +1615,7 @@ export default function TelefonoDNI() {
       <AlertModal
         isOpen={alert.isOpen}
         type={alert.type}
+        title={alert.title || null}
         message={alert.message}
         onClose={() => setAlert({ ...alert, isOpen: false })}
                 errorCode={alert.errorCode || null}
