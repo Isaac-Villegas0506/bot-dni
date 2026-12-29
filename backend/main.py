@@ -609,6 +609,15 @@ def internal_server_error(detail: str = (
     - BotResponseError / prefijos de código -> estado y código coherentes.
     - Cualquier otro error interno -> 500 SERVER_ERROR (se registra en logs).
     """
+    # Los llamados históricos pasan la excepción como primer argumento
+    # (`internal_server_error(e)`). Sin esta normalización, `exc` quedaba en
+    # None y TODA excepción clasificada terminaba como 500 SERVER_ERROR con la
+    # excepción cruda como `detail`.
+    if exc is None and isinstance(detail, BaseException):
+        exc = detail
+        detail = (
+            "No pudimos completar la operación. Nuestro equipo ha recibido el registro del problema."
+        )
     if exc is not None:
         if isinstance(exc, BotsNoDisponiblesError):
             reintentar = getattr(exc, "reintentar_en", 60)
@@ -622,7 +631,7 @@ def internal_server_error(detail: str = (
         code, msg = decode_error_tags(exc)
         if isinstance(exc, BotResponseError) or code:
             code = code or ERR_PROVIDER_ERROR
-            texto = CODE_SAFE_DETAIL.get(code) or CODE_SAFE_DETAIL[ERR_SERVER_ERROR]
+            texto = _CODE_SAFE_DETAIL.get(code) or _CODE_SAFE_DETAIL[ERR_SERVER_ERROR]
             if code == ERR_INVALID_INPUT and msg and len(msg) < 180 and "\n" not in msg:
                 texto = msg
             return _http_error(
@@ -4353,10 +4362,20 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
         # Specific User Validation Errors
         if "INVALID_FORMAT" in err_msg:
              set_execution_meta(error_code="invalid_format", error_message=err_msg)
-             raise HTTPException(400, detail=(
+             raise _http_error(400, (
                  "No pudimos reconocer ese nombre. Escribe el nombre y el apellido, "
                  "solo con letras. Por ejemplo: JUAN PEREZ GARCIA."
-             ))
+             ), ERR_INVALID_INPUT, field="nombres")
+
+        if "INVALID_INPUT" in err_msg:
+             # El proveedor rechazó el nombre (frases, signos o formato
+             # inválido). Es un dato del usuario, no un error del servidor.
+             clean_msg = err_msg.split(":", 1)[1].strip() if ":" in err_msg else ""
+             set_execution_meta(error_code="invalid_input", error_message=err_msg)
+             raise _http_error(400, clean_msg or (
+                 "El proveedor no aceptó ese nombre. Escribe solo nombres y apellidos "
+                 "reales, sin frases ni signos. Ejemplo: JUAN PEREZ GARCIA."
+             ), ERR_INVALID_INPUT, field="nombres")
 
         if "NO_FOUND_404" in err_msg:
              clean_msg = err_msg.replace("NO_FOUND_404:", "").strip()
