@@ -1029,19 +1029,52 @@ async def firebase_login(login_data: FirebaseLogin, request: Request):
         if is_new_user:
             if await db.is_ip_banned(client_ip):
                 raise HTTPException(403, "Esta IP ha sido bloqueada. No puedes crear una cuenta desde esta dirección.")
-        # Antes se bloqueaba cualquier cuenta NUEVA si la IP ya tenía un usuario
-        # registrado. Eso impedía registrarse a familiares, oficinas o usuarios
-        # detrás de CGNAT (varias personas comparten la misma IP pública).
-        # Ahora el límite es configurable y por defecto NO bloquea (0 = sin
-        # límite). Se conserva el bloqueo explícito de IPs baneadas arriba.
-        max_por_ip = int(os.getenv("MAX_NEW_ACCOUNTS_PER_IP_24H", "0") or "0")
-        if max_por_ip > 0:
-            recientes = await db.contar_usuarios_creados_desde_ip(client_ip, 24)
-            if recientes >= max_por_ip:
-                raise HTTPException(
-                    409,
-                    "Se alcanzó el límite de cuentas nuevas desde esta red en las últimas 24 horas.",
-                )
+
+            # Detección y baneo automático de múltiples cuentas desde la misma IP
+            # (nunca banea a administradores).
+            if not admin_auth.es_correo_autorizado(email):
+                sec_cfg = await db.get_security_config()
+                def _sc_val(k, default):
+                    v = sec_cfg.get(k)
+                    return v.get("value", default) if isinstance(v, dict) else (v if v is not None else default)
+
+                env_max = int(os.getenv("MAX_NEW_ACCOUNTS_PER_IP_24H", "0") or "0")
+                multi_activo = bool(_sc_val("multi_account_ban_enabled", True))
+                max_por_ip = int(_sc_val("multi_account_max_per_ip", env_max or 3) or 0)
+                ventana_horas = max(1, int(_sc_val("multi_account_window_hours", 24) or 24))
+                if env_max > 0 and max_por_ip <= 0:
+                    max_por_ip = env_max
+
+                if multi_activo and max_por_ip > 0 and client_ip and client_ip not in ("unknown", "127.0.0.1", "::1"):
+                    recientes = await db.contar_usuarios_creados_desde_ip(client_ip, ventana_horas)
+                    if recientes >= max_por_ip:
+                        motivo_mc = (
+                            f"Creación excesiva de cuentas desde la misma IP "
+                            f"({recientes + 1} intentos en {ventana_horas}h)"
+                        )
+                        res_mc = await db.banear_cuentas_por_ip(
+                            {"email": "sistema:auto_ban_multicuenta"},
+                            client_ip,
+                            motivo_mc,
+                            banear_ip=True,
+                            horas=ventana_horas,
+                            **_ctx_auditoria(request),
+                        )
+                        if res_mc.get("total_baneadas"):
+                            abuse_detection.invalidar_cache_consultas_baneadas()
+                        await alerts.emit(db, "AUTO_BAN", {
+                            "user_email": email,
+                            "ip": client_ip,
+                            "reason": motivo_mc,
+                            "result": (
+                                f"Cuentas baneadas (no-admin): {res_mc.get('total_baneadas', 0)}"
+                                + (" · IP bloqueada" if res_mc.get("ip_baneada") else " · IP conservada (admin)")
+                            ),
+                        }, event_id=f"multi_account_ban_{audit.id_peticion(request)}")
+                        raise HTTPException(
+                            403,
+                            "Se detectó demasiadas cuentas creadas desde esta IP. Las cuentas no administradoras fueron suspendidas.",
+                        )
 
         user = await db.create_firebase_user(email, uid, name, picture, ip_address=client_ip)
         if not user:
@@ -1870,6 +1903,144 @@ async def admin_desbanear_ip(ban_id: int, body: UnbanIPBody, request: Request,
         "result": "Aplicado", "detail": f"IP: {res.get('ip')}",
     }, event_id=f"admin_unban_ip_{audit.id_peticion(request)}")
     return {"ok": True, "ip": res.get('ip')}
+
+
+class IPRulesUpdateBody(BaseModel):
+    admin_fail_autoban_enabled: Optional[bool] = None
+    admin_fail_ban_threshold: Optional[int] = None
+    admin_fail_window_minutes: Optional[int] = None
+    admin_fail_daily_max: Optional[int] = None
+    multi_account_ban_enabled: Optional[bool] = None
+    multi_account_max_per_ip: Optional[int] = None
+    multi_account_window_hours: Optional[int] = None
+    otp: Optional[str] = None
+
+
+class MultiAccountBanBody(BaseModel):
+    ip_address: Optional[str] = None
+    min_accounts: int = 3
+    hours: int = 0
+    reason: str = "Demasiadas cuentas creadas desde la misma IP"
+    ban_ip: bool = True
+    otp: Optional[str] = None
+
+
+@app.get("/api/admin/security/ip-rules")
+async def admin_get_ip_rules(admin: dict = Depends(get_current_admin)):
+    cfg = await db.get_security_config()
+    def _val(k, default):
+        v = cfg.get(k)
+        return v.get("value", default) if isinstance(v, dict) else (v if v is not None else default)
+    return {
+        "admin_fail_autoban_enabled": bool(_val("admin_fail_autoban_enabled", True)),
+        "admin_fail_ban_threshold": int(_val("admin_fail_ban_threshold", 2) or 2),
+        "admin_fail_window_minutes": int(_val("admin_fail_window_minutes", 15) or 15),
+        "admin_fail_daily_max": int(_val("admin_fail_daily_max", 5) or 5),
+        "multi_account_ban_enabled": bool(_val("multi_account_ban_enabled", True)),
+        "multi_account_max_per_ip": int(_val("multi_account_max_per_ip", 3) or 3),
+        "multi_account_window_hours": int(_val("multi_account_window_hours", 24) or 24),
+    }
+
+
+@app.put("/api/admin/security/ip-rules")
+async def admin_update_ip_rules(body: IPRulesUpdateBody, request: Request,
+                                admin: dict = Depends(get_current_admin)):
+    await _verificar_totp_obligatorio(admin, body.otp, request, "cambio_reglas_ip")
+    cambios = {}
+    for campo in ("admin_fail_autoban_enabled", "multi_account_ban_enabled"):
+        v = getattr(body, campo)
+        if v is not None:
+            cambios[campo] = bool(v)
+    limites = {
+        "admin_fail_ban_threshold": (2, 100),
+        "admin_fail_window_minutes": (1, 1440),
+        "admin_fail_daily_max": (2, 1000),
+        "multi_account_max_per_ip": (2, 100),
+        "multi_account_window_hours": (1, 720),
+    }
+    for campo, (lo, hi) in limites.items():
+        v = getattr(body, campo)
+        if v is not None:
+            if v < lo or v > hi:
+                raise HTTPException(400, f"Valor fuera de rango para {campo} ({lo}-{hi})")
+            cambios[campo] = int(v)
+    if not cambios:
+        raise HTTPException(400, "No hay cambios que aplicar")
+    aplicados = {}
+    for key, value in cambios.items():
+        res = await db.set_security_config(
+            key, value, admin, accion=audit.Accion.CONFIG_CAMBIADA,
+            detalle={"motivo": "Ajuste de reglas de baneo por IP",
+                     "otp_verificado": True, "otp_proposito": "cambio_reglas_ip"},
+            **_ctx_auditoria(request),
+        )
+        if not res.get("ok"):
+            raise HTTPException(500, res.get("error") or f"No se pudo guardar {key}")
+        aplicados[key] = value
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": "Reglas de baneo por IP",
+        "reason": "Configuración actualizada desde el panel",
+        "result": "Aplicado", "detail": str(aplicados)[:400],
+    }, event_id=f"ip_rules_{audit.id_peticion(request)}")
+    return {"ok": True, "aplicados": aplicados}
+
+
+@app.get("/api/admin/security/ips/multi-accounts")
+async def admin_listar_ips_multicuenta(min_accounts: int = 2, hours: int = 0,
+                                       admin: dict = Depends(get_current_admin)):
+    horas = int(hours) if hours and int(hours) > 0 else None
+    items = await db.listar_ips_multicuenta(min_cuentas=max(2, int(min_accounts or 2)), horas=horas)
+    return {"items": items}
+
+
+@app.post("/api/admin/security/ips/ban-multi-accounts")
+async def admin_banear_multicuenta_por_ip(body: MultiAccountBanBody, request: Request,
+                                          admin: dict = Depends(get_current_admin)):
+    await _verificar_totp_obligatorio(admin, body.otp, request, "baneo_multicuenta_ip")
+    horas = int(body.hours) if body.hours and int(body.hours) > 0 else None
+    motivo = (body.reason or "Demasiadas cuentas creadas desde la misma IP").strip()[:200]
+    if body.ip_address and body.ip_address.strip():
+        ips_objetivo = [body.ip_address.strip()]
+    else:
+        grupos = await db.listar_ips_multicuenta(
+            min_cuentas=max(2, int(body.min_accounts or 3)),
+            horas=horas,
+        )
+        ips_objetivo = [g["ip_address"] for g in grupos]
+
+    total_cuentas = 0
+    total_ips_baneadas = 0
+    detalles = []
+    for target_ip in ips_objetivo:
+        res = await db.banear_cuentas_por_ip(
+            admin, target_ip, motivo,
+            banear_ip=bool(body.ban_ip),
+            horas=horas,
+            otp_proposito="baneo_multicuenta_ip",
+            **_ctx_auditoria(request),
+        )
+        if res.get("ok"):
+            total_cuentas += int(res.get("total_baneadas") or 0)
+            if res.get("ip_baneada"):
+                total_ips_baneadas += 1
+            detalles.append(res)
+
+    if total_cuentas > 0:
+        abuse_detection.invalidar_cache_consultas_baneadas()
+
+    await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
+        "change": "Baneo de cuentas por IP (multi-cuenta)",
+        "reason": motivo,
+        "result": f"{total_cuentas} cuentas baneadas · {total_ips_baneadas} IPs bloqueadas",
+        "detail": f"IPs procesadas: {len(ips_objetivo)}",
+    }, event_id=f"admin_ban_multi_ip_{audit.id_peticion(request)}")
+    return {
+        "ok": True,
+        "ips_procesadas": len(ips_objetivo),
+        "cuentas_baneadas": total_cuentas,
+        "ips_baneadas": total_ips_baneadas,
+        "detalles": detalles,
+    }
 
 def _nombre_bot(username: str) -> str:
     """Normaliza un username de bot: sin '@' (el pool los guarda con '@')."""

@@ -971,6 +971,13 @@ class Database:
                 ('abuse_pattern_window_minutes', 10),
                 ('abuse_pattern_min_distinct', 3),
                 ('abuse_alert_cooldown_minutes', 30),
+                ('admin_fail_autoban_enabled', True),
+                ('admin_fail_ban_threshold', 2),
+                ('admin_fail_window_minutes', 15),
+                ('admin_fail_daily_max', 5),
+                ('multi_account_ban_enabled', True),
+                ('multi_account_max_per_ip', 3),
+                ('multi_account_window_hours', 24),
             ]
             for key, value in security_defaults:
                 cursor.execute("""
@@ -978,6 +985,26 @@ class Database:
                     VALUES (%s, %s::jsonb)
                     ON CONFLICT (key) DO NOTHING
                 """, (key, json.dumps(value)))
+
+            # Registro persistente de intentos no autorizados a /api/admin/*.
+            # Permite contar intentos en el mismo día (hora Perú) y rango de
+            # minutos aunque el servidor se reinicie.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS admin_access_attempts (
+                    id BIGSERIAL PRIMARY KEY,
+                    ip_address VARCHAR(45) NOT NULL,
+                    path VARCHAR(400),
+                    method VARCHAR(16),
+                    status_code INTEGER,
+                    user_id INTEGER NULL,
+                    user_email VARCHAR(255) NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            cursor.execute("""
+                CREATE INDEX IF NOT EXISTS idx_admin_access_attempts_ip_time
+                    ON admin_access_attempts (ip_address, created_at DESC)
+            """)
 
             # Lista persistente de DNI de prueba.
             cursor.execute("""
@@ -5931,6 +5958,252 @@ class Database:
         except Exception as e:
             print(f"Error admin_desbanear_ip: {e}")
             return {"ok": False, "error": "No se pudo desbanear la IP", "status": 500}
+
+    # ── Intentos administrativos denegados y multi-cuenta por IP ─────────
+    async def registrar_intento_admin_denegado(self, ip_address, path="", method="",
+                                                status_code=401, user_id=None,
+                                                user_email=None):
+        ip_address = (ip_address or "").strip()[:45]
+        if not ip_address or ip_address == "unknown":
+            return False
+        await self._ensure_connection()
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                """
+                INSERT INTO admin_access_attempts
+                    (ip_address, path, method, status_code, user_id, user_email)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    ip_address,
+                    str(path or "")[:400],
+                    str(method or "")[:16],
+                    int(status_code or 401),
+                    int(user_id) if user_id is not None else None,
+                    str(user_email)[:255] if user_email else None,
+                ),
+            )
+            cursor.close()
+            return True
+        except Exception as e:
+            print(f"Error registrar_intento_admin_denegado: {e}")
+            return False
+
+    async def contar_intentos_admin_denegados(self, ip_address, window_minutes: int = 15):
+        ip_address = (ip_address or "").strip()[:45]
+        if not ip_address or ip_address == "unknown":
+            return {"en_ventana": 0, "hoy": 0}
+        await self._ensure_connection()
+        try:
+            window_minutes = max(1, min(1440, int(window_minutes or 15)))
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            cursor.execute(
+                """
+                SELECT
+                    COUNT(*) FILTER (
+                        WHERE (created_at AT TIME ZONE 'America/Lima')::date
+                              = (NOW() AT TIME ZONE 'America/Lima')::date
+                          AND created_at >= NOW() - (%s * INTERVAL '1 minute')
+                    ) AS en_ventana,
+                    COUNT(*) FILTER (
+                        WHERE (created_at AT TIME ZONE 'America/Lima')::date
+                              = (NOW() AT TIME ZONE 'America/Lima')::date
+                    ) AS hoy
+                FROM admin_access_attempts
+                WHERE ip_address = %s
+                """,
+                (window_minutes, ip_address),
+            )
+            fila = cursor.fetchone() or {}
+            cursor.close()
+            return {
+                "en_ventana": int(fila.get("en_ventana") or 0),
+                "hoy": int(fila.get("hoy") or 0),
+            }
+        except Exception as e:
+            print(f"Error contar_intentos_admin_denegados: {e}")
+            return {"en_ventana": 0, "hoy": 0}
+
+    async def listar_ips_multicuenta(self, min_cuentas: int = 2, horas: int | None = None):
+        """Lista IPs con múltiples cuentas no-administradoras."""
+        await self._ensure_connection()
+        try:
+            from security import admin_auth
+            admins_env = {e.strip().lower() for e in (admin_auth.lista_administradores_autorizados() or []) if e}
+            cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+            if horas and int(horas) > 0:
+                cursor.execute(
+                    """
+                    SELECT id, email, full_name, role, status, last_ip, created_at
+                    FROM users
+                    WHERE last_ip IS NOT NULL AND TRIM(last_ip) <> ''
+                      AND created_at > NOW() - (%s * INTERVAL '1 hour')
+                    ORDER BY created_at DESC
+                    """,
+                    (int(horas),),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT id, email, full_name, role, status, last_ip, created_at
+                    FROM users
+                    WHERE last_ip IS NOT NULL AND TRIM(last_ip) <> ''
+                    ORDER BY created_at DESC
+                    """
+                )
+            filas = cursor.fetchall() or []
+            cursor.execute("SELECT ip_address FROM banned_ips")
+            ips_baneadas = {r["ip_address"] for r in (cursor.fetchall() or [])}
+            cursor.close()
+
+            por_ip: dict[str, dict] = {}
+            for u in filas:
+                ip = (u.get("last_ip") or "").strip()
+                if not ip or ip == "unknown":
+                    continue
+                email_low = (u.get("email") or "").strip().lower()
+                es_admin = (u.get("role") == "admin") or (email_low in admins_env)
+                grupo = por_ip.setdefault(ip, {
+                    "ip_address": ip,
+                    "tiene_admin": False,
+                    "ip_baneada": ip in ips_baneadas,
+                    "no_admin_total": 0,
+                    "no_admin_activas": 0,
+                    "no_admin_baneadas": 0,
+                    "cuentas": [],
+                })
+                if es_admin:
+                    grupo["tiene_admin"] = True
+                else:
+                    grupo["no_admin_total"] += 1
+                    if (u.get("status") or "active") == "banned":
+                        grupo["no_admin_baneadas"] += 1
+                    else:
+                        grupo["no_admin_activas"] += 1
+                grupo["cuentas"].append({
+                    "id": u.get("id"),
+                    "email": u.get("email"),
+                    "full_name": u.get("full_name"),
+                    "role": u.get("role"),
+                    "status": u.get("status") or "active",
+                    "es_admin": es_admin,
+                    "created_at": iso(u["created_at"]) if isinstance(u.get("created_at"), datetime) else u.get("created_at"),
+                })
+
+            resultado = [
+                g for g in por_ip.values()
+                if g["no_admin_total"] >= max(2, int(min_cuentas or 2))
+            ]
+            resultado.sort(key=lambda g: (g["no_admin_activas"], g["no_admin_total"]), reverse=True)
+            return resultado
+        except Exception as e:
+            print(f"Error listar_ips_multicuenta: {e}")
+            return []
+
+    async def banear_cuentas_por_ip(self, actor, ip_address, reason, *,
+                                    banear_ip: bool = True, horas: int | None = None,
+                                    request_id=None, ip=None, user_agent=None,
+                                    otp_proposito=None):
+        """Banea todas las cuentas no-administradoras asociadas a una IP.
+
+        Nunca banea administradores (por rol ni por ADMIN_EMAILS). Si algún
+        administrador comparte esa IP, tampoco se bloquea la IP en `banned_ips`
+        para no expulsar al propietario/admin del panel.
+        """
+        from security import admin_auth, audit as audit_mod
+        ip_address = (ip_address or "").strip()[:45]
+        reason = (reason or "Demasiadas cuentas creadas desde la misma IP").strip()[:200]
+        if not ip_address or ip_address == "unknown":
+            return {"ok": False, "error": "IP inválida", "status": 400}
+        admins_env = {e.strip().lower() for e in (admin_auth.lista_administradores_autorizados() or []) if e}
+        try:
+            async with self._admin_transaction() as cursor:
+                if horas and int(horas) > 0:
+                    cursor.execute(
+                        """
+                        SELECT id, email, full_name, credits, status, role, last_ip
+                        FROM users
+                        WHERE last_ip = %s
+                          AND created_at > NOW() - (%s * INTERVAL '1 hour')
+                        FOR UPDATE
+                        """,
+                        (ip_address, int(horas)),
+                    )
+                else:
+                    cursor.execute(
+                        """
+                        SELECT id, email, full_name, credits, status, role, last_ip
+                        FROM users
+                        WHERE last_ip = %s
+                        FOR UPDATE
+                        """,
+                        (ip_address,),
+                    )
+                usuarios = cursor.fetchall() or []
+                tiene_admin = False
+                cuentas_baneadas = []
+                for u in usuarios:
+                    email_low = (u.get("email") or "").strip().lower()
+                    if u.get("role") == "admin" or email_low in admins_env:
+                        tiene_admin = True
+                        continue
+                    if (u.get("status") or "active") == "banned":
+                        continue
+                    cursor.execute(
+                        "UPDATE users SET status = 'banned' WHERE id = %s",
+                        (int(u["id"]),),
+                    )
+                    cursor.execute(
+                        "INSERT INTO credit_log (user_id, amount, reason, admin_email) "
+                        "VALUES (%s, %s, %s, %s)",
+                        (int(u["id"]), 0, reason, (actor or {}).get("email", "sistema:auto_ban")),
+                    )
+                    self._insertar_auditoria_tx(
+                        cursor, accion=audit_mod.Accion.USUARIO_BANEADO,
+                        resultado=audit_mod.Resultado.OK, actor=actor, objetivo=u,
+                        detalle={
+                            "estado_anterior": u.get("status"),
+                            "estado_nuevo": "banned",
+                            "motivo": reason,
+                            "ip": ip_address,
+                            "origen": "multi_cuenta_ip",
+                            "otp_proposito": otp_proposito,
+                        },
+                        request_id=request_id, ip=ip, user_agent=user_agent,
+                    )
+                    cuentas_baneadas.append({"id": u.get("id"), "email": u.get("email")})
+
+                ip_baneada = False
+                if banear_ip and not tiene_admin:
+                    cursor.execute(
+                        "INSERT INTO banned_ips (ip_address, reason) VALUES (%s, %s) "
+                        "ON CONFLICT (ip_address) DO NOTHING",
+                        (ip_address, reason),
+                    )
+                    self._insertar_auditoria_tx(
+                        cursor, accion=audit_mod.Accion.IP_BANEADA,
+                        resultado=audit_mod.Resultado.OK, actor=actor,
+                        detalle={
+                            "ip": ip_address, "motivo": reason,
+                            "origen": "multi_cuenta_ip",
+                            "cuentas_baneadas": len(cuentas_baneadas),
+                            "otp_proposito": otp_proposito,
+                        },
+                        request_id=request_id, ip=ip, user_agent=user_agent,
+                    )
+                    ip_baneada = True
+                return {
+                    "ok": True,
+                    "ip": ip_address,
+                    "tiene_admin": tiene_admin,
+                    "ip_baneada": ip_baneada,
+                    "cuentas_baneadas": cuentas_baneadas,
+                    "total_baneadas": len(cuentas_baneadas),
+                }
+        except Exception as e:
+            print(f"Error banear_cuentas_por_ip({ip_address}): {e}")
+            return {"ok": False, "error": "No se pudo banear las cuentas de esta IP", "status": 500}
 
     async def admin_revocar_rol_admin(self, actor, user_id, *, request_id=None,
                                        ip=None, user_agent=None, otp_proposito=None):

@@ -27,6 +27,7 @@ const SecurityPanel          = lazy(() => import('./SecurityPanel'));
 const AuditoriaPanel         = lazy(() => import('./AuditoriaPanel'));
 const WhatsAppPanel          = lazy(() => import('./WhatsAppPanel'));
 const TestDniPanel           = lazy(() => import('./TestDniPanel'));
+const BannedIpsPanel         = lazy(() => import('./BannedIpsPanel'));
 
 // Placeholder mientras llega el chunk de la sección
 function SectionSkeleton() {
@@ -54,7 +55,8 @@ const NAV_GROUPS = [
             { id: 'security', icon: 'shield', label: 'Seguridad', mobileLabel: 'Seguridad' },
             { id: 'auditoria', icon: 'fact_check', label: 'Registro de auditoría', mobileLabel: 'Auditoría' },
             { id: 'whatsapp', icon: 'chat', label: 'Alertas WhatsApp', mobileLabel: 'WhatsApp' },
-            { id: 'testdni', icon: 'fingerprint', label: 'DNI de prueba', mobileLabel: 'DNI prueba' }
+            { id: 'testdni', icon: 'fingerprint', label: 'DNI de prueba', mobileLabel: 'DNI prueba' },
+            { id: 'banned_ips', icon: 'block', label: 'IPs baneadas', mobileLabel: 'IPs' }
         ]
     },
     {
@@ -189,6 +191,7 @@ const activeTab = tabParam === 'compras' ? 'purchases' : tabParam;
             case 'auditoria':     return <AuditoriaPanel />;
             case 'whatsapp':      return <WhatsAppPanel />;
             case 'testdni':       return <TestDniPanel />;
+            case 'banned_ips':    return <BannedIpsPanel />;
             default:              return <DashboardHome stats={stats} />;
         }
     };

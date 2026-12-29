@@ -17,9 +17,10 @@ import re
 import uuid
 
 from fastapi import Request
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from security import audit
+from security import admin_auth, audit
 import alerts
 
 logger = logging.getLogger(__name__)
@@ -71,6 +72,25 @@ class AdminAuditMiddleware(BaseHTTPMiddleware):
         except Exception:
             usuario = None
 
+        es_admin_valido = bool(
+            usuario
+            and usuario.get("role") == "admin"
+            and admin_auth.es_correo_autorizado(usuario.get("email"))
+        )
+        # Bloquear inmediatamente IPs baneadas permanentemente en /api/admin/*
+        # (nunca bloquea a un administrador válido autenticado).
+        if not es_admin_valido:
+            ip_cliente = _ip(request)
+            if _ip_baneable(ip_cliente):
+                try:
+                    if await self.db.is_ip_banned(ip_cliente):
+                        return JSONResponse(
+                            status_code=403,
+                            content={"detail": "Esta IP ha sido bloqueada permanentemente."},
+                        )
+                except Exception:
+                    logger.warning("[AUDITORIA] no se pudo verificar is_ip_banned para %s", ip_cliente)
+
         try:
             response = await call_next(request)
         except Exception:
@@ -121,13 +141,84 @@ class AdminAuditMiddleware(BaseHTTPMiddleware):
             if not ok:
                 logger.error("[AUDITORIA] fallback administrativo no pudo registrar request_id=%s", request_id)
             if es_denegado_admin:
+                ip_cliente = _ip(request)
+                ruta_segura = _ruta_segura(request.url.path)
+                ip_baneada = False
+                motivo_ban = None
+                conteo = {"en_ventana": 0, "hoy": 0}
+                window_minutes = 15
+                ban_threshold = 2
+                daily_max = 5
+
+                if _ip_baneable(ip_cliente):
+                    try:
+                        await self.db.registrar_intento_admin_denegado(
+                            ip_cliente, ruta_segura, request.method, status_code,
+                            user_id=(usuario or {}).get("id"),
+                            user_email=(usuario or {}).get("email"),
+                        )
+                        cfg = await self.db.get_security_config()
+                        def _cfg_val(k, default):
+                            v = cfg.get(k)
+                            return v.get("value", default) if isinstance(v, dict) else (v if v is not None else default)
+
+                        autoban_activo = bool(_cfg_val("admin_fail_autoban_enabled", True))
+                        window_minutes = max(1, min(1440, int(_cfg_val("admin_fail_window_minutes", 15) or 15)))
+                        ban_threshold = max(2, min(100, int(_cfg_val("admin_fail_ban_threshold", 2) or 2)))
+                        daily_max = max(ban_threshold, min(1000, int(_cfg_val("admin_fail_daily_max", 5) or 5)))
+
+                        conteo = await self.db.contar_intentos_admin_denegados(ip_cliente, window_minutes)
+                        if autoban_activo:
+                            if conteo["en_ventana"] >= ban_threshold:
+                                motivo_ban = (
+                                    f"Baneo permanente automático: {conteo['en_ventana']} intentos "
+                                    f"no autorizados a administración hoy en {window_minutes} min "
+                                    f"({request.method} {ruta_segura})"
+                                )[:200]
+                            elif conteo["hoy"] >= daily_max:
+                                motivo_ban = (
+                                    f"Baneo permanente automático: {conteo['hoy']} intentos "
+                                    f"no autorizados a administración hoy "
+                                    f"({request.method} {ruta_segura})"
+                                )[:200]
+
+                            if motivo_ban:
+                                ip_baneada = bool(await self.db.ban_ip(ip_cliente, motivo_ban))
+                                await audit.registrar(
+                                    self.db, audit.Accion.IP_BANEADA,
+                                    audit.Resultado.OK if ip_baneada else audit.Resultado.FALLIDO,
+                                    actor={"email": "sistema:auto_ban_admin"},
+                                    detalle={
+                                        "ip": ip_cliente,
+                                        "motivo": motivo_ban,
+                                        "en_ventana": conteo["en_ventana"],
+                                        "hoy": conteo["hoy"],
+                                        "window_minutes": window_minutes,
+                                        "origen": "acceso_admin_denegado",
+                                    },
+                                    request=request, request_id=request_id,
+                                )
+                    except Exception:
+                        logger.exception("[AUDITORIA] fallo al evaluar baneo automático por IP")
+
+                resultado_alerta = f"HTTP {status_code}"
+                motivo_alerta = "Intento de acceso a ruta administrativa no autorizado"
+                if ip_baneada:
+                    resultado_alerta = f"HTTP {status_code} · IP BANEADA PERMANENTEMENTE"
+                    motivo_alerta = motivo_ban or motivo_alerta
+                elif conteo["en_ventana"] == 1:
+                    motivo_alerta = (
+                        f"Intento de acceso a ruta administrativa no autorizado "
+                        f"(1er aviso; al intento #{ban_threshold} hoy en {window_minutes} min se baneará permanentemente)"
+                    )
+
                 await alerts.emit(self.db, "SUSPICIOUS_LOGIN", {
                     "user_id": (usuario or {}).get("id"),
                     "user_email": (usuario or {}).get("email"),
-                    "ip": _ip(request),
-                    "reason": "Intento de acceso a ruta administrativa no autorizado",
-                    "result": f"HTTP {status_code}",
-                    "detail": f"{request.method} {_ruta_segura(request.url.path)}",
+                    "ip": ip_cliente,
+                    "reason": motivo_alerta,
+                    "result": resultado_alerta,
+                    "detail": f"{request.method} {ruta_segura}",
                 }, event_id=f"denied_{request_id}")
             elif status_code >= 500:
                 await alerts.emit(self.db, "SYSTEM_ERROR", {
@@ -145,3 +236,12 @@ def _ip(request):
         return ip_del_cliente(request)
     except Exception:
         return None
+
+
+def _ip_baneable(ip: str | None) -> bool:
+    if not ip:
+        return False
+    limpia = ip.strip().lower()
+    if limpia in ("", "unknown", "127.0.0.1", "::1", "localhost"):
+        return False
+    return True
