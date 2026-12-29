@@ -302,7 +302,11 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                 onClick={e => e.stopPropagation()}
                 className="bg-white dark:bg-slate-900 rounded-xl shadow-md border border-slate-200 dark:border-slate-700 w-full max-w-5xl max-h-[85dvh] flex flex-col overflow-hidden"
             >
-                <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type} />
+                <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type}
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
+            />
 
                 <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
                     <h2 className="text-lg font-bold text-slate-900 dark:text-white">Detalle de Usuario</h2>

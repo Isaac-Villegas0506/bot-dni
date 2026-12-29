@@ -217,7 +217,11 @@ export default function AccountManagement() {
 
     return (
         <div className="space-y-6 w-full">
-            <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type} />
+            <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type}
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
+            />
             <ConfirmationModal
                 isOpen={confirm.isOpen}
                 onClose={() => setConfirm({ isOpen: false, account: null })}

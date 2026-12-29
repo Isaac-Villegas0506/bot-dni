@@ -179,6 +179,23 @@ BOT_SPECIFIC_FILTERS: dict[str, dict[str, tuple[str, ...]]] = {
         "unavailable": ("servicio en pausa", "mantenimiento"),
         "provider_error": ("error de fuente", "error en base"),
     },
+    # Proveedor premium actual (BitxData). Los avisos pueden venir en
+    # mayúsculas pequeñas Unicode; se comparan normalizados por texto.
+    "bitxdatabot": {
+        "no_data": (
+            "no se encontró", "no se encontro", "sin resultados",
+            "no se halló", "no se hallo", "no existe información",
+            "no existe informacion",
+        ),
+        "unavailable": ("mantenimiento", "en pausa", "desactivado temporalmente"),
+        "provider_error": ("error interno", "error al procesar", "servicio caído"),
+        "invalid_input": ("formato inválido", "formato invalido", "uso correcto", "ejemplo:"),
+    },
+    "infordataa1_bot": {
+        "no_data": ("no existe registro", "sin información disponible", "sin informacion disponible"),
+        "unavailable": ("servicio en pausa", "mantenimiento"),
+        "provider_error": ("error de fuente", "error en base"),
+    },
 }
 
 
@@ -339,6 +356,97 @@ def error_payload(
     if field:
         payload["field"] = str(field)
     return payload
+
+
+def classify_http_error(
+    status_code: int,
+    detail: object = "",
+    code: str | None = None,
+    field: str | None = None,
+) -> dict:
+    """Clasifica una respuesta HTTP de error en el código estandarizado.
+
+    Se usa en el manejador global de excepciones de FastAPI para que TODOS los
+    endpoints devuelvan `error_code` junto a `detail`. Si el endpoint ya puso
+    un código explícito se respeta. Si el `detail` es un diccionario con su
+    propio `code` (cupo gratuito, créditos) se conserva y se traduce solo
+    cuando corresponde a una categoría conocida.
+    """
+    texto = "" if isinstance(detail, dict) else str(detail or "")
+    low = texto.lower()
+    if isinstance(detail, dict):
+        code_interno = str(detail.get("code") or "").upper()
+        if code_interno in ALL_ERROR_CODES:
+            code = code_interno
+        low = str(detail.get("message") or detail.get("detail") or "").lower()
+
+    if not code:
+        # Códigos detectados por el texto (p. ej. prefijos de módulos de bots).
+        for candidato in sorted(ALL_ERROR_CODES, key=len, reverse=True):
+            if candidato.lower() in low:
+                code = candidato
+                break
+
+    if not code:
+        if status_code in (400, 413, 422):
+            code = INVALID_INPUT
+        elif status_code == 404:
+            if any(t in low for t in ("sin resultado", "sin coincidencia", "no coincid", "0 resultado")):
+                code = NO_RESULTS
+            else:
+                code = NO_DATA_FOUND
+        elif status_code == 408 or status_code == 504:
+            code = SERVER_TIMEOUT
+        elif status_code == 429:
+            if any(t in low for t in ("espera", "anti", "ocupad", "busy")):
+                code = BOT_UNAVAILABLE
+        elif status_code == 503:
+            if any(t in low for t in ("mantenimiento", "desactivad", "pausad", "ocupad", "temporal")):
+                code = BOT_UNAVAILABLE
+            else:
+                code = SERVER_ERROR
+        elif status_code == 502:
+            if any(t in low for t in ("no respond", "sin respuesta", "timeout", "tiempo")):
+                code = BOT_NO_RESPONSE
+            else:
+                code = PROVIDER_ERROR
+        elif status_code >= 500:
+            if any(t in low for t in ("no respond", "tiempo de espera", "timeout")):
+                code = SERVER_TIMEOUT
+            elif "proveedor" in low:
+                code = PROVIDER_ERROR
+            else:
+                code = SERVER_ERROR
+
+    if not code:
+        return {}
+    return error_payload(
+        code,
+        texto or ("Error al procesar la solicitud." if not isinstance(detail, dict) else "Error al procesar la solicitud."),
+        field=field,
+    )
+
+
+def decode_error_tags(exc: Exception) -> tuple[str | None, str]:
+    """Extrae (código, mensaje limpio) de una excepción con prefijo de código.
+
+    Los módulos de bots lanzan `BotResponseError(code=...)` o mensajes como
+    `"BOT_NO_RESPONSE: ..."`. Devuelve (None, str(exc)) si no hay código.
+    """
+    code = getattr(exc, "code", None)
+    raw = str(exc or "")
+    if not code:
+        for candidato in ALL_ERROR_CODES:
+            for prefijo in (f"{candidato}:", f"{candidato} :"):
+                if raw.strip().upper().startswith(prefijo):
+                    code = candidato
+                    raw = raw.strip()[len(prefijo):].strip()
+                    break
+            if code:
+                break
+    if code and code not in ALL_ERROR_CODES:
+        code = UNKNOWN_ERROR
+    return (code, raw)
 
 
 def log_bot_event(

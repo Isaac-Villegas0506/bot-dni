@@ -435,12 +435,12 @@ export default function FamiliaresDNI() {
         // El backend devuelve detalle en varios formatos (string, lista de
         // validación o {code, message}). Se normaliza al catálogo para no
         // mostrar nunca el JSON crudo ni un emoji escapado como "\u274c".
-        const { type, title, message } = mensajeDeError(
-          { status: res.status, detail: data.detail },
+        const { type, title, message, errorCode = null, field = null, retryable = false } = mensajeDeError(
+          { status: res.status, detail: data.detail, error_code: data.error_code, field: data.field },
           'dni',
           dni,
         );
-        setAlert({ isOpen: true, type, title, message });
+        setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
         hideLoading();
         return;
       }
@@ -503,13 +503,13 @@ export default function FamiliaresDNI() {
     } catch (err) {
       hideLoading();
       if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
-        const { type, title, message } = mensajeDeError(err, 'dni', dni);
-        setAlert({ isOpen: true, type, title, message });
+        const { type, title, message, errorCode = null, field = null, retryable = false } = mensajeDeError(err, 'dni', dni);
+        setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
         return;
       }
       // El tipo lo decide el catálogo según el texto del error.
-      const { type, title, message } = mensajeDeError(err, 'dni', dni);
-      setAlert({ isOpen: true, type, title, message });
+      const { type, title, message, errorCode = null, field = null, retryable = false } = mensajeDeError(err, 'dni', dni);
+      setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
     } finally {
       hideLoading();
     }
@@ -578,7 +578,11 @@ export default function FamiliaresDNI() {
         onGenerate={handleGenerate}
       />
       <AlertModal isOpen={alert.isOpen} type={alert.type} message={alert.message}
-        onClose={() => setAlert(a => ({ ...a, isOpen: false }))} autoClose duration={10000} />
+        onClose={() => setAlert(a => ({ ...a, isOpen: false }))} autoClose duration={10000}
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
+            />
 
     </div>
   );
@@ -846,7 +850,11 @@ export default function FamiliaresDNI() {
       />
 
       <AlertModal isOpen={alert.isOpen} type={alert.type} message={alert.message}
-        onClose={() => setAlert(a => ({ ...a, isOpen: false }))} autoClose duration={10000} />
+        onClose={() => setAlert(a => ({ ...a, isOpen: false }))} autoClose duration={10000}
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
+            />
     </div>
   );
 }

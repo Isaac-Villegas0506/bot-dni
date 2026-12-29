@@ -198,12 +198,12 @@ export default function GeneratorReniec() {
         // El backend devuelve detalle en varios formatos (string, lista de
         // validación o {code, message}). Se normaliza al catálogo para no
         // mostrar nunca el JSON crudo ni un emoji escapado como "\u274c".
-        const { type, title, message } = mensajeDeError(
-          { status: res.status, detail: data.detail },
+        const { type, title, message, errorCode = null, field = null, retryable = false } = mensajeDeError(
+          { status: res.status, detail: data.detail, error_code: data.error_code, field: data.field },
           'dni',
           dni,
         );
-        setAlert({ isOpen: true, type, title, message });
+        setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
         hideLoading();
         return;
       }
@@ -226,8 +226,8 @@ export default function GeneratorReniec() {
 
     } catch (err) {
       console.error(err);
-      const { type, title, message } = mensajeDeError(err, 'dni', dni);
-        setAlert({ isOpen: true, type, title, message });
+      const { type, title, message, errorCode = null, field = null, retryable = false } = mensajeDeError(err, 'dni', dni);
+        setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
     } finally {
       hideLoading();
     }
@@ -688,7 +688,10 @@ className="w-full object-contain"
           type={alert.type}
           message={alert.message}
           onClose={() => setAlert({ ...alert, isOpen: false })}
-        />,
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
+            />,
         document.body
       )}
 

@@ -34,7 +34,15 @@ from telegram.bitx_parser import (
     parse_bitx_response,
     parse_lineas_txt,
 )
-from telegram.exceptions import SinResultadosError
+from telegram.exceptions import SinResultadosError, BotResponseError
+from telegram.error_classifier import (
+    BOT_NO_RESPONSE,
+    BOT_UNAVAILABLE,
+    INVALID_INPUT,
+    PROVIDER_ERROR,
+    classify_bot_response,
+    log_bot_event,
+)
 
 # ── Configuración de comandos ────────────────────────────────────────────────
 # (comando, tiempo_maximo_segundos, etiqueta)
@@ -439,6 +447,7 @@ async def run_command(
         quietos = 0          # ciclos seguidos sin mensajes nuevos
         quietos_sin_resultados = 0    # ciclos quietos tras un "sin resultados"
         sin_resultados_visto = None   # aviso de "sin resultados" a la espera
+        motivo_error = None           # aviso de mantenimiento/formato del bot
         inicio = asyncio.get_event_loop().time()
         primer_msg_en = None   # para medir la latencia real del bot
 
@@ -475,6 +484,21 @@ async def run_command(
                         continue
                     sin_resultados_visto = texto
                     continue
+
+                # 2b. Aviso de mantenimiento o formato inválido del proveedor.
+                #    Se clasifica con los filtros del bot para no confundirlo
+                #    con una respuesta de datos (solo mensajes de texto sin
+                #    la cabecera "➮" del formato Bitx).
+                if texto and not msg.media and "➮" not in texto:
+                    clasif = classify_bot_response(texto, bot_name=bot_username)
+                    if clasif.code in (BOT_UNAVAILABLE, INVALID_INPUT, PROVIDER_ERROR):
+                        motivo_error = clasif
+                        log_bot_event(
+                            bot_name=bot_username, query_type=command_key,
+                            classification=clasif.code, has_valid_data=False,
+                            final_result="provider_notice", response_snippet=texto,
+                        )
+                        break
 
                 # 3. Texto con datos → parsear y acumular.
                 #    Se procesa ANTES del media: el bot adjunta el título y el
@@ -581,14 +605,27 @@ async def run_command(
 
             await asyncio.sleep(POLL_INTERVAL)
 
+        # Aviso explícito de mantenimiento/formato del bot: se respeta su
+        # código (BOT_UNAVAILABLE / INVALID_INPUT / PROVIDER_ERROR).
+        if motivo_error is not None and not result.files and not result.photos and not texto_final:
+            raise BotResponseError(
+                f"{etiqueta}: {motivo_error.reason}", code=motivo_error.code,
+            )
+
         # Si el bot avisó de "sin resultados" y nunca llegó un documento, ese
         # es el motivo real (más útil que "no respondió a tiempo").
         if sin_resultados_visto and not result.files and not result.photos:
             raise SinResultadosError(mensaje_legible(sin_resultados_visto))
 
         if not texto_final and not result.files and not result.photos:
-            raise Exception(
-                f"El bot no respondió a tiempo ({etiqueta}). Inténtalo nuevamente."
+            log_bot_event(
+                bot_name=bot_username, query_type=command_key,
+                classification=BOT_NO_RESPONSE, has_valid_data=False,
+                final_result="timeout",
+            )
+            raise BotResponseError(
+                f"El bot no respondió a tiempo ({etiqueta}). Inténtalo nuevamente.",
+                code=BOT_NO_RESPONSE,
             )
 
         # ── Enriquecer con el .txt adjunto ───────────────────────────────

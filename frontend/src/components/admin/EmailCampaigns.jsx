@@ -519,6 +519,9 @@ export default function EmailCampaigns() {
                 title={alert.title}
                 message={alert.message}
                 type={alert.type}
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
             />
         </div>
     );

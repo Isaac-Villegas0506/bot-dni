@@ -93,7 +93,7 @@ export default function Venezolanos() {
         return () => clearTimeout(timer);
     }, [showExitModal, exitCountDown]);
 
-    const mostrarAlerta = (type, title, message) => setAlert({ isOpen: true, type, title, message });
+    const mostrarAlerta = (type, title, message) => setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
 
     const abrirOpcion = (option) => {
         setSelectedOption(option);
@@ -151,7 +151,7 @@ export default function Venezolanos() {
             }, { timeoutMs: QUERY_TIMEOUTS.generador, registerAbort });
             const data = await res.json();
             if (!res.ok) {
-                const error = mensajeDeError({ status: res.status, detail: data.detail }, 'dni');
+                const error = mensajeDeError({ status: res.status, detail: data.detail, error_code: data.error_code, field: data.field }, 'dni');
                 mostrarAlerta(error.type, error.title, error.message);
                 return;
             }
@@ -523,7 +523,11 @@ export default function Venezolanos() {
             />
 
             <HelpModal isOpen={helpModal.isOpen} onClose={() => setHelpModal({ isOpen: false })} {...helpModal} />
-            <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type} />
+            <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type}
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
+            />
         </div>
     );
 }

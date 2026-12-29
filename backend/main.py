@@ -36,6 +36,22 @@ from middleware.admin_audit import AdminAuditMiddleware
 import alerts
 import abuse_detection
 from telegram.gastos_parser import parse_consumos_pdf, parse_historial_txt
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from telegram.error_classifier import (
+    INVALID_INPUT as ERR_INVALID_INPUT,
+    NO_DATA_FOUND as ERR_NO_DATA_FOUND,
+    NO_RESULTS as ERR_NO_RESULTS,
+    SERVER_ERROR as ERR_SERVER_ERROR,
+    SERVER_TIMEOUT as ERR_SERVER_TIMEOUT,
+    BOT_NO_RESPONSE as ERR_BOT_NO_RESPONSE,
+    BOT_UNAVAILABLE as ERR_BOT_UNAVAILABLE,
+    PROVIDER_ERROR as ERR_PROVIDER_ERROR,
+    UNKNOWN_ERROR as ERR_UNKNOWN_ERROR,
+    classify_http_error,
+    decode_error_tags,
+)
+from telegram.exceptions import BotResponseError
 
 # ─── Endurecimiento administrativo ────────────────────────────────────────
 # La autorización de administrador ya no es "role == 'admin'": exige además
@@ -88,6 +104,103 @@ app = FastAPI(
 )
 
 
+# Códigos de error -> estado HTTP coherente (ver telegram/error_classifier.py).
+_CODE_HTTP_STATUS = {
+    ERR_INVALID_INPUT: 400,
+    ERR_NO_DATA_FOUND: 404,
+    ERR_NO_RESULTS: 404,
+    ERR_SERVER_ERROR: 500,
+    ERR_SERVER_TIMEOUT: 504,
+    ERR_BOT_NO_RESPONSE: 502,
+    ERR_BOT_UNAVAILABLE: 503,
+    ERR_PROVIDER_ERROR: 502,
+    ERR_UNKNOWN_ERROR: 500,
+}
+
+# Mensajes seguros para el usuario final (nunca exponen nombres de bots,
+# credenciales ni detalles internos del proveedor).
+_CODE_SAFE_DETAIL = {
+    ERR_INVALID_INPUT: "Los datos enviados no tienen un formato válido. Revisa el campo indicado y vuelve a intentarlo.",
+    ERR_NO_DATA_FOUND: "No se encontraron datos para los criterios ingresados.",
+    ERR_NO_RESULTS: "La consulta se procesó correctamente, pero no se obtuvieron coincidencias.",
+    ERR_SERVER_TIMEOUT: "El servicio tardó demasiado en responder. Vuelve a intentarlo en unos segundos.",
+    ERR_BOT_NO_RESPONSE: "El proveedor no devolvió una respuesta a tiempo. El sistema ya cambió a otro proveedor disponible; vuelve a intentarlo en unos segundos.",
+    ERR_BOT_UNAVAILABLE: "El proveedor está temporalmente no disponible. Vuelve a intentarlo en unos segundos.",
+    ERR_PROVIDER_ERROR: "El proveedor devolvió un error temporal. No es un problema de tus datos; vuelve a intentarlo en unos segundos.",
+    ERR_SERVER_ERROR: "No pudimos completar la operación. Nuestro equipo ha recibido el registro del problema.",
+    ERR_UNKNOWN_ERROR: "No pudimos interpretar la respuesta del proveedor. El evento quedó registrado; vuelve a intentarlo en unos momentos.",
+}
+
+
+def _http_error(status_code: int, detail, code: str | None = None, *, field: str | None = None, headers: dict | None = None):
+    """Crea una HTTPException con su código estandarizado adjunto."""
+    exc = HTTPException(status_code=status_code, detail=detail, headers=headers)
+    if code:
+        exc.error_code = code
+    if field:
+        exc.field = field
+    return exc
+
+
+def _error_response(status_code: int, detail, code: str | None = None, *, field: str | None = None,
+                    headers: dict | None = None, exc: HTTPException | None = None) -> JSONResponse:
+    """Respuesta JSON uniforme: conserva `detail` y añade `error_code`."""
+    code = (
+        code
+        or getattr(exc, "error_code", None)
+        or (detail.get("code") if isinstance(detail, dict) else None)
+    )
+    field = field or getattr(exc, "field", None)
+    extra = classify_http_error(status_code, detail, code, field)
+    contenido = {"detail": detail, **extra}
+    # `code` interno de detalles existentes (cupos, créditos) se conserva tal
+    # cual dentro de detail; no se duplica en la raíz para no romper el contrato.
+    return JSONResponse(
+        status_code=status_code,
+        content=contenido,
+        headers=headers or {},
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_exception_handler(request: Request, exc: StarletteHTTPException):
+    """Añade `error_code` (y `field` si aplica) a toda HTTPException.
+
+    Antes el frontend tenía que adivinar el error por el status o por el texto;
+    ahora el backend es la fuente de verdad con los códigos de error_classifier.
+    """
+    return _error_response(
+        exc.status_code,
+        exc.detail,
+        getattr(exc, "error_code", None),
+        field=getattr(exc, "field", None),
+        headers=dict(getattr(exc, "headers", None) or {}),
+        exc=exc,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Error de formato en el cuerpo/parámetros: 422 con INVALID_INPUT y campo."""
+    errores = exc.errors() if hasattr(exc, "errors") else []
+    campo = None
+    for err in errores:
+        loc = [p for p in (err.get("loc") or []) if isinstance(p, (str, int))]
+        if loc:
+            # Quita "body"/"query"/"path" del inicio si está presente.
+            if loc[0] in ("body", "query", "path", "header") and len(loc) > 1:
+                loc = loc[1:]
+            campo = str(loc[0]) if loc else None
+            break
+    detalle = (
+        f"El campo '{campo}' tiene un formato incorrecto. Revisa el dato e inténtalo de nuevo."
+        if campo else
+        "Los datos enviados tienen un formato incorrecto. Revisa los campos e inténtalo de nuevo."
+    )
+    logger.info("[VALIDACION] %s %s campo=%s", request.method, request.url.path, campo)
+    return _error_response(422, detalle, ERR_INVALID_INPUT, field=campo)
+
+
 @app.exception_handler(Exception)
 async def _unhandled_exception_handler(request: Request, exc: Exception):
     """Registra el fallo y avisa por WhatsApp sin bloquear ni filtrar detalles."""
@@ -104,10 +217,14 @@ async def _unhandled_exception_handler(request: Request, exc: Exception):
         logger.error("[ALERTAS] no se pudo emitir SYSTEM_ERROR")
     return JSONResponse(
         status_code=500,
-        content={"detail": (
-            "No pudimos completar la operación. "
-            "Nuestro equipo ha recibido el registro del problema."
-        )},
+        content={
+            "detail": (
+                "No pudimos completar la operación. "
+                "Nuestro equipo ha recibido el registro del problema."
+            ),
+            "error_code": ERR_SERVER_ERROR,
+            "retryable": True,
+        },
     )
 
 # --- Static Directories ---
@@ -485,8 +602,34 @@ class Token(BaseModel):
 # --- Dependencies ---
 def internal_server_error(detail: str = (
     "No pudimos completar la operación. Nuestro equipo ha recibido el registro del problema."
-)):
-    return HTTPException(status_code=500, detail=detail)
+), exc: Exception | None = None):
+    """HTTPException con clasificación real del fallo cuando se pasa `exc`.
+
+    - BotsNoDisponiblesError -> 503 BOT_UNAVAILABLE (reintentable).
+    - BotResponseError / prefijos de código -> estado y código coherentes.
+    - Cualquier otro error interno -> 500 SERVER_ERROR (se registra en logs).
+    """
+    if exc is not None:
+        if isinstance(exc, BotsNoDisponiblesError):
+            reintentar = getattr(exc, "reintentar_en", 60)
+            return _http_error(
+                503,
+                "El servicio está temporalmente ocupado. Inténtalo nuevamente en unos momentos.",
+                ERR_BOT_UNAVAILABLE,
+                headers={"Retry-After": str(reintentar)},
+            )
+        code, msg = decode_error_tags(exc)
+        if isinstance(exc, BotResponseError) or code:
+            code = code or ERR_PROVIDER_ERROR
+            texto = CODE_SAFE_DETAIL.get(code) or CODE_SAFE_DETAIL[ERR_SERVER_ERROR]
+            if code == ERR_INVALID_INPUT and msg and len(msg) < 180 and "\n" not in msg:
+                texto = msg
+            return _http_error(
+                _CODE_HTTP_STATUS.get(code, 500),
+                texto,
+                code,
+            )
+    return _http_error(500, detail, ERR_SERVER_ERROR)
 
 async def _get_user_from_token(token: Optional[str]):
     if not token:
@@ -1571,7 +1714,7 @@ async def search_fiscalia(req: FiscaliaSearchRequest, request: Request, user: di
         raise
     except Exception as e:
         logger.error(f"Error Fiscalia API: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 # --- Admin Pydantic Models ---
 ESTADOS_USUARIO = ('active', 'banned', 'suspended')
@@ -2091,6 +2234,14 @@ async def get_bots(admin: dict = Depends(get_current_admin)):
         b['cooldown_until'] = info.get('cooldown_until')
         b['last_error'] = info.get('last_error')
         b['last_ok_at'] = info.get('last_ok_at')
+        # Estado del circuit breaker (desactivación temporal y recuperación).
+        b['breaker_state'] = info.get('breaker_state', 'closed')
+        b['breaker_reason'] = info.get('breaker_reason')
+        b['breaker_opened_at'] = info.get('breaker_opened_at')
+        b['breaker_trips'] = info.get('breaker_trips', 0)
+        b['consecutive_failures'] = info.get('consecutive_failures', 0)
+        b['total_failures'] = info.get('total_failures', 0)
+        b['total_success'] = info.get('total_success', 0)
         b['is_available'] = b['disponible']
         b['en_pool'] = bool(info)
         b['account_ids'] = cuentas_por_bot.get(_nombre_bot(b.get('username')).lower(), [])
@@ -2111,6 +2262,13 @@ async def get_bots(admin: dict = Depends(get_current_admin)):
             'cooldown_until': info.get('cooldown_until'),
             'last_error': info.get('last_error'),
             'last_ok_at': info.get('last_ok_at'),
+            'breaker_state': info.get('breaker_state', 'closed'),
+            'breaker_reason': info.get('breaker_reason'),
+            'breaker_opened_at': info.get('breaker_opened_at'),
+            'breaker_trips': info.get('breaker_trips', 0),
+            'consecutive_failures': info.get('consecutive_failures', 0),
+            'total_failures': info.get('total_failures', 0),
+            'total_success': info.get('total_success', 0),
             'is_available': info.get('disponible', True),
             'en_pool': True,
             'account_ids': cuentas_por_bot.get(nombre.lower(), []),
@@ -2905,7 +3063,7 @@ async def generate_c4_blue_api(request: Request, dni_data: dict = Body(...), use
         raise
     except Exception as e:
         logger.error(f"Error C4 Blue API: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 @app.post("/api/reniec/c4-inscripcion")
 async def generate_c4_inscripcion_api(request: Request, dni_data: dict = Body(...), user: dict = Depends(get_current_user)):
@@ -2941,7 +3099,7 @@ async def generate_c4_inscripcion_api(request: Request, dni_data: dict = Body(..
         raise
     except Exception as e:
         logger.error(f"Error C4 Inscripcion API: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 @app.post("/api/reniec/dnie")
 async def generate_dnie_api(request: Request, dni_data: dict = Body(...), user: dict = Depends(get_current_user)):
@@ -2972,7 +3130,7 @@ async def generate_dnie_api(request: Request, dni_data: dict = Body(...), user: 
         raise
     except Exception as e:
         logger.error(f"Error DNI Electronico API: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 @app.post("/api/reniec/dni-azul")
 async def generate_dni_azul_api(request: Request, dni_data: dict = Body(...), user: dict = Depends(get_current_user)):
@@ -3002,7 +3160,7 @@ async def generate_dni_azul_api(request: Request, dni_data: dict = Body(...), us
         raise
     except Exception as e:
         logger.error(f"Error DNI Azul API: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 @app.post("/api/reniec/dni-amarillo")
 async def generate_dni_amarillo_api(request: Request, dni_data: dict = Body(...), user: dict = Depends(get_current_user)):
@@ -3032,7 +3190,7 @@ async def generate_dni_amarillo_api(request: Request, dni_data: dict = Body(...)
         raise
     except Exception as e:
         logger.error(f"Error DNI Amarillo API: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 @app.get("/api/user/history")
 async def get_history(
@@ -3242,7 +3400,7 @@ async def _certificado_antecedentes(
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Error {etiqueta_log} ({mensaje_error}): {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 @app.post("/api/policiales/antpol")
@@ -3373,7 +3531,7 @@ async def search_delitos_api(request: Request, data: dict = Body(...), user: dic
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Error Delitos API: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 @app.post("/api/facial/search")
 async def search_facial_api(
@@ -3436,7 +3594,7 @@ async def search_facial_api(
         raise
     except Exception as e:
         logger.error(f"Error Búsqueda Facial API: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 @app.post("/api/reniec/arbol")
 @app.post("/api/familiares/pdf")
@@ -3491,7 +3649,7 @@ async def get_familiares_texto(request: Request, body: DniRequest, Authorization
         raise
     except Exception as e:
         logger.error(f"Error Familiares Texto API: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 @app.post("/api/familiares/arbol_visual")
 async def get_familiares_arbol_visual(request: Request, body: DniRequest, Authorization: Optional[str] = Header(None)):
@@ -3536,7 +3694,7 @@ async def get_familiares_arbol_visual(request: Request, body: DniRequest, Author
         raise
     except Exception as e:
         logger.error(f"Error Familiares Arbol Visual API: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 
@@ -3590,7 +3748,7 @@ async def get_numeros_por_dni(request: Request, body: DniRequest, Authorization:
         err_msg = str(e)
         if "POR FAVOR ESPERA" in err_msg:
             raise HTTPException(429, detail=err_msg)
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 class MetadataRequest(BaseModel):
@@ -3640,7 +3798,7 @@ async def get_metadata_info(request: Request, body: MetadataRequest, Authorizati
         err_msg = str(e)
         if "POR FAVOR ESPERA" in err_msg:
             raise HTTPException(429, detail=err_msg)
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 class PhoneRequest(BaseModel):
     phone: str
@@ -3687,10 +3845,14 @@ async def get_info_linea(request: Request, body: PhoneRequest, Authorization: Op
         logger.error(f"Error Telefono Info Linea API: {e}")
         err_msg = str(e)
         if "UNKNOWN_RESPONSE" in err_msg:
-            raise HTTPException(422, detail="No se encontraron datos. Intente nuevamente en 10 segundos.")
+            raise _http_error(
+                502,
+                "No pudimos interpretar la respuesta del proveedor. Vuelve a intentarlo en unos segundos.",
+                ERR_UNKNOWN_ERROR,
+            )
         if "POR FAVOR ESPERA" in err_msg:
             raise HTTPException(429, detail=err_msg)
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 @app.post("/api/telefono/verificador-operadora")
@@ -3732,7 +3894,7 @@ async def get_verificador_operadora(request: Request, body: PhoneRequest, Author
         err_msg = str(e)
         if "POR FAVOR ESPERA" in err_msg:
             raise HTTPException(429, detail=err_msg)
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 def _telp_texto_compatible(result: dict, phone: str) -> str:
@@ -3808,10 +3970,14 @@ async def get_titular_numero(request: Request, body: PhoneRequest, Authorization
         logger.error(f"Error Titular Numero API: {e}")
         err_msg = str(e)
         if "UNKNOWN_RESPONSE" in err_msg:
-            raise HTTPException(422, detail="No se encontraron datos. Verifique el número e intente nuevamente en 10 o 15 segundos.")
+            raise _http_error(
+                502,
+                "No pudimos interpretar la respuesta del proveedor. Vuelve a intentarlo en unos segundos.",
+                ERR_UNKNOWN_ERROR,
+            )
         if "POR FAVOR ESPERA" in err_msg:
             raise HTTPException(429, detail=err_msg)
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 def _visibilidad_fotos() -> str:
@@ -3964,7 +4130,7 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
                 raise HTTPException(404, detail="No se encontraron datos, vuelve a intentar.")
             
             logger.error("Error Premium Search", exc_info=True)
-            raise internal_server_error()
+            raise internal_server_error(e)
 
     # BASIC SEARCH LOGIC
     # Log search for both registered and unregistered users
@@ -4069,6 +4235,12 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
     except Exception as e:
         logger.error(f"Error API DNI: {e}")
         err_msg = str(e)
+        if isinstance(e, BotResponseError) or any(
+            err_msg.strip().upper().startswith(f"{c}:")
+            for c in _CODE_HTTP_STATUS
+        ):
+            set_execution_meta(error_code="bot_error", error_message=err_msg)
+            raise internal_server_error(e)
         if "POR FAVOR ESPERA" in err_msg:
             raise HTTPException(
                 429,
@@ -4079,7 +4251,7 @@ async def get_dni_data(request: Request, dni: str, type: Optional[str] = "basic"
         # El fallo viene del bot/parser (no es «sin resultados»): que el
         # historial y la alerta lo distingan de un 404.
         set_execution_meta(error_code="bot_error", error_message=err_msg)
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 @app.get("/api/search/name")
 async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", ap_materno: str = "", user: Optional[dict] = Depends(get_optional_user), x_turnstile_token: Optional[str] = Header(None)):
@@ -4134,10 +4306,26 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
         data = await bot_client.search_with_sirius(nombres, ap_paterno, ap_materno)
         # Adapt list to dict
         if isinstance(data, list):
-            if not data: raise HTTPException(404, "No coincidences")
+            if not data:
+                raise _http_error(
+                    404,
+                    "La búsqueda se completó correctamente, pero no se encontraron coincidencias.",
+                    ERR_NO_RESULTS,
+                )
             return {"resultados": data, "archivo_url": None}
-            
-        if not data.get('resultados'): raise HTTPException(404, "No coincidences")
+
+        if not data.get('resultados'):
+            if data.get('error_code') == ERR_NO_RESULTS:
+                raise _http_error(
+                    404,
+                    "La búsqueda se completó correctamente, pero no se encontraron coincidencias.",
+                    ERR_NO_RESULTS,
+                )
+            raise _http_error(
+                404,
+                "No se encontraron datos asociados a ese nombre.",
+                ERR_NO_DATA_FOUND,
+            )
         return data
 
 
@@ -4168,11 +4356,15 @@ async def search_by_name(request: Request, nombres: str, ap_paterno: str = "", a
              set_execution_meta(error_code="no_results", error_message=clean_msg or err_msg)
              raise HTTPException(404, detail=clean_msg or "No se encontraron personas con esos nombres.")
 
+        if "BOT_UNAVAILABLE" in err_msg:
+            set_execution_meta(error_code="bot_unavailable", error_message=err_msg)
+            raise internal_server_error(e)
+
         if "POR FAVOR ESPERA" in err_msg:
             set_execution_meta(error_code="rate_limited", error_message=err_msg)
             raise HTTPException(429, detail=err_msg)
         set_execution_meta(error_code="bot_error", error_message=err_msg)
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 # ===================================================================== #
@@ -4714,7 +4906,7 @@ async def generate_record_api(request: Request, body_data: dict = Body(...), use
         # Los bots señalan "sin datos" con este prefijo en vez de SinResultadosError.
         if "UNKNOWN_RESPONSE" in str(e) or "No se encontraron datos" in str(e):
             raise HTTPException(status_code=404, detail="No se encontraron datos para la consulta.")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 # ─── Banners Endpoints ────────────────────────────────────────────────────────
 
@@ -4804,7 +4996,7 @@ async def _consulta_vehiculo(
         if "UNKNOWN_RESPONSE" in str(e) or "No se encontraron datos" in str(e):
             raise HTTPException(status_code=404, detail="No se encontraron datos para esa placa.")
         logger.error(f"Error {etiqueta_log}: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 @app.post("/api/vehiculos/placa")
@@ -4921,7 +5113,7 @@ async def _consulta_acta(
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Error {etiqueta_log}: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 @app.post("/api/actas/nacimiento")
@@ -5053,7 +5245,7 @@ async def _consulta_sunat(
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Error {etiqueta_log}: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 @app.post("/api/sunat/ruc-por-dni")
@@ -5183,7 +5375,7 @@ async def _consulta_propiedad(
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Error {etiqueta_log}: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 @app.post("/api/propiedades/boleta")
@@ -5320,7 +5512,7 @@ async def _consulta_receta(
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Error {etiqueta_log}: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 @app.post("/api/recetas/essalud")
@@ -5634,7 +5826,7 @@ async def _consulta_voucher(
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Error {etiqueta_log}: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 def _voucher_nombre(valor, campo: str = "nombre") -> str:
@@ -5865,7 +6057,7 @@ async def _consulta_venezuela(
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         logger.error(f"Error {etiqueta_log}: {e}")
-        raise internal_server_error()
+        raise internal_server_error(e)
 
 
 @app.post("/api/venezolanos/nombres")

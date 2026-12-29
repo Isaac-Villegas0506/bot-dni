@@ -185,10 +185,10 @@ export default function Sunat() {
 
             const data = await res.json();
             if (!res.ok) {
-                const { type, title, message } = mensajeDeError(
-                    { status: res.status, detail: data.detail }, 'dni', texto,
+                const { type, title, message, errorCode = null, field = null, retryable = false } = mensajeDeError(
+                    { status: res.status, detail: data.detail, error_code: data.error_code, field: data.field }, 'dni', texto,
                 );
-                setAlert({ isOpen: true, type, title, message });
+                setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
                 return;
             }
 
@@ -198,8 +198,8 @@ export default function Sunat() {
             setExitCountDown(5);
             setView('result');
         } catch (err) {
-            const { type, title, message } = mensajeDeError(err, 'dni', texto);
-            setAlert({ isOpen: true, type, title, message });
+            const { type, title, message, errorCode = null, field = null, retryable = false } = mensajeDeError(err, 'dni', texto);
+            setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
         } finally {
             hideLoading();
             setLoading(false);
@@ -448,6 +448,9 @@ export default function Sunat() {
                 title={alert.title}
                 message={alert.message}
                 type={alert.type}
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
             />
         </div>
     );

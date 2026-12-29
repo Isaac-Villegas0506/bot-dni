@@ -583,8 +583,28 @@ class BotPool:
                 e["consecutive_failures"] = int(e.get("consecutive_failures", 0)) + 1
                 e["total_failures"] = int(e.get("total_failures", 0)) + 1
 
-            if aplicar_cooldown:
-                segundos = 0
+            segundos = 0
+            breaker_abierto = False
+            if outcome == "error":
+                # El circuit breaker se evalúa SIEMPRE, aunque el cooldown por
+                # pareja (bot, cuenta) esté desactivado: un bot que dejó de
+                # responder debe apartarse tras superar el umbral.
+                e["last_error"] = error or "Error de conexión con el bot"
+                if e["consecutive_failures"] >= BOT_BREAKER_FAIL_THRESHOLD:
+                    e["breaker_trips"] = int(e.get("breaker_trips", 0)) + 1
+                    e["breaker_state"] = "open"
+                    e["breaker_opened_at"] = ahora
+                    e["breaker_reason"] = e["last_error"]
+                    backoff = BOT_BREAKER_COOLDOWN_SECONDS * (2 ** min(4, e["breaker_trips"] - 1))
+                    segundos = int(cooldown_segundos or min(BOT_BREAKER_MAX_COOLDOWN_SECONDS, backoff))
+                    breaker_abierto = True
+                    print(
+                        f"[POOL] Circuit breaker ABIERTO para {bot_name} "
+                        f"({e['consecutive_failures']} fallos consecutivos, enfriamiento {segundos}s): {e['last_error']}"
+                    )
+                elif aplicar_cooldown:
+                    segundos = int(cooldown_segundos or COOLDOWN_ERROR_SEGUNDOS)
+            elif aplicar_cooldown:
                 if outcome == "success":
                     segundos = int(cooldown_segundos or self.cooldown_segundos)
                     e["last_ok"] = ahora
@@ -592,27 +612,12 @@ class BotPool:
                 elif outcome == "antispam":
                     segundos = int(cooldown_segundos or self.cooldown_segundos)
                     e["last_error"] = error or "El bot pidió esperar"
-                elif outcome == "error":
-                    e["last_error"] = error or "Error de conexión con el bot"
-                    if e["consecutive_failures"] >= BOT_BREAKER_FAIL_THRESHOLD:
-                        e["breaker_trips"] = int(e.get("breaker_trips", 0)) + 1
-                        e["breaker_state"] = "open"
-                        e["breaker_opened_at"] = ahora
-                        e["breaker_reason"] = e["last_error"]
-                        backoff = BOT_BREAKER_COOLDOWN_SECONDS * (2 ** min(4, e["breaker_trips"] - 1))
-                        segundos = int(cooldown_segundos or min(BOT_BREAKER_MAX_COOLDOWN_SECONDS, backoff))
-                        print(
-                            f"[POOL] Circuit breaker ABIERTO para {bot_name} "
-                            f"({e['consecutive_failures']} fallos consecutivos, enfriamiento {segundos}s): {e['last_error']}"
-                        )
-                    else:
-                        segundos = int(cooldown_segundos or COOLDOWN_ERROR_SEGUNDOS)
                 elif outcome == "sin_resultados":
                     e["last_error"] = None
-                if segundos > 0:
-                    e["cooldown_hasta"] = ahora + segundos
-                    e["status"] = "cooldown" if outcome != "error" else "error"
-            guardar = aplicar_cooldown and outcome in ("success", "antispam", "error")
+            if segundos > 0:
+                e["cooldown_hasta"] = max(e["cooldown_hasta"], ahora + segundos) if breaker_abierto else ahora + segundos
+                e["status"] = "cooldown" if outcome != "error" else "error"
+            guardar = (aplicar_cooldown or breaker_abierto) and outcome in ("success", "antispam", "error")
         if guardar:
             await self._persistir(bot_name)
 

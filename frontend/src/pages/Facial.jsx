@@ -265,6 +265,9 @@ export default function Facial() {
                 message={alert.message}
                 autoClose={true}
                 duration={15000}
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
             />
 
             {/* Encabezado de la página */}

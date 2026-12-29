@@ -6,7 +6,18 @@ Consulta de operadora telefónica — extraído de BotClient.query_operadora()
 from __future__ import annotations
 import asyncio
 import re
-from telegram.exceptions import SinResultadosError
+from telegram.exceptions import SinResultadosError, BotResponseError
+from telegram.error_classifier import (
+    BOT_NO_RESPONSE,
+    BOT_UNAVAILABLE,
+    INVALID_INPUT,
+    NO_DATA_FOUND,
+    NO_RESULTS,
+    PROVIDER_ERROR,
+    UNKNOWN_ERROR,
+    classify_bot_response,
+    log_bot_event,
+)
 from telegram.guards import is_sin_resultados, check_antispam
 from config.bots import FREE_BOTS
 from query_context import set_execution_meta
@@ -54,6 +65,7 @@ def _segundos(texto: str):
 
 
 async def _consultar_en(bot: str, active_client, phone: str) -> dict:
+    inicio = time.monotonic()
     try:
         prior = await active_client.get_messages(bot, limit=1)
         baseline_id = prior[0].id if prior else 0
@@ -63,27 +75,63 @@ async def _consultar_en(bot: str, active_client, phone: str) -> dict:
     print(f"📡 Enviando /op {phone} a {bot}...")
     await active_client.send_message(bot, f"/op {phone}")
     await asyncio.sleep(3)
+    ultimo_texto = ""
 
     for i in range(8):
-        msgs = await active_client.get_messages(bot, limit=1)
+        try:
+            msgs = await active_client.get_messages(bot, limit=1)
+        except Exception:
+            msgs = []
         if not msgs:
             await asyncio.sleep(2)
             continue
 
         msg = msgs[0]
         text = msg.text or ""
+        ultimo_texto = text
         is_new = msg.id > baseline_id
 
         spam = check_antispam(text)
         if spam:
+            log_bot_event(
+                bot_name=bot, query_type="operadora", classification=BOT_UNAVAILABLE,
+                latency_ms=(time.monotonic() - inicio) * 1000,
+                final_result="antispam", response_snippet=text,
+            )
             raise RuntimeError(spam)
 
         if is_sin_resultados(text):
+            log_bot_event(
+                bot_name=bot, query_type="operadora", classification=NO_DATA_FOUND,
+                latency_ms=(time.monotonic() - inicio) * 1000,
+                final_result="no_data", response_snippet=text,
+            )
             raise SinResultadosError(text)
 
         if any(k in text.lower() for k in _WAIT_KWS):
             await asyncio.sleep(2)
             continue
+
+        clasif = classify_bot_response(text, bot_name=bot)
+        if is_new and clasif.code == INVALID_INPUT:
+            log_bot_event(
+                bot_name=bot, query_type="operadora", classification=INVALID_INPUT,
+                latency_ms=(time.monotonic() - inicio) * 1000,
+                final_result="invalid_input", response_snippet=text,
+            )
+            raise BotResponseError(
+                "El número no tiene un formato válido para el proveedor.",
+                code=INVALID_INPUT,
+            )
+        if is_new and clasif.code in (BOT_UNAVAILABLE, PROVIDER_ERROR):
+            log_bot_event(
+                bot_name=bot, query_type="operadora", classification=clasif.code,
+                latency_ms=(time.monotonic() - inicio) * 1000,
+                final_result="provider_error", response_snippet=text,
+            )
+            raise BotResponseError(clasif.reason, code=clasif.code)
+        if is_new and clasif.code in (NO_DATA_FOUND, NO_RESULTS) and "OPERADOR" not in text.upper():
+            raise SinResultadosError(text)
 
         text_upper = text.upper()
         is_op = (
@@ -121,7 +169,18 @@ async def _consultar_en(bot: str, active_client, phone: str) -> dict:
             print(f"⏳ {bot} ({i+1}/8): respuesta intermedia...")
         await asyncio.sleep(2)
 
-    raise RuntimeError(f"{bot} no respondió con datos")
+    codigo = UNKNOWN_ERROR if ultimo_texto else BOT_NO_RESPONSE
+    log_bot_event(
+        bot_name=bot, query_type="operadora", classification=codigo,
+        latency_ms=(time.monotonic() - inicio) * 1000,
+        final_result="unknown_response" if ultimo_texto else "timeout",
+        response_snippet=ultimo_texto,
+    )
+    raise BotResponseError(
+        f"{bot} no respondió con datos" if not ultimo_texto
+        else f"Respuesta no reconocida de {bot}",
+        code=codigo,
+    )
 
 
 async def query_operadora(
@@ -197,6 +256,17 @@ async def query_operadora(
         except SinResultadosError:
             await _liberar(bot_pool, bot, "sin_resultados")
             raise
+        except BotResponseError as e:
+            msg = str(e)
+            print(f"⚠️ Error {bot}: {msg}")
+            if e.code == INVALID_INPUT:
+                # Formato inválido: no se penaliza al bot ni se rota.
+                await _liberar(bot_pool, bot, "sin_resultados")
+                raise
+            await _liberar(bot_pool, bot, "error", error=msg,
+                           aplicar_cooldown=not solo_bot)
+            last_err = msg
+            continue
         except Exception as e:
             print(f"⚠️ Error {bot}: {e}")
             msg = str(e)
@@ -210,5 +280,9 @@ async def query_operadora(
             continue
 
     if last_err and "POR FAVOR ESPERA" in str(last_err):
-        raise Exception(last_err)
-    raise SinResultadosError(last_err or "No se pudo verificar la operadora.")
+        raise RuntimeError(last_err)
+    # Ningún proveedor respondió: es un fallo técnico, no «sin resultados».
+    raise BotResponseError(
+        last_err or "No se pudo verificar la operadora en los proveedores disponibles.",
+        code=BOT_NO_RESPONSE,
+    )

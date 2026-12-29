@@ -305,11 +305,15 @@ export default function Vehiculos() {
       setView('result');
 
     } catch (error) {
+      const fallo = mensajeDeError(error, 'placa');
       setAlert({
         isOpen: true,
-        type: mensajeDeError(error, 'placa').type,
-        title: mensajeDeError(error, 'placa').title,
-        message: mensajeDeError(error, 'placa').message
+        type: fallo.type,
+        title: fallo.title,
+        message: fallo.message,
+        errorCode: fallo.errorCode || null,
+        field: fallo.field || null,
+        retryable: Boolean(fallo.retryable)
       });
     } finally {
       hideLoading();
@@ -570,7 +574,10 @@ export default function Vehiculos() {
         onClose={() => setAlert({ ...alert, isOpen: false })}
         type={alert.type}
         message={alert.message}
-      />
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
+            />
     </div>
   );
 }

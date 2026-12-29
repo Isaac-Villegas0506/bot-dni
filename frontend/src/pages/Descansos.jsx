@@ -170,7 +170,7 @@ export default function Descansos() {
         return () => clearTimeout(timer);
     }, [showExitModal, exitCountDown]);
 
-    const mostrarAlerta = (type, title, message) => setAlert({ isOpen: true, type, title, message });
+    const mostrarAlerta = (type, title, message) => setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
 
     const abrirOpcion = (option) => {
         setSelectedOption(option);
@@ -218,7 +218,7 @@ export default function Descansos() {
             }, { timeoutMs: QUERY_TIMEOUTS.generador, registerAbort });
             const data = await res.json();
             if (!res.ok) {
-                const fallo = mensajeDeError({ status: res.status, detail: data.detail }, 'documento');
+                const fallo = mensajeDeError({ status: res.status, detail: data.detail, error_code: data.error_code, field: data.field }, 'documento');
                 mostrarAlerta(fallo.type, fallo.title, fallo.message);
                 return;
             }
@@ -416,7 +416,11 @@ export default function Descansos() {
             />
 
             <HelpModal isOpen={helpModal.isOpen} onClose={() => setHelpModal({ isOpen: false })} {...helpModal} />
-            <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type} />
+            <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type}
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
+            />
         </div>
     );
 }

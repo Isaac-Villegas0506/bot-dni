@@ -27,6 +27,7 @@ export function useHomeModals({
     const [localTitle, setLocalTitle] = useState(null);
     const alertType = alertMeta?.type ?? localType;
     const alertTitle = alertMeta?.title ?? localTitle;
+    const alertExtra = alertMeta?.extra ?? {};
 
     const [showCaptcha, setShowCaptcha] = useState(false);
     const [captchaToken, setCaptchaToken] = useState(null);
@@ -42,9 +43,10 @@ export function useHomeModals({
      * `type`: success | error | warning | info | insufficient_credits.
      * Cada caso tiene su icono, color y título en AlertModal.
      */
-    const alert = (message, type = 'info', title = null) => {
+    const alert = (message, type = 'info', title = null, extra = null) => {
         (alertMeta?.setType || setLocalType)(type);
         (alertMeta?.setTitle || setLocalTitle)(title);
+        (alertMeta?.setExtra || (() => {}))(extra || {});
         setAlertMessage(message);
     };
 
@@ -52,6 +54,7 @@ export function useHomeModals({
         setAlertMessage(null);
         (alertMeta?.setTitle || setLocalTitle)(null);
         (alertMeta?.setType || setLocalType)('info');
+        (alertMeta?.setExtra || (() => {}))({});
     };
 
     const openCaptcha = (pendiente) => {
@@ -137,7 +140,12 @@ export function useHomeModals({
 
     return {
         optionModal, openOptions, closeOptions, confirmOption,
-        alertMessage, alertType, alertTitle, alert, clearAlert,
+        alertMessage, alertType, alertTitle,
+        alertErrorCode: alertExtra?.errorCode || null,
+        alertField: alertExtra?.field || null,
+        alertRetryable: Boolean(alertExtra?.retryable),
+        alertOnRetry: alertExtra?.onRetry || null,
+        alert, clearAlert,
         showCaptcha, openCaptcha, closeCaptcha,
         captchaKey, handleCaptchaSuccess, captchaToken, setCaptchaToken,
     };

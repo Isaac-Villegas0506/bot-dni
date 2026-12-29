@@ -35,6 +35,10 @@ export default function HomeModals({ modals, user, darkMode, onLoginClick, quota
                 message={modals.alertMessage}
                 title={modals.alertTitle}
                 type={modals.alertType}
+                errorCode={modals.alertErrorCode || null}
+                field={modals.alertField || null}
+                retryable={Boolean(modals.alertRetryable)}
+                onRetry={modals.alertOnRetry || null}
                 onClose={modals.clearAlert}
             />
 

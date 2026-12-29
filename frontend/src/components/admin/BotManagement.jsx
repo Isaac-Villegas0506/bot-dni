@@ -386,7 +386,11 @@ export default function BotManagement() {
 
     return (
         <div className="space-y-6 w-full">
-            <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type} />
+            <AlertModal isOpen={alert.isOpen} onClose={() => setAlert({ ...alert, isOpen: false })} title={alert.title} message={alert.message} type={alert.type}
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
+            />
             <ConfirmationModal isOpen={modal.isOpen} onClose={() => setModal({ isOpen: false, bot: null })} onConfirm={handleDelete} title="Eliminar Bot" message={`¿Eliminar el bot ${modal.bot?.username}?`} type="danger" />
 
             {/* Header */}

@@ -292,11 +292,15 @@ export default function Fiscalia() {
       setView('result');
 
     } catch (error) {
+      const fallo = mensajeDeError(error, 'dni');
       setAlert({
         isOpen: true,
-        type: mensajeDeError(error, 'dni').type,
-        title: mensajeDeError(error, 'dni').title,
-        message: mensajeDeError(error, 'dni').message
+        type: fallo.type,
+        title: fallo.title,
+        message: fallo.message,
+        errorCode: fallo.errorCode || null,
+        field: fallo.field || null,
+        retryable: Boolean(fallo.retryable)
       });
     } finally {
       hideLoading();
@@ -609,7 +613,10 @@ export default function Fiscalia() {
         onClose={() => setAlert({ ...alert, isOpen: false })}
         type={alert.type}
         message={alert.message}
-      />
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
+            />
     </div>
   );
 }

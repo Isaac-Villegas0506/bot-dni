@@ -219,12 +219,12 @@ export default function Actas() {
 
             const data = await res.json();
             if (!res.ok) {
-                const { type, title, message } = mensajeDeError(
-                    { status: res.status, detail: data.detail },
+                const { type, title, message, errorCode = null, field = null, retryable = false } = mensajeDeError(
+                    { status: res.status, detail: data.detail, error_code: data.error_code, field: data.field },
                     'dni',
                     d,
                 );
-                setAlert({ isOpen: true, type, title, message });
+                setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
                 return;
             }
 
@@ -242,8 +242,8 @@ export default function Actas() {
             setExitCountDown(5);
             setView('result');
         } catch (err) {
-            const { type, title, message } = mensajeDeError(err, 'dni', d);
-            setAlert({ isOpen: true, type, title, message });
+            const { type, title, message, errorCode = null, field = null, retryable = false } = mensajeDeError(err, 'dni', d);
+            setAlert({ isOpen: true, type, title, message, errorCode, field, retryable });
         } finally {
             hideLoading();
             setLoading(false);
@@ -512,6 +512,9 @@ export default function Actas() {
                 title={alert.title}
                 message={alert.message}
                 type={alert.type}
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
             />
         </div>
     );

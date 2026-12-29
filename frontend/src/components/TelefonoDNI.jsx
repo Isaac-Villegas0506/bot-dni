@@ -1618,7 +1618,10 @@ export default function TelefonoDNI() {
         type={alert.type}
         message={alert.message}
         onClose={() => setAlert({ ...alert, isOpen: false })}
-      />
+                errorCode={alert.errorCode || null}
+                field={alert.field || null}
+                retryable={Boolean(alert.retryable)}
+            />
     </motion.div>
   );
 }

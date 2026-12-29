@@ -48,3 +48,15 @@ class AntiSpamError(Exception):
     def __init__(self, wait_message: str):
         self.wait_message = wait_message
         super().__init__(wait_message)
+
+
+class BotResponseError(Exception):
+    """Error clasificado devuelto por una consulta a un bot.
+
+    Lleva el código estandarizado (ver telegram.error_classifier) para que la
+    capa HTTP no tenga que adivinar el tipo de fallo por el texto del mensaje.
+    """
+
+    def __init__(self, message: str, code: str = "PROVIDER_ERROR"):
+        super().__init__(message)
+        self.code = str(code or "PROVIDER_ERROR")

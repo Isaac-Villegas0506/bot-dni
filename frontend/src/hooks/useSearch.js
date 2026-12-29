@@ -101,10 +101,12 @@ export function useSearch({ notify, onQuotaBlocked } = {}) {
      * que el mensaje llegue al modal con su tipo y título. Sin `notify` se cae
      * al estado local: así el hook sigue funcionando aislado en tests.
      */
-    const avisar = (message, type = 'info', title = null) => {
-        if (notify) notify(message, type, title);
+    const avisar = (message, type = 'info', title = null, meta = null) => {
+        if (notify) notify(message, type, title, meta);
         else setAlertMessage(message);
     };
+
+    const RE_NOMBRE = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ' .\-]+$/;
 
     useEffect(() => { sessionStorage.setItem('searchMode', searchMode); }, [searchMode]);
     useEffect(() => { sessionStorage.setItem('searchType', searchType); }, [searchType]);
@@ -120,6 +122,13 @@ export function useSearch({ notify, onQuotaBlocked } = {}) {
     }, [nameResults]);
 
     const searchDirectDni = async (dniVal, type = 'basic', captchaToken = null) => {
+        const dniLimpio = String(dniVal || '').trim();
+        if (!/^\d{8}$/.test(dniLimpio)) {
+            avisar(ERRORES_CONSULTA.dniIncompleto, 'warning', 'Formato de datos incorrecto', {
+                errorCode: 'INVALID_INPUT', field: 'dni',
+            });
+            return;
+        }
         showLoading(null, 'reniec');
         try {
             const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
@@ -147,8 +156,18 @@ export function useSearch({ notify, onQuotaBlocked } = {}) {
                     avisar(bloqueo.message, bloqueo.type, bloqueo.title);
                     return;
                 }
-                const { type, title, message } = mensajeDeRespuesta(res.status, data.detail, 'dni', dniVal);
-                avisar(message, type, title);
+                const info = mensajeDeRespuesta(
+                    res.status, data.detail, 'dni', dniVal, data.error_code || null,
+                );
+                const onRetry = (token && info.retryable)
+                    ? () => searchDirectDni(dniVal, type)
+                    : null;
+                avisar(info.message, info.type, info.title, {
+                    errorCode: info.errorCode,
+                    field: data.field || null,
+                    retryable: Boolean(info.retryable),
+                    onRetry,
+                });
                 return;
             }
 
@@ -157,16 +176,26 @@ export function useSearch({ notify, onQuotaBlocked } = {}) {
                 (!data.apellidos || data.apellidos === 'N/A N/A' || data.apellidos === 'N/A') &&
                 (!data.genero || data.genero === 'NO ESPECIFICADO');
             if (isEmpty) {
-                avisar(ERRORES_CONSULTA.dniSinDatos(dniVal), 'warning', 'Sin resultados');
+                avisar(ERRORES_CONSULTA.dniSinDatos(dniVal), 'warning', 'No se encontraron datos', {
+                    errorCode: 'NO_DATA_FOUND',
+                });
                 return;
             }
             setResult(data);
             if (token) refreshUser();
         } catch (e) {
             if (e?.name === 'TimeoutError') {
-                avisar(ERRORES_RED.timeout, 'warning', 'La consulta tardó demasiado');
+                avisar(ERRORES_RED.timeout, 'error', 'El servidor no respondió a tiempo', {
+                    errorCode: 'SERVER_TIMEOUT',
+                    retryable: true,
+                    onRetry: token ? () => searchDirectDni(dniVal, type) : null,
+                });
             } else {
-                avisar(mensajeDeExcepcion(e), 'error', 'No se pudo completar la consulta');
+                avisar(mensajeDeExcepcion(e), 'error', 'No se pudo completar la consulta', {
+                    errorCode: e instanceof TypeError ? 'SERVER_ERROR' : null,
+                    retryable: true,
+                    onRetry: token ? () => searchDirectDni(dniVal, type) : null,
+                });
                 if (e?.message?.includes('Regístrate')) openWelcomeModal();
             }
         } finally {
@@ -176,6 +205,21 @@ export function useSearch({ notify, onQuotaBlocked } = {}) {
     };
 
     const searchByName = async (n, apP, apM, captchaToken = null) => {
+        const nombre = String(n || '').trim();
+        const partes = [nombre, String(apP || '').trim(), String(apM || '').trim()];
+        if (!nombre) {
+            avisar(ERRORES_CONSULTA.nombreVacio, 'warning', 'Falta el nombre', {
+                errorCode: 'INVALID_INPUT', field: 'nombres',
+            });
+            return;
+        }
+        if (nombre.length > 60 || partes.some((p) => p && !RE_NOMBRE.test(p))
+            || partes.join(' ').length > 120) {
+            avisar(ERRORES_CONSULTA.nombreInvalido, 'warning', 'Formato de datos incorrecto', {
+                errorCode: 'INVALID_INPUT', field: 'nombres',
+            });
+            return;
+        }
         showLoading(null, 'reniec');
         setSearchMode('name');
         setTotalResults(0);
@@ -206,14 +250,32 @@ export function useSearch({ notify, onQuotaBlocked } = {}) {
                     avisar(bloqueo.message, bloqueo.type, bloqueo.title);
                     return;
                 }
-                const { type, title, message } = mensajeDeRespuesta(res.status, data.detail, 'name');
-                avisar(message, type, title);
+                const info = mensajeDeRespuesta(
+                    res.status, data.detail, 'name', '', data.error_code || null,
+                );
+                const onRetry = (token && info.retryable)
+                    ? () => searchByName(n, apP, apM)
+                    : null;
+                avisar(info.message, info.type, info.title, {
+                    errorCode: info.errorCode,
+                    field: data.field || null,
+                    retryable: Boolean(info.retryable),
+                    onRetry,
+                });
                 return;
             }
 
             const lista = Array.isArray(data) ? data : (data.resultados || []);
             if (lista.length === 0) {
-                avisar(ERRORES_CONSULTA.nombreSinDatos, 'warning', 'Sin resultados');
+                const sinCoincidencias = data && data.error_code === 'NO_RESULTS';
+                avisar(
+                    sinCoincidencias
+                        ? 'La búsqueda se procesó correctamente, pero no se obtuvieron coincidencias. Verifica los datos o prueba con otros criterios.'
+                        : ERRORES_CONSULTA.nombreSinDatos,
+                    sinCoincidencias ? 'info' : 'warning',
+                    sinCoincidencias ? 'Consulta sin resultados' : 'No se encontraron datos',
+                    { errorCode: sinCoincidencias ? 'NO_RESULTS' : 'NO_DATA_FOUND' },
+                );
                 return;
             }
 
@@ -222,9 +284,17 @@ export function useSearch({ notify, onQuotaBlocked } = {}) {
             setTotalResults(data.total_count || lista.length);
         } catch (e) {
             if (e?.name === 'TimeoutError') {
-                avisar(ERRORES_RED.timeout, 'warning', 'La búsqueda tardó demasiado');
+                avisar(ERRORES_RED.timeout, 'error', 'El servidor no respondió a tiempo', {
+                    errorCode: 'SERVER_TIMEOUT',
+                    retryable: true,
+                    onRetry: token ? () => searchByName(n, apP, apM) : null,
+                });
             } else {
-                avisar(mensajeDeExcepcion(e), 'error', 'No se pudo completar la búsqueda');
+                avisar(mensajeDeExcepcion(e), 'error', 'No se pudo completar la búsqueda', {
+                    errorCode: e instanceof TypeError ? 'SERVER_ERROR' : null,
+                    retryable: true,
+                    onRetry: token ? () => searchByName(n, apP, apM) : null,
+                });
             }
         } finally {
             hideLoading();

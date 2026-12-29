@@ -27,10 +27,13 @@ export default function Home({ darkMode }) {
     const [alertMessage, setAlertMessage] = useState(null);
     const [alertType, setAlertType] = useState('info');
     const [alertTitle, setAlertTitle] = useState(null);
+    // Metadatos del error (error_code del backend, campo, reintento).
+    const [alertMeta, setAlertMeta] = useState({});
 
-    const notificar = useCallback((message, type = 'info', title = null) => {
+    const notificar = useCallback((message, type = 'info', title = null, meta = null) => {
         setAlertType(type);
         setAlertTitle(title);
+        setAlertMeta(meta || {});
         setAlertMessage(message);
     }, []);
 
@@ -38,6 +41,7 @@ export default function Home({ darkMode }) {
         setAlertMessage(null);
         setAlertTitle(null);
         setAlertType('info');
+        setAlertMeta({});
     }, []);
 
     // Modal de búsquedas gratuitas agotadas. El backend envía el detalle real
@@ -122,7 +126,11 @@ export default function Home({ darkMode }) {
         onQuotaBlocked: abrirCuota,
         // Alertas compartidas con useSearch
         alertState: [alertMessage, setAlertMessage],
-        alertMeta: { type: alertType, title: alertTitle, setType: setAlertType, setTitle: setAlertTitle },
+        alertMeta: {
+            type: alertType, title: alertTitle,
+            setType: setAlertType, setTitle: setAlertTitle,
+            extra: alertMeta, setExtra: setAlertMeta,
+        },
     });
 
     // Auto-trigger from state (e.g. from UserHistory)
@@ -165,8 +173,10 @@ export default function Home({ darkMode }) {
     // ─── Submit handlers ──────────────────────────────────────────────────────
     const handleDniSubmit = async (e) => {
         if (e) e.preventDefault();
-        if (!dni || dni.length !== 8) {
-            notificar(ERRORES_CONSULTA.dniIncompleto, 'warning', 'DNI incompleto');
+        if (!dni || !/^\d{8}$/.test(String(dni).trim())) {
+            notificar(ERRORES_CONSULTA.dniIncompleto, 'warning', 'Formato de datos incorrecto', {
+                errorCode: 'INVALID_INPUT', field: 'dni',
+            });
             return;
         }
         if (searchType === 'premium' && !user) {
@@ -186,8 +196,17 @@ export default function Home({ darkMode }) {
 
     const handleNameSubmit = async (e) => {
         if (e) e.preventDefault();
-        if (!nombres) {
-            notificar(ERRORES_CONSULTA.nombreVacio, 'warning', 'Falta el nombre');
+        if (!nombres || !String(nombres).trim()) {
+            notificar(ERRORES_CONSULTA.nombreVacio, 'warning', 'Falta el nombre', {
+                errorCode: 'INVALID_INPUT', field: 'nombres',
+            });
+            return;
+        }
+        const RE_NOMBRE = /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ' .\-]+$/;
+        if (!RE_NOMBRE.test(String(nombres).trim()) || String(nombres).trim().length > 120) {
+            notificar(ERRORES_CONSULTA.nombreInvalido, 'warning', 'Formato de datos incorrecto', {
+                errorCode: 'INVALID_INPUT', field: 'nombres',
+            });
             return;
         }
         const parts = nombres.trim().split(/\s+/);

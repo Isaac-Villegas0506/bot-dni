@@ -57,6 +57,7 @@ export default function AlertModal({
     message,
     type = 'info',
     errorCode = null,
+    field = null,
     retryable = false,
     onRetry = null,
     autoClose = true,
@@ -178,6 +179,12 @@ export default function AlertModal({
                     );
                 })()}
 
+                {field && isInvalidInputCode && (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/20 dark:text-amber-200">
+                        Campo con error: <strong>{field}</strong>
+                    </p>
+                )}
+
                 {isInsufficientCredits && user && (
                     <ModalSection>
                         <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
@@ -208,7 +215,14 @@ export default function AlertModal({
                         className="w-full"
                     >
                         {isInsufficientCredits && <span className="material-icons-round text-[18px]" aria-hidden="true">shopping_cart</span>}
-                        <span>{isInsufficientCredits ? 'Comprar créditos' : 'Entendido'}</span>
+                        {isInvalidInputCode && <span className="material-icons-round text-[18px]" aria-hidden="true">edit</span>}
+                        <span>
+                            {isInsufficientCredits
+                                ? 'Comprar créditos'
+                                : isInvalidInputCode
+                                    ? 'Corregir datos'
+                                    : 'Entendido'}
+                        </span>
                         {effectiveAutoClose && (
                             <span className="text-xs font-medium opacity-70">
                                 ({secondsLeft}s)

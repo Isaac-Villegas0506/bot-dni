@@ -1,9 +1,21 @@
 from __future__ import annotations
 import asyncio
 import re
+import time
 import uuid
 from pathlib import Path
-from telegram.exceptions import SinResultadosError
+from telegram.exceptions import SinResultadosError, BotResponseError
+from telegram.error_classifier import (
+    BOT_NO_RESPONSE,
+    BOT_UNAVAILABLE,
+    INVALID_INPUT,
+    NO_DATA_FOUND,
+    NO_RESULTS,
+    PROVIDER_ERROR,
+    UNKNOWN_ERROR,
+    classify_bot_response,
+    log_bot_event,
+)
 from telegram.guards import is_sin_resultados, check_antispam
 from config.bots import DNI_FREE_BOTS
 from bot_pool import BotsNoDisponiblesError
@@ -193,6 +205,7 @@ async def _consultar_en(
     (secciones o lista plana), sin exigir un formato de texto único.
     """
     comando = comando or f"/dni {dni}"
+    inicio = time.monotonic()
     try:
         prior = await active_client.get_messages(bot, limit=10)
         baseline_id = max((m.id for m in prior), default=0)
@@ -206,6 +219,7 @@ async def _consultar_en(
     mejor_texto = ""
     mejor_msg = None
     mejor_campos = 0
+    no_reconocido = ""
 
     for i in range(10):
         try:
@@ -235,15 +249,54 @@ async def _consultar_en(
                     "Verifica que el numero este bien escrito."
                 )
 
+            campos_msg = _campos_en_texto(text)
+            if any(k in text.lower() for k in _WAIT_KWS) and campos_msg < 2:
+                # Estado intermedio ("procesando...", "buscando..."): se espera.
+                continue
+
+            # Clasificación por filtros específicos del bot. Una respuesta
+            # válida de no-encontrado NO penaliza al proveedor; un aviso de
+            # mantenimiento sí; una respuesta desconocida se registra y se
+            # informa como UNKNOWN_ERROR (nunca como «sin resultados»).
+            clasif = classify_bot_response(
+                text, bot_name=bot,
+                has_media=bool(getattr(msg, "media", None)),
+            )
+            lat_ms = (time.monotonic() - inicio) * 1000
+            if campos_msg < 2:
+                if clasif.code in (NO_DATA_FOUND, NO_RESULTS):
+                    log_bot_event(
+                        bot_name=bot, query_type="dni", classification=clasif.code,
+                        latency_ms=lat_ms, final_result="no_data", response_snippet=text,
+                    )
+                    raise SinResultadosError(
+                        f"No se encontraron datos para el DNI {dni}. "
+                        "Verifica que el numero este bien escrito."
+                    )
+                if clasif.code == INVALID_INPUT:
+                    log_bot_event(
+                        bot_name=bot, query_type="dni", classification=INVALID_INPUT,
+                        latency_ms=lat_ms, final_result="invalid_input", response_snippet=text,
+                    )
+                    raise BotResponseError(
+                        "El proveedor rechazó el formato del DNI.", code=INVALID_INPUT,
+                    )
+                if clasif.code in (BOT_UNAVAILABLE, PROVIDER_ERROR):
+                    log_bot_event(
+                        bot_name=bot, query_type="dni", classification=clasif.code,
+                        latency_ms=lat_ms, final_result="provider_error", response_snippet=text,
+                    )
+                    raise BotResponseError(clasif.reason, code=clasif.code)
+
             # Mensaje de error del proveedor: no es ficha, se pasa al siguiente.
             if _es_mensaje_error(text):
-                if _campos_en_texto(text) == 0:
+                if campos_msg == 0:
                     raise RuntimeError(
                         f"{bot} respondió con error: {_resumir(text)}"
                     )
 
-            if any(k in text.lower() for k in _WAIT_KWS) and _campos_en_texto(text) < 2:
-                # Estado intermedio ("procesando...", "buscando..."): se espera.
+            if clasif.code == UNKNOWN_ERROR and campos_msg < 2 and text.strip():
+                no_reconocido = text
                 continue
 
             campos = _campos_en_texto(text)
@@ -279,7 +332,21 @@ async def _consultar_en(
 
     if found_spam:
         raise RuntimeError(found_spam)
-    raise RuntimeError(f"{bot} no respondió con datos a tiempo")
+    if no_reconocido:
+        log_bot_event(
+            bot_name=bot, query_type="dni", classification=UNKNOWN_ERROR,
+            latency_ms=(time.monotonic() - inicio) * 1000,
+            final_result="unknown_response", response_snippet=no_reconocido,
+        )
+        raise BotResponseError(
+            f"Respuesta no reconocida de {bot}", code=UNKNOWN_ERROR,
+        )
+    log_bot_event(
+        bot_name=bot, query_type="dni", classification=BOT_NO_RESPONSE,
+        latency_ms=(time.monotonic() - inicio) * 1000,
+        final_result="timeout",
+    )
+    raise BotResponseError(f"{bot} no respondió con datos a tiempo", code=BOT_NO_RESPONSE)
 
 
 def _candidatos_dni(bot_pool, solo_bot: str | None) -> list[str]:
@@ -471,6 +538,7 @@ async def query_dni_gratis(
 
     global _ACCOUNT_TURN
     last_err = None
+    last_code = None
     turno = 0
     intentados: list[str] = []
     inicio_cuenta = _ACCOUNT_TURN
@@ -566,6 +634,23 @@ async def query_dni_gratis(
                 await _liberar(bot_pool, bot, "sin_resultados")
             _marcar_par(bot_pool, bot, active_client, "sin_resultados")
             raise
+        except BotResponseError as e:
+            print(f"⚠️ Error clasificado {bot}: {e.code}: {e}")
+            msg = str(e)
+            if e.code == INVALID_INPUT:
+                # Error de formato del usuario: no penaliza al bot ni rota.
+                if reservado:
+                    await _liberar(bot_pool, bot, "sin_resultados")
+                _marcar_par(bot_pool, bot, active_client, "sin_resultados")
+                raise
+            cooldown_bot = (not solo_bot) and not _modo_pares(bot_pool)
+            if reservado:
+                await _liberar(bot_pool, bot, "error", error=f"{e.code}: {msg}",
+                               aplicar_cooldown=cooldown_bot)
+            _marcar_par(bot_pool, bot, active_client, "error", error=f"{e.code}: {msg}")
+            last_err = msg
+            last_code = e.code
+            continue
         except Exception as e:
             print(f"⚠️ Err {bot}: {e}")
             msg = str(e)
@@ -602,9 +687,12 @@ async def query_dni_gratis(
         )
     if intentados:
         # Un fallo de todos los bots (timeout, sin cuentas, error de red) NO es
-        # «sin resultados». Antes se lanzaba "No results: ..." y la API lo convertía
-        # en 404; el historial lo guardaba como no_results y ocultaba el error real.
-        raise Exception(_mensaje_fallo(intentados, last_err))
+        # «sin resultados». Se conserva el código del último fallo clasificado
+        # para que la API responda BOT_NO_RESPONSE / UNKNOWN_ERROR / etc.
+        mensaje = _mensaje_fallo(intentados, last_err)
+        if last_code:
+            raise BotResponseError(mensaje, code=last_code)
+        raise Exception(mensaje)
     if en_espera:
         # Ninguna combinación estaba libre: se dice cuándo se podrá reintentar.
         espera = _espera_minima_combinaciones(bot_pool, en_espera)

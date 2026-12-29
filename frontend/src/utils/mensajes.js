@@ -216,15 +216,27 @@ export function mensajeDeError(error, contexto = 'generico', valor = '') {
             error.error_code || error.errorCode || null,
         );
     }
+    // Excepción con código estandarizado (p. ej. BotResponseError o fetch
+    // envuelto por el componente).
+    if (error && error.code && CODIGOS_ERROR[error.code]) {
+        return mensajeDeRespuesta(
+            typeof error.status === 'number' ? error.status : 0,
+            error.detail || error.message,
+            contexto,
+            valor,
+            error.code,
+        );
+    }
     // Excepción lanzada con un mensaje ya redactado por el backend
     const detalle = typeof error?.message === 'string' ? error.message : '';
     if (detalle) {
-        const { type, title } = mensajeDeRespuesta(
+        const resultado = mensajeDeRespuesta(
             /cr[eé]dito/i.test(detalle) ? 402 : 0,
             detalle,
             contexto,
             valor,
         );
+        const { type, title } = resultado;
         // Si el mensaje del backend es legible se respeta; si no, catálogo.
         const legible =
             detalle.length > 12 &&
@@ -235,12 +247,16 @@ export function mensajeDeError(error, contexto = 'generico', valor = '') {
             type,
             title,
             message: legible ? detalle : mensajeDeExcepcion(error),
+            errorCode: resultado?.errorCode || null,
+            retryable: Boolean(resultado?.retryable),
         };
     }
     return {
         type: 'error',
         title: 'No se pudo completar la consulta',
         message: mensajeDeExcepcion(error),
+        errorCode: null,
+        retryable: false,
     };
 }
 
@@ -294,16 +310,20 @@ export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '',
         const porCodigo = {
             [CODIGOS_ERROR.INVALID_INPUT]: {
                 type: 'warning', errorCode, retryable: false,
-                title: 'Formato de datos incorrecto',
-                message: esLegible
-                    ? limpio
-                    : (contexto === 'name'
-                        ? ERRORES_CONSULTA.nombreInvalido
-                        : contexto === 'telefono'
-                            ? ERRORES_CONSULTA.telefonoInvalido
-                            : contexto === 'placa'
-                                ? ERRORES_CONSULTA.placaInvalida
-                                : ERRORES_CONSULTA.dniIncompleto),
+                title: /captcha|turnstile|verificaci/i.test(limpio)
+                    ? 'Verificación de seguridad'
+                    : 'Formato de datos incorrecto',
+                message: /captcha|turnstile|verificaci/i.test(limpio)
+                    ? ERRORES_CONSULTA.captchaVencido
+                    : (limpio || '').length > 0
+                        ? limpio
+                        : (contexto === 'name'
+                            ? ERRORES_CONSULTA.nombreInvalido
+                            : contexto === 'telefono'
+                                ? ERRORES_CONSULTA.telefonoInvalido
+                                : contexto === 'placa'
+                                    ? ERRORES_CONSULTA.placaInvalida
+                                    : ERRORES_CONSULTA.dniIncompleto),
             },
             [CODIGOS_ERROR.NO_DATA_FOUND]: {
                 type: 'warning', errorCode, retryable: false,
@@ -353,6 +373,8 @@ export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '',
         case 400:
             return {
                 type: 'warning',
+                errorCode: CODIGOS_ERROR.INVALID_INPUT,
+                retryable: false,
                 title: 'Revisa los datos',
                 message: esLegible
                     ? limpio
@@ -399,7 +421,9 @@ export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '',
         case 404:
             return {
                 type: 'warning',
-                title: 'Sin resultados',
+                errorCode: CODIGOS_ERROR.NO_DATA_FOUND,
+                retryable: false,
+                title: 'No se encontraron datos',
                 message: SIN_DATOS_POR_CONTEXTO(contexto, valor),
             };
         case 429:
@@ -411,6 +435,8 @@ export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '',
         case 503:
             return {
                 type: 'warning',
+                errorCode: CODIGOS_ERROR.BOT_UNAVAILABLE,
+                retryable: true,
                 title: 'Función pausada',
                 message: /mantenimiento/i.test(limpio)
                     ? ERRORES_CONSULTA.mantenimiento
@@ -422,7 +448,7 @@ export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '',
                 errorCode: CODIGOS_ERROR.BOT_NO_RESPONSE,
                 retryable: true,
                 title: 'El proveedor no devolvió respuesta',
-                message: 'El proveedor recibió la consulta, pero no devolvió una respuesta válida. Vuelve a intentarlo en unos segundos.',
+                message: 'El proveedor recibió la consulta, pero no devolvió una respuesta válida. El sistema intenta con otro proveedor; vuelve a intentarlo en unos segundos.',
             };
         case 504:
             return {
