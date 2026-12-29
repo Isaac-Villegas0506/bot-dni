@@ -6,6 +6,7 @@ Consulta de récord vehicular — extraído de BotClient.query_record()
 from __future__ import annotations
 import asyncio
 import re
+import time
 import uuid
 from pathlib import Path
 from telegram.exceptions import SinResultadosError
@@ -13,40 +14,38 @@ from telegram.guards import is_sin_resultados
 from config.bots import FREE_BOTS
 from query_context import set_execution_meta
 from telegram.accounts import account_manager
+from telegram.free_pairs import (
+    construir_pares,
+    espera_pareja,
+    marcar_pareja,
+    par_disponible,
+    reservar_pareja,
+    soltar_pareja,
+)
 
 TARGET_BOT = FREE_BOTS[0]
 
 
-async def query_record(clients, target: str, static_base_dir: Path) -> dict:
-    """
-    Consulta récord vehicular usando /record en el bot gratuito.
-
-    Args:
-        clients:         Lista de cuentas habilitadas para lo gratis.
-        target:          DNI o placa.
-        static_base_dir: Directorio backend/static/.
-
-    Returns:
-        {"raw_text": str, "file_path": str|None}
-    Raises:
-        SinResultadosError, Exception
-    """
-    if not clients:
-        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
-    client = clients[0]
-    set_execution_meta(
-        bot_username=TARGET_BOT,
-        account_label=account_manager.label_of(client),
-        account_id=account_manager.id_of(client),
-    )
+def _segundos(texto: str):
+    m = re.search(r"(\d+(?:\.\d+)?)s", texto or "")
+    if not m:
+        return None
     try:
-        bot_entity = await client.get_entity(TARGET_BOT)
+        return max(1, int(float(m.group(1))))
+    except ValueError:
+        return None
+
+
+async def _consultar_en(bot: str, client, target: str, static_base_dir: Path) -> dict:
+    """Una consulta completa de récord vehicular con una cuenta concreta."""
+    try:
+        bot_entity = await client.get_entity(bot)
         target_bot_id = bot_entity.id
     except Exception:
         target_bot_id = 0
 
-    print(f"🚗 Enviando /record {target} al bot {TARGET_BOT}...")
-    sent_msg = await client.send_message(TARGET_BOT, f"/record {target}")
+    print(f"🚗 Enviando /record {target} al bot {bot}...")
+    sent_msg = await client.send_message(bot, f"/record {target}")
     await asyncio.sleep(2)
 
     received_parts: dict[int, str] = {}
@@ -56,7 +55,7 @@ async def query_record(clients, target: str, static_base_dir: Path) -> dict:
 
     for attempt in range(12):
         print(f"🔄 record intento {attempt+1}/12...")
-        async for message in client.iter_messages(TARGET_BOT, limit=100, min_id=sent_msg.id, reverse=True):
+        async for message in client.iter_messages(bot, limit=100, min_id=sent_msg.id, reverse=True):
             if message.id in seen_ids:
                 continue
             if target_bot_id and message.sender_id != target_bot_id:
@@ -78,7 +77,7 @@ async def query_record(clients, target: str, static_base_dir: Path) -> dict:
                     pass
                 print(f"⚠️ Anti-spam record: esperando {wait_time:.0f}s...")
                 await asyncio.sleep(wait_time)
-                sent_msg = await client.send_message(TARGET_BOT, f"/record {target}")
+                sent_msg = await client.send_message(bot, f"/record {target}")
                 await asyncio.sleep(5)
                 seen_ids.clear()
                 break
@@ -121,3 +120,71 @@ async def query_record(clients, target: str, static_base_dir: Path) -> dict:
 
     combined = "\n\n".join(received_parts[k] for k in sorted(received_parts))
     return {"raw_text": combined, "file_path": file_path_rel}
+
+
+async def query_record(clients, target: str, static_base_dir: Path, bot_pool=None) -> dict:
+    """
+    Consulta récord vehicular usando /record en el bot gratuito.
+
+    Reserva una pareja (bot, cuenta) para que dos consultas simultáneas usen
+    cuentas distintas del mismo bot.
+    """
+    if not clients:
+        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
+
+    resolver = clients if callable(clients) else (lambda _bot: list(clients or []))
+    pares = construir_pares([TARGET_BOT], resolver)
+    if not pares:
+        raise Exception("No hay cuentas de Telegram disponibles para récord vehicular.")
+
+    last_err = None
+    en_espera: list[tuple[str, object]] = []
+    intentados = 0
+
+    for bot, client in pares:
+        if not par_disponible(bot_pool, bot, client):
+            en_espera.append((bot, client))
+            continue
+        if not reservar_pareja(bot_pool, bot, client):
+            en_espera.append((bot, client))
+            continue
+
+        marcado = False
+        intentados += 1
+        try:
+            set_execution_meta(
+                bot_username=bot,
+                account_label=account_manager.label_of(client),
+                account_id=account_manager.id_of(client),
+            )
+            result = await _consultar_en(bot, client, target, static_base_dir)
+            marcar_pareja(bot_pool, bot, client, "success")
+            marcado = True
+            return result
+        except SinResultadosError:
+            marcar_pareja(bot_pool, bot, client, "sin_resultados")
+            marcado = True
+            raise
+        except Exception as e:
+            msg = str(e)
+            last_err = msg
+            if "POR FAVOR ESPERA" in msg or "ANTI-SPAM" in msg:
+                marcar_pareja(
+                    bot_pool, bot, client, "antispam",
+                    error=msg, segundos=_segundos(msg),
+                )
+            else:
+                marcar_pareja(bot_pool, bot, client, "error", error=msg)
+            marcado = True
+            continue
+        finally:
+            if not marcado:
+                soltar_pareja(bot_pool, bot, client)
+
+    if intentados == 0 and en_espera:
+        esperas = [espera_pareja(bot_pool, b, c) for b, c in en_espera]
+        espera = min([x for x in esperas if x > 0] or [60])
+        raise Exception(
+            f"El servicio de récord vehicular está ocupado. Vuelve a intentarlo en {espera} segundos."
+        )
+    raise Exception(last_err or "No se pudo completar la consulta de récord vehicular.")

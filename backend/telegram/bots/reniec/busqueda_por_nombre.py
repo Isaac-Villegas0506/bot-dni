@@ -21,6 +21,14 @@ from config.bots import FREE_BOTS
 from bot_pool import BotsNoDisponiblesError
 from query_context import set_execution_meta
 from telegram.accounts import account_manager
+from telegram.free_pairs import (
+    construir_pares,
+    espera_pareja,
+    marcar_pareja,
+    par_disponible,
+    reservar_pareja,
+    soltar_pareja,
+)
 
 _WAIT_KWS = ["procesando", "wait", "recopilando", "buscando", "cargando", "analizando", "espere", "moment"]
 
@@ -296,38 +304,39 @@ async def busqueda_por_nombre(
             reintentar_en=60,
         )
     last_error = None
-    turno = 0
-    probados = 0
+    en_espera: list[tuple[str, object]] = []
+    intentados = 0
+    pares = construir_pares(candidatos, lambda bot: _clientes_para(clients, bot))
+    if not pares:
+        raise BotsNoDisponiblesError(
+            "No hay cuentas de Telegram disponibles para la búsqueda por nombre.",
+            reintentar_en=60,
+        )
 
-    while probados < len(candidatos):
-        if bot_pool:
-            bot = await bot_pool.acquire_bot(candidatos, timeout=3.0, ignorar_cooldown=bool(solo_bot))
-            if not bot:
-                raise BotsNoDisponiblesError(
-                    "Todos los bots gratis están en espera. Vuelve a intentarlo en unos segundos.",
-                    reintentar_en=bot_pool.espera_minima() if hasattr(bot_pool, "espera_minima") else 60,
-                )
-        else:
-            bot = candidatos[probados]
-        probados += 1
+    for bot, active_client in pares:
+        if not par_disponible(
+            bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
+        ):
+            en_espera.append((bot, active_client))
+            continue
+        if not reservar_pareja(
+            bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
+        ):
+            en_espera.append((bot, active_client))
+            continue
 
+        marcado = False
+        intentados += 1
         try:
-            lista_clientes = _clientes_para(clients, bot)
-            if not lista_clientes:
-                msg = f"El bot {bot} no tiene cuentas autorizadas/disponibles para búsquedas por nombre."
-                print(f"⚠️ {msg}")
-                await _liberar(bot_pool, bot, "sin_resultados")
-                last_error = msg
-                continue
-            active_client = lista_clientes[turno % len(lista_clientes)]
-            turno += 1
             set_execution_meta(
                 bot_username=bot,
                 account_label=account_manager.label_of(active_client),
                 account_id=account_manager.id_of(active_client),
             )
             data = await _consultar_en(bot, active_client, query, static_base_dir)
-            await _liberar(bot_pool, bot, "success", aplicar_cooldown=not solo_bot)
+            marcar_pareja(bot_pool, bot, active_client, "success")
+            marcado = True
+            await _liberar(bot_pool, bot, "success", aplicar_cooldown=False)
             return data
 
         except Exception as e:
@@ -339,14 +348,40 @@ async def busqueda_por_nombre(
                 except Exception:
                     pass
             if any(tag in err_str for tag in ("NO_FOUND_404", "NO_DATA_FOUND", "INVALID_FORMAT", "INVALID_INPUT")):
-                await _liberar(bot_pool, bot, "sin_resultados")
+                marcar_pareja(bot_pool, bot, active_client, "sin_resultados")
+                marcado = True
+                await _liberar(bot_pool, bot, "sin_resultados", aplicar_cooldown=False)
                 raise
             if "POR FAVOR ESPERA" in err_str:
-                await _liberar(bot_pool, bot, "antispam", error=err_str,
-                  segundos=_segundos(err_str), aplicar_cooldown=not solo_bot)
+                segundos = _segundos(err_str)
+                marcar_pareja(
+                    bot_pool, bot, active_client, "antispam",
+                    error=err_str, segundos=segundos,
+                )
+                marcado = True
+                await _liberar(
+                    bot_pool, bot, "antispam", error=err_str,
+                    segundos=segundos, aplicar_cooldown=False,
+                )
             else:
-                await _liberar(bot_pool, bot, "error", error=err_str,
-                  aplicar_cooldown=not solo_bot)
-                continue
+                marcar_pareja(bot_pool, bot, active_client, "error", error=err_str)
+                marcado = True
+                await _liberar(
+                    bot_pool, bot, "error", error=err_str, aplicar_cooldown=False
+                )
+            continue
+        finally:
+            if not marcado:
+                soltar_pareja(bot_pool, bot, active_client)
 
+    if intentados == 0 and en_espera:
+        esperas = [espera_pareja(bot_pool, b, c) for b, c in en_espera]
+        espera = min([x for x in esperas if x > 0] or [60])
+        raise BotsNoDisponiblesError(
+            "Todos los bots gratis están atendiendo otras consultas. "
+            "Vuelve a intentarlo en unos segundos.",
+            reintentar_en=espera,
+        )
+    if last_error and "POR FAVOR ESPERA" in last_error:
+        raise Exception(last_error)
     raise Exception(str(last_error) if last_error else "Todos los bots fallaron")

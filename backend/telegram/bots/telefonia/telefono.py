@@ -15,6 +15,14 @@ from telegram.guards import is_sin_resultados
 from config.bots import FREE_BOTS
 from query_context import set_execution_meta
 from telegram.accounts import account_manager
+from telegram.free_pairs import (
+    construir_pares,
+    espera_pareja,
+    marcar_pareja,
+    par_disponible,
+    reservar_pareja,
+    soltar_pareja,
+)
 
 # Bot que atiende /tel y /telx. Antes estaba fijo a @Infordata1_bot, que ya
 # no es un bot de consultas (es una tienda de ropa). Se puede sobreescribir
@@ -22,23 +30,8 @@ from telegram.accounts import account_manager
 TARGET_BOT = os.getenv("TELEFONIA_BOT_USERNAME") or FREE_BOTS[0]
 
 
-async def query_telx(clients, dni: str) -> dict:
-    """
-    Consulta números de celular vinculados a un DNI usando /tel.
-
-    `clients` es la lista de cuentas habilitadas para lo gratis.
-
-    Returns:
-        {"raw_text": str, "parts": int}
-    """
-    if not clients:
-        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
-    client = clients[0]
-    set_execution_meta(
-        bot_username=TARGET_BOT,
-        account_label=account_manager.label_of(client),
-        account_id=account_manager.id_of(client),
-    )
+async def _consultar_telx_en(client, dni: str) -> dict:
+    """Consulta /tel completa con una cuenta concreta."""
     try:
         bot_entity = await client.get_entity(TARGET_BOT)
         target_bot_id = bot_entity.id
@@ -116,6 +109,67 @@ async def query_telx(clients, dni: str) -> dict:
 
     print("⚠️ telx: No se pudo completar tras reintentos, fallback a /telp...")
     return await query_telp_gratis(client, dni)
+
+
+async def query_telx(clients, dni: str, bot_pool=None) -> dict:
+    """
+    Consulta números de celular vinculados a un DNI usando /tel.
+
+    `clients` es la lista (o función bot -> lista) de cuentas habilitadas.
+    Reserva una pareja (bot, cuenta) para repartir consultas simultáneas.
+    """
+    if not clients:
+        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
+
+    resolver = clients if callable(clients) else (lambda _bot: list(clients or []))
+    pares = construir_pares([TARGET_BOT], resolver)
+    if not pares:
+        raise Exception("No hay cuentas de Telegram disponibles para telefonía.")
+
+    last_err = None
+    en_espera: list[tuple[str, object]] = []
+    intentados = 0
+    for bot, client in pares:
+        if not par_disponible(bot_pool, bot, client):
+            en_espera.append((bot, client))
+            continue
+        if not reservar_pareja(bot_pool, bot, client):
+            en_espera.append((bot, client))
+            continue
+        marcado = False
+        intentados += 1
+        try:
+            set_execution_meta(
+                bot_username=bot,
+                account_label=account_manager.label_of(client),
+                account_id=account_manager.id_of(client),
+            )
+            result = await _consultar_telx_en(client, dni)
+            marcar_pareja(bot_pool, bot, client, "success")
+            marcado = True
+            return result
+        except SinResultadosError:
+            marcar_pareja(bot_pool, bot, client, "sin_resultados")
+            marcado = True
+            raise
+        except Exception as e:
+            msg = str(e)
+            last_err = msg
+            if "POR FAVOR ESPERA" in msg or "anti-spam" in msg.lower():
+                marcar_pareja(bot_pool, bot, client, "antispam", error=msg)
+            else:
+                marcar_pareja(bot_pool, bot, client, "error", error=msg)
+            marcado = True
+            continue
+        finally:
+            if not marcado:
+                soltar_pareja(bot_pool, bot, client)
+
+    if intentados == 0 and en_espera:
+        esperas = [espera_pareja(bot_pool, b, c) for b, c in en_espera]
+        espera = min([x for x in esperas if x > 0] or [60])
+        raise Exception(f"El servicio de telefonía está ocupado. Vuelve a intentarlo en {espera} segundos.")
+    raise Exception(last_err or "No se pudo completar la consulta de telefonía.")
 
 
 async def query_telp_gratis(client, target: str) -> dict:
@@ -210,23 +264,8 @@ async def query_telp(client, phone: str, target_group: int, target_bot_id: int) 
     return {"raw_text": combined, "parts": total_parts or 1}
 
 
-async def query_cel(clients, phone: str) -> dict:
-    """
-    Consulta titular de un número usando /telx en el bot gratuito.
-
-    `clients` es la lista de cuentas habilitadas para lo gratis.
-
-    Returns:
-        {"raw_text": str}
-    """
-    if not clients:
-        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
-    client = clients[0]
-    set_execution_meta(
-        bot_username=TARGET_BOT,
-        account_label=account_manager.label_of(client),
-        account_id=account_manager.id_of(client),
-    )
+async def _consultar_cel_en(client, phone: str) -> dict:
+    """Consulta /telx completa con una cuenta concreta."""
     try:
         bot_entity = await client.get_entity(TARGET_BOT)
         target_bot_id = bot_entity.id
@@ -287,10 +326,71 @@ async def query_cel(clients, phone: str) -> dict:
 
         combined = "\n\n".join(received_parts[k] for k in sorted(received_parts))
         return {"raw_text": combined}
-        
+
     except SinResultadosError:
         print("⚠️ cel: Sin resultados (Exception), intentando con /telp (fallback)...")
         return await query_telp_gratis(client, phone)
     except Exception as e:
         print(f"⚠️ cel error global: {e}. Intentando con /telp (fallback)...")
         return await query_telp_gratis(client, phone)
+
+
+async def query_cel(clients, phone: str, bot_pool=None) -> dict:
+    """
+    Consulta titular de un número usando /telx en el bot gratuito.
+
+    `clients` es la lista (o función bot -> lista) de cuentas habilitadas.
+    Reserva una pareja (bot, cuenta) para repartir consultas simultáneas.
+    """
+    if not clients:
+        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
+
+    resolver = clients if callable(clients) else (lambda _bot: list(clients or []))
+    pares = construir_pares([TARGET_BOT], resolver)
+    if not pares:
+        raise Exception("No hay cuentas de Telegram disponibles para telefonía.")
+
+    last_err = None
+    en_espera: list[tuple[str, object]] = []
+    intentados = 0
+    for bot, client in pares:
+        if not par_disponible(bot_pool, bot, client):
+            en_espera.append((bot, client))
+            continue
+        if not reservar_pareja(bot_pool, bot, client):
+            en_espera.append((bot, client))
+            continue
+        marcado = False
+        intentados += 1
+        try:
+            set_execution_meta(
+                bot_username=bot,
+                account_label=account_manager.label_of(client),
+                account_id=account_manager.id_of(client),
+            )
+            result = await _consultar_cel_en(client, phone)
+            marcar_pareja(bot_pool, bot, client, "success")
+            marcado = True
+            return result
+        except SinResultadosError:
+            marcar_pareja(bot_pool, bot, client, "sin_resultados")
+            marcado = True
+            raise
+        except Exception as e:
+            msg = str(e)
+            last_err = msg
+            if "POR FAVOR ESPERA" in msg or "anti-spam" in msg.lower():
+                marcar_pareja(bot_pool, bot, client, "antispam", error=msg)
+            else:
+                marcar_pareja(bot_pool, bot, client, "error", error=msg)
+            marcado = True
+            continue
+        finally:
+            if not marcado:
+                soltar_pareja(bot_pool, bot, client)
+
+    if intentados == 0 and en_espera:
+        esperas = [espera_pareja(bot_pool, b, c) for b, c in en_espera]
+        espera = min([x for x in esperas if x > 0] or [60])
+        raise Exception(f"El servicio de telefonía está ocupado. Vuelve a intentarlo en {espera} segundos.")
+    raise Exception(last_err or "No se pudo completar la consulta de telefonía.")

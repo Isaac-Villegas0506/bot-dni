@@ -442,13 +442,30 @@ class BotPool:
             return True
         return False
 
+    def _pares_ocupados(self, bot: str, ahora: float) -> int:
+        """Reservas activas por combinación (bot, cuenta) para este bot."""
+        return sum(
+            1 for (b, _cid), datos in self._pares.items()
+            if b == bot and datos.get("ocupado_hasta", 0.0) > ahora
+        )
+
+    def _breaker_bloqueado(self, bot: str, ahora: float) -> bool:
+        """True si el circuit breaker del bot está abierto y aún en enfriamiento."""
+        e = self._estado.get(bot) or {}
+        return (
+            e.get("breaker_state") == "open"
+            and e.get("cooldown_hasta", 0.0) > ahora
+        )
+
     def _estado_publico_bot(self, bot: str, ahora: float) -> dict:
         self._podar_ocupados(bot, ahora)
         e = self._estado[bot]
         restante = max(0.0, e["cooldown_hasta"] - ahora)
         if e.get("breaker_state") == "open" and restante <= 0:
             e["breaker_state"] = "half_open"
-        if self._ocupados.get(bot):
+        ocupados_pares = self._pares_ocupados(bot, ahora)
+        ocupados_total = len(self._ocupados.get(bot, [])) + ocupados_pares
+        if ocupados_total:
             status = "busy"
         elif restante > 0:
             # Tras un fallo, el panel muestra "error" mientras dura la penalización.
@@ -457,7 +474,7 @@ class BotPool:
             status = "available"
         return {
             "username": bot,
-            "busy": len(self._ocupados.get(bot, [])),
+            "busy": ocupados_total,
             "status": status,
             "disponible": status == "available",
             "cooldown_remaining": int(math.ceil(restante)),
@@ -646,8 +663,9 @@ class BotPool:
     def esta_ocupado(self, bot_name: str) -> bool:
         if bot_name not in self._estado:
             return False
-        self._podar_ocupados(bot_name, time.time())
-        return bool(self._ocupados.get(bot_name))
+        ahora = time.time()
+        self._podar_ocupados(bot_name, ahora)
+        return bool(self._ocupados.get(bot_name)) or self._pares_ocupados(bot_name, ahora) > 0
 
     # ── Disponibilidad por COMBINACIÓN (bot, cuenta) ─────────────────────────
     # El cooldown por bot se conserva (una consulta ocupada retrasa al bot),
@@ -671,15 +689,21 @@ class BotPool:
             self._pares[clave] = datos
         return datos
 
-    def par_disponible(self, bot: str, account_id) -> bool:
+    def par_disponible(self, bot: str, account_id, ignorar_cooldown: bool = False) -> bool:
         """True si esa cuenta puede usar ese bot ahora mismo (ni espera ni reserva)."""
+        if bot not in self._estado:
+            return False
+        ahora = time.time()
+        if not ignorar_cooldown and self._breaker_bloqueado(bot, ahora):
+            return False
         datos = self._pares.get((bot, int(account_id) if account_id is not None else 0))
         if not datos:
             return True
-        ahora = time.time()
-        return datos["cooldown_hasta"] <= ahora and datos["ocupado_hasta"] <= ahora
+        if not ignorar_cooldown and datos["cooldown_hasta"] > ahora:
+            return False
+        return datos["ocupado_hasta"] <= ahora
 
-    def reservar_par(self, bot: str, account_id) -> bool:
+    def reservar_par(self, bot: str, account_id, ignorar_cooldown: bool = False) -> bool:
         """Reserva la combinación (bot, cuenta) de forma atómica.
 
         Evita que dos peticiones simultáneas usen la misma pareja. Devuelve True
@@ -691,11 +715,15 @@ class BotPool:
         with self._reserva_lock:
             datos = self._par(bot, account_id)
             ahora = time.time()
-            if datos["cooldown_hasta"] > ahora:
+            if not ignorar_cooldown and self._breaker_bloqueado(bot, ahora):
+                return False
+            if not ignorar_cooldown and datos["cooldown_hasta"] > ahora:
                 return False
             if datos["ocupado_hasta"] > ahora:
                 return False
             datos["ocupado_hasta"] = ahora + MAX_OCUPADO_SEGUNDOS
+            if bot in self._estado:
+                self._estado[bot]["ultimo_uso"] = ahora
             return True
 
     def par_espera(self, bot: str, account_id) -> int:

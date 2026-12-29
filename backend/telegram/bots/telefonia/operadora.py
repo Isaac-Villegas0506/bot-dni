@@ -22,6 +22,14 @@ from telegram.guards import is_sin_resultados, check_antispam
 from config.bots import FREE_BOTS
 from query_context import set_execution_meta
 from telegram.accounts import account_manager
+from telegram.free_pairs import (
+    construir_pares,
+    espera_pareja,
+    marcar_pareja,
+    par_disponible,
+    reservar_pareja,
+    soltar_pareja,
+)
 from bot_pool import BotsNoDisponiblesError
 
 _WAIT_KWS = ["procesando", "wait", "buscando", "cargando", "espere", "moment"]
@@ -219,66 +227,92 @@ async def query_operadora(
             reintentar_en=60,
         )
     last_err = None
-    turno = 0
-    probados = 0
+    en_espera: list[tuple[str, object]] = []
+    intentados = 0
+    pares = construir_pares(candidatos, clients)
+    if not pares:
+        raise BotsNoDisponiblesError(
+            "No hay cuentas de Telegram disponibles para verificar la operadora.",
+            reintentar_en=60,
+        )
 
-    while probados < len(candidatos):
-        if bot_pool:
-            bot = await bot_pool.acquire_bot(candidatos, timeout=3.0, ignorar_cooldown=bool(solo_bot))
-            if not bot:
-                raise BotsNoDisponiblesError(
-                    "Todos los bots gratis están en espera. Vuelve a intentarlo en unos segundos.",
-                    reintentar_en=bot_pool.espera_minima() if hasattr(bot_pool, "espera_minima") else 60,
-                )
-        else:
-            bot = candidatos[probados]
-        probados += 1
+    for bot, active_client in pares:
+        if not par_disponible(
+            bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
+        ):
+            en_espera.append((bot, active_client))
+            continue
+        if not reservar_pareja(
+            bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
+        ):
+            en_espera.append((bot, active_client))
+            continue
 
+        marcado = False
+        intentados += 1
         try:
-            lista_clientes = clients(bot) if callable(clients) else clients
-            lista_clientes = list(lista_clientes or [])
-            if not lista_clientes:
-                msg = f"El bot {bot} no tiene cuentas autorizadas/disponibles para verificación de operadora."
-                await _liberar(bot_pool, bot, "sin_resultados")
-                last_err = msg
-                continue
-            active_client = lista_clientes[turno % len(lista_clientes)]
-            turno += 1
             set_execution_meta(
                 bot_username=bot,
                 account_label=account_manager.label_of(active_client),
                 account_id=account_manager.id_of(active_client),
             )
             data = await _consultar_en(bot, active_client, phone)
-            await _liberar(bot_pool, bot, "success", aplicar_cooldown=not solo_bot)
+            marcar_pareja(bot_pool, bot, active_client, "success")
+            marcado = True
+            await _liberar(bot_pool, bot, "success", aplicar_cooldown=False)
             return data
 
         except SinResultadosError:
-            await _liberar(bot_pool, bot, "sin_resultados")
+            marcar_pareja(bot_pool, bot, active_client, "sin_resultados")
+            marcado = True
+            await _liberar(bot_pool, bot, "sin_resultados", aplicar_cooldown=False)
             raise
         except BotResponseError as e:
             msg = str(e)
             print(f"⚠️ Error {bot}: {msg}")
             if e.code == INVALID_INPUT:
                 # Formato inválido: no se penaliza al bot ni se rota.
-                await _liberar(bot_pool, bot, "sin_resultados")
+                marcar_pareja(bot_pool, bot, active_client, "sin_resultados")
+                marcado = True
+                await _liberar(bot_pool, bot, "sin_resultados", aplicar_cooldown=False)
                 raise
-            await _liberar(bot_pool, bot, "error", error=msg,
-                           aplicar_cooldown=not solo_bot)
+            marcar_pareja(bot_pool, bot, active_client, "error", error=msg)
+            marcado = True
+            await _liberar(bot_pool, bot, "error", error=msg, aplicar_cooldown=False)
             last_err = msg
             continue
         except Exception as e:
             print(f"⚠️ Error {bot}: {e}")
             msg = str(e)
             if "POR FAVOR ESPERA" in msg:
-                await _liberar(bot_pool, bot, "antispam", error=msg,
-                               segundos=_segundos(msg), aplicar_cooldown=not solo_bot)
+                segundos = _segundos(msg)
+                marcar_pareja(
+                    bot_pool, bot, active_client, "antispam",
+                    error=msg, segundos=segundos,
+                )
+                marcado = True
+                await _liberar(
+                    bot_pool, bot, "antispam", error=msg,
+                    segundos=segundos, aplicar_cooldown=False,
+                )
             else:
-                await _liberar(bot_pool, bot, "error", error=msg,
-                               aplicar_cooldown=not solo_bot)
+                marcar_pareja(bot_pool, bot, active_client, "error", error=msg)
+                marcado = True
+                await _liberar(bot_pool, bot, "error", error=msg, aplicar_cooldown=False)
             last_err = msg
             continue
+        finally:
+            if not marcado:
+                soltar_pareja(bot_pool, bot, active_client)
 
+    if intentados == 0 and en_espera:
+        esperas = [espera_pareja(bot_pool, b, c) for b, c in en_espera]
+        espera = min([x for x in esperas if x > 0] or [60])
+        raise BotsNoDisponiblesError(
+            "Todos los bots gratis están atendiendo otras consultas. "
+            "Vuelve a intentarlo en unos segundos.",
+            reintentar_en=espera,
+        )
     if last_err and "POR FAVOR ESPERA" in str(last_err):
         raise RuntimeError(last_err)
     # Ningún proveedor respondió: es un fallo técnico, no «sin resultados».

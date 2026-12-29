@@ -22,6 +22,15 @@ from bot_pool import BotsNoDisponiblesError
 from bot_commands import default_command_template, format_command
 from query_context import set_execution_meta
 from telegram.accounts import account_manager
+from telegram.free_pairs import (
+    construir_pares as _construir_pares,
+    espera_pareja as _espera_pareja,
+    marcar_pareja as _marcar_pareja,
+    par_disponible as _par_disponible,
+    reservar_pareja as _reservar_pareja,
+    soltar_pareja as _soltar_pareja,
+    soporta_pares as _soporta_pares,
+)
 
 _WAIT_KWS = ["procesando", "wait", "recopilando", "buscando", "cargando", "analizando", "espere", "moment"]
 
@@ -536,80 +545,41 @@ async def query_dni_gratis(
             reintentar_en=60,
         )
 
-    global _ACCOUNT_TURN
     last_err = None
     last_code = None
-    turno = 0
     intentados: list[str] = []
-    inicio_cuenta = _ACCOUNT_TURN
-    _ACCOUNT_TURN += 1
 
     # Rotación por COMBINACIÓN (bot, cuenta): se prueba primero la pareja que no
     # está en espera. Si una cuenta recibió un anti-spam con un bot, solo esa
-    # pareja entra en cooldown; la otra cuenta puede seguir usando el mismo bot.
-    pares: list[tuple[str, object]] = []
-    for bot in candidatos:
-        lista_clientes = _clientes_para(clients, bot)
-        if not lista_clientes:
-            msg = (
-                f"El bot {bot} no tiene cuentas autorizadas/disponibles "
-                "para consultas gratuitas."
-            )
-            print(f"⚠️ {msg}")
-            last_err = msg
-            continue
-        # Se conserva el reparto histórico entre cuentas (turno rotatorio).
-        orden = lista_clientes[(inicio_cuenta + turno) % len(lista_clientes):] + \
-            lista_clientes[:(inicio_cuenta + turno) % len(lista_clientes)]
-        turno += 1
-        for cliente in orden:
-            pares.append((bot, cliente))
-
+    # pareja entra en cooldown; la otra cuenta puede seguir usando el mismo bot
+    # al mismo tiempo. Solo si todas las cuentas de un bot están ocupadas se
+    # pasa al siguiente bot.
+    pares = _construir_pares(
+        candidatos, lambda bot: _clientes_para(clients, bot)
+    )
     if not pares:
         raise _sin_bots(bot_pool)
 
-    # Se atiende primero a las parejas libres; las que están en espera quedan
-    # para el final (por si todas se agotan y conviene informar del tiempo).
     en_espera: list[tuple[str, object]] = []
     for bot, active_client in pares:
-        if not _par_esta_libre(bot_pool, bot, active_client):
+        if not _par_disponible(
+            bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
+        ):
             en_espera.append((bot, active_client))
             print(
                 f"[POOL] {bot} con {account_manager.label_of(active_client)} en espera; "
                 "se prueba otra combinación."
             )
             continue
+        if not _reservar_pareja(
+            bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
+        ):
+            en_espera.append((bot, active_client))
+            continue
 
-        reservado_par = False
-        reservado = False
+        reservado_par = True
+        marcado = False
         try:
-            # Reserva atómica de la COMBINACIÓN: dos peticiones simultáneas no
-            # pueden quedarse con la misma pareja (bot, cuenta).
-            if bot_pool is not None and hasattr(bot_pool, "reservar_par"):
-                cid = _cuenta_id(active_client)
-                if cid is not None:
-                    reservado_par = bool(bot_pool.reservar_par(bot, cid))
-                    if not reservado_par:
-                        en_espera.append((bot, active_client))
-                        continue
-            bot_elegido = bot
-            if bot_pool is not None and hasattr(bot_pool, "acquire_bot"):
-                try:
-                    bot_elegido = await bot_pool.acquire_bot(
-                        [bot], timeout=0, ignorar_cooldown=bool(solo_bot)
-                    )
-                except TypeError:
-                    bot_elegido = await bot_pool.acquire_bot([bot], timeout=0)
-                if not bot_elegido:
-                    if reservado_par:
-                        # Se suelta la pareja con el bot ORIGINAL (no con None).
-                        _soltar_par(bot_pool, bot, active_client)
-                    continue
-                bot = bot_elegido
-                reservado = True
-            elif not _par_esta_libre(bot_pool, bot, active_client):
-                continue
-
             intentados.append(bot)
             set_execution_meta(
                 bot_username=bot,
@@ -621,33 +591,33 @@ async def query_dni_gratis(
             texto, img = await _consultar_en(
                 bot, active_client, dni, static_base_dir, comando
             )
-            # El cooldown lo lleva la COMBINACIÓN (bot, cuenta): el bot se suelta
-            # libre para que la otra cuenta lo pueda usar de inmediato.
-            cooldown_bot = (not solo_bot) and not _modo_pares(bot_pool)
-            if reservado:
-                await _liberar(bot_pool, bot, "success", aplicar_cooldown=cooldown_bot)
-            _marcar_par(bot_pool, bot, active_client, "success")
+            _marcar_pareja(bot_pool, bot, active_client, "success")
+            marcado = True
+            await _liberar(bot_pool, bot, "success", aplicar_cooldown=False)
             return texto, img
 
         except SinResultadosError:
-            if reservado:
-                await _liberar(bot_pool, bot, "sin_resultados")
-            _marcar_par(bot_pool, bot, active_client, "sin_resultados")
+            _marcar_pareja(bot_pool, bot, active_client, "sin_resultados")
+            marcado = True
+            await _liberar(bot_pool, bot, "sin_resultados", aplicar_cooldown=False)
             raise
         except BotResponseError as e:
             print(f"⚠️ Error clasificado {bot}: {e.code}: {e}")
             msg = str(e)
             if e.code == INVALID_INPUT:
                 # Error de formato del usuario: no penaliza al bot ni rota.
-                if reservado:
-                    await _liberar(bot_pool, bot, "sin_resultados")
-                _marcar_par(bot_pool, bot, active_client, "sin_resultados")
+                _marcar_pareja(bot_pool, bot, active_client, "sin_resultados")
+                marcado = True
+                await _liberar(bot_pool, bot, "sin_resultados", aplicar_cooldown=False)
                 raise
-            cooldown_bot = (not solo_bot) and not _modo_pares(bot_pool)
-            if reservado:
-                await _liberar(bot_pool, bot, "error", error=f"{e.code}: {msg}",
-                               aplicar_cooldown=cooldown_bot)
-            _marcar_par(bot_pool, bot, active_client, "error", error=f"{e.code}: {msg}")
+            _marcar_pareja(
+                bot_pool, bot, active_client, "error", error=f"{e.code}: {msg}"
+            )
+            marcado = True
+            await _liberar(
+                bot_pool, bot, "error", error=f"{e.code}: {msg}",
+                aplicar_cooldown=False,
+            )
             last_err = msg
             last_code = e.code
             continue
@@ -659,23 +629,30 @@ async def query_dni_gratis(
                     await account_manager.mark_unavailable(active_client, msg, fatal=True)
                 except Exception:
                     pass
-            cooldown_bot = (not solo_bot) and not _modo_pares(bot_pool)
             if "POR FAVOR ESPERA" in msg:
                 segundos = _segundos(msg)
-                if reservado:
-                    await _liberar(bot_pool, bot, "antispam", error=msg,
-                                   segundos=segundos, aplicar_cooldown=cooldown_bot)
-                # El anti-spam pega a la CUENTA con ese bot, no al bot entero:
-                # se marca solo esta pareja y la otra cuenta sigue disponible.
-                _marcar_par(bot_pool, bot, active_client, "antispam", error=msg,
-                            segundos=segundos)
+                _marcar_pareja(
+                    bot_pool, bot, active_client, "antispam",
+                    error=msg, segundos=segundos,
+                )
+                marcado = True
+                await _liberar(
+                    bot_pool, bot, "antispam", error=msg,
+                    segundos=segundos, aplicar_cooldown=False,
+                )
             else:
-                if reservado:
-                    await _liberar(bot_pool, bot, "error", error=msg,
-                                   aplicar_cooldown=cooldown_bot)
-                _marcar_par(bot_pool, bot, active_client, "error", error=msg)
+                _marcar_pareja(
+                    bot_pool, bot, active_client, "error", error=msg
+                )
+                marcado = True
+                await _liberar(
+                    bot_pool, bot, "error", error=msg, aplicar_cooldown=False
+                )
             last_err = msg
             continue
+        finally:
+            if reservado_par and not marcado:
+                _soltar_pareja(bot_pool, bot, active_client)
 
     if last_err and "POR FAVOR ESPERA" in str(last_err):
         # Todas las combinaciones en espera: se informa cuánto falta lo mínimo

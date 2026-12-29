@@ -314,7 +314,7 @@ class BotClient:
         await self._ensure_connection()
         clientes = self._clientes_por_bot("fiscalia")(FISCALIA_BOT)
         return await query_fiscalia(
-            clientes, target, option_type, _static_dir()
+            clientes, target, option_type, _static_dir(), bot_pool=self.bot_pool
         )
 
     async def query_operadora(self, phone: str, solo_bot: str | None = None) -> dict:
@@ -328,18 +328,23 @@ class BotClient:
     async def query_telx(self, dni: str) -> dict:
         """Teléfonos por DNI — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_telx(self._clientes_por_bot("telx")(TEL_BOT), dni)
+        return await _query_telx(
+            self._clientes_por_bot("telx")(TEL_BOT), dni, bot_pool=self.bot_pool
+        )
 
     async def query_cel(self, phone: str) -> dict:
         """Titular por número — pool de bots gratis."""
         await self._ensure_connection()
-        return await _query_cel(self._clientes_por_bot("cel")(TEL_BOT), phone)
+        return await _query_cel(
+            self._clientes_por_bot("cel")(TEL_BOT), phone, bot_pool=self.bot_pool
+        )
 
     async def query_record(self, target: str) -> dict:
         """Récord vehicular — pool de bots gratis."""
         await self._ensure_connection()
         return await _query_record(
             self._clientes_por_bot("record")(VEHICLE_BOT), target, _static_dir(),
+            bot_pool=self.bot_pool,
         )
 
     # ── Vehículos por placa (BitxData) ───────────────────────────────────

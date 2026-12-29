@@ -7,6 +7,7 @@ Tipos soportados: fiscalia_dni, fiscalia_ruc, fiscalia_nombre, caso_fiscal
 """
 from __future__ import annotations
 import asyncio
+import re
 import time
 from pathlib import Path
 from telegram.exceptions import SinResultadosError
@@ -14,73 +15,61 @@ from telegram.guards import is_sin_resultados
 from config.bots import FISCALIA_BOT
 from query_context import set_execution_meta
 from telegram.accounts import account_manager
+from telegram.free_pairs import (
+    construir_pares,
+    espera_pareja,
+    marcar_pareja,
+    par_disponible,
+    reservar_pareja,
+    soltar_pareja,
+)
 
 
 _OPTION_MAP = {
     "fiscalia_dni":    ("/fiscaliapdf", "FISCALIAPDF"),
     "fiscalia_ruc":    ("/fisruc",   "FISRUC"),
     "fiscalia_nombre": ("/fisnmpdf", "FISNMPDF"),
-    "caso_fiscal":     ("/fiscasopdf","FISCASOPDF"),
+    "caso_fiscal":     ("/fiscasopdf", "FISCASOPDF"),
+}
+
+_TEXT_MARKERS = {
+    "fiscalia_dni":    "FISCALÍA PDF DNI",
+    "fiscalia_ruc":    "FISCALÍA PDF RUC",
+    "fiscalia_nombre": "FISCALÍA PDF NOMBRES",
+    "caso_fiscal":     "FISCALÍA CASO PDF",
 }
 
 
-async def query_fiscalia(
-    clients,
+def _segundos(texto: str):
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*s", texto or "", re.IGNORECASE)
+    if not m:
+        return None
+    try:
+        return max(1, int(float(m.group(1).replace(",", "."))))
+    except ValueError:
+        return None
+
+
+async def _consultar_en(
+    bot: str,
+    client,
     target: str,
     option_type: str,
     static_base_dir: Path,
 ) -> dict:
-    """
-    Consulta datos de Fiscalía via el bot gratuito de Fiscalía.
-
-    Args:
-        clients:         Lista de cuentas habilitadas para lo gratis.
-        target:          DNI / RUC / nombre / caso.
-        option_type:     Uno de: fiscalia_dni, fiscalia_ruc, fiscalia_nombre, caso_fiscal.
-        static_base_dir: Directorio backend/static/ para guardar el PDF.
-
-    Returns:
-        {"archivo": "docs/<filename>", "raw_text": "<text>"}
-
-    Raises:
-        SinResultadosError: cuando el bot indica que no hay datos.
-        ValueError:         cuando option_type es desconocido.
-        Exception:          cuando el bot no responde.
-    """
-    if option_type not in _OPTION_MAP:
-        raise ValueError(f"Opción de fiscalía no válida: {option_type}")
-
-    if not clients:
-        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
-
-    TARGET_BOT = FISCALIA_BOT
-    client = clients[0]
-    set_execution_meta(
-        bot_username=TARGET_BOT,
-        account_label=account_manager.label_of(client),
-        account_id=account_manager.id_of(client),
-    )
-
+    """Una consulta completa de Fiscalía usando una cuenta concreta."""
     cmd_prefix, pdf_prefix = _OPTION_MAP[option_type]
     cmd = f"{cmd_prefix} {target}"
 
     # Obtener ID del bot para filtrar mensajes
     try:
-        bot_entity = await client.get_entity(TARGET_BOT)
+        bot_entity = await client.get_entity(bot)
         target_bot_id = bot_entity.id
     except Exception:
         target_bot_id = 0
 
-    # Detectores de texto para cada tipo (fallback cuando reply_to_msg_id no funciona)
-    _TEXT_MARKERS = {
-        "fiscalia_dni":    "FISCALÍA PDF DNI",
-        "fiscalia_ruc":    "FISCALÍA PDF RUC",
-        "fiscalia_nombre": "FISCALÍA PDF NOMBRES",
-        "caso_fiscal":     "FISCALÍA CASO PDF",
-    }
-
     print(f"⚖️ Enviando {cmd} al bot...")
-    sent_msg = await client.send_message(TARGET_BOT, cmd)
+    sent_msg = await client.send_message(bot, cmd)
     await asyncio.sleep(3)
 
     found_pdf = None
@@ -89,7 +78,7 @@ async def query_fiscalia(
     for attempt in range(15):
         print(f"🔄 Polling Fiscalía intento {attempt + 1}/15...")
         async for message in client.iter_messages(
-            TARGET_BOT, limit=100, min_id=sent_msg.id, reverse=True
+            bot, limit=100, min_id=sent_msg.id, reverse=True
         ):
             if target_bot_id and message.sender_id != target_bot_id:
                 continue
@@ -129,11 +118,11 @@ async def query_fiscalia(
     docs_dir = static_base_dir / "docs"
     docs_dir.mkdir(parents=True, exist_ok=True)
     safe_target = target.replace("|", "_").replace(" ", "_").replace("/", "_")
-    
+
     ext = ".pdf"
     if found_pdf.file.name and found_pdf.file.name.endswith(".txt"):
         ext = ".txt"
-        
+
     filename = f"{pdf_prefix}_{safe_target}_{int(time.time())}{ext}"
     file_path = docs_dir / filename
     await found_pdf.download_media(file=file_path)
@@ -142,3 +131,84 @@ async def query_fiscalia(
         "archivo": f"docs/{filename}",
         "raw_text": found_text,
     }
+
+
+async def query_fiscalia(
+    clients,
+    target: str,
+    option_type: str,
+    static_base_dir: Path,
+    bot_pool=None,
+) -> dict:
+    """
+    Consulta datos de Fiscalía via el bot gratuito de Fiscalía.
+
+    `clients` es la lista (o función bot -> lista) de cuentas habilitadas.
+    Cada petición reserva una pareja (bot, cuenta): dos consultas simultáneas
+    usan cuentas distintas del mismo bot; si todas están ocupadas, se espera.
+    """
+    if option_type not in _OPTION_MAP:
+        raise ValueError(f"Opción de fiscalía no válida: {option_type}")
+
+    if not clients:
+        raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas gratuitas.")
+
+    TARGET_BOT = FISCALIA_BOT
+    resolver = clients if callable(clients) else (lambda _bot: list(clients or []))
+    pares = construir_pares([TARGET_BOT], resolver)
+    if not pares:
+        raise Exception("No hay cuentas de Telegram disponibles para Fiscalía.")
+
+    last_err = None
+    en_espera: list[tuple[str, object]] = []
+    intentados = 0
+
+    for bot, client in pares:
+        if not par_disponible(bot_pool, bot, client):
+            en_espera.append((bot, client))
+            continue
+        if not reservar_pareja(bot_pool, bot, client):
+            en_espera.append((bot, client))
+            continue
+
+        marcado = False
+        intentados += 1
+        try:
+            set_execution_meta(
+                bot_username=bot,
+                account_label=account_manager.label_of(client),
+                account_id=account_manager.id_of(client),
+            )
+            result = await _consultar_en(
+                bot, client, target, option_type, static_base_dir
+            )
+            marcar_pareja(bot_pool, bot, client, "success")
+            marcado = True
+            return result
+        except SinResultadosError:
+            marcar_pareja(bot_pool, bot, client, "sin_resultados")
+            marcado = True
+            raise
+        except Exception as e:
+            msg = str(e)
+            last_err = msg
+            if "POR FAVOR ESPERA" in msg:
+                marcar_pareja(
+                    bot_pool, bot, client, "antispam",
+                    error=msg, segundos=_segundos(msg),
+                )
+            else:
+                marcar_pareja(bot_pool, bot, client, "error", error=msg)
+            marcado = True
+            continue
+        finally:
+            if not marcado:
+                soltar_pareja(bot_pool, bot, client)
+
+    if intentados == 0 and en_espera:
+        esperas = [espera_pareja(bot_pool, b, c) for b, c in en_espera]
+        espera = min([x for x in esperas if x > 0] or [60])
+        raise Exception(
+            f"El servicio de Fiscalía está ocupado. Vuelve a intentarlo en {espera} segundos."
+        )
+    raise Exception(last_err or "No se pudo completar la consulta de Fiscalía.")
