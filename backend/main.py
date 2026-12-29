@@ -765,7 +765,7 @@ async def get_current_user(token: str = Depends(oauth2_scheme)):
     if str(user.get("status", "")).lower() == "banned":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Tu cuenta ha sido suspendida.",
+            detail="Has sido baneado: tu cuenta está suspendida.",
         )
     user = await _resolver_vencimiento_ilimitado(user)
     user.pop('_token_role', None)
@@ -1171,7 +1171,7 @@ async def firebase_login(login_data: FirebaseLogin, request: Request):
         # IP checks only for NEW user registrations
         if is_new_user:
             if await db.is_ip_banned(client_ip):
-                raise HTTPException(403, "Esta IP ha sido bloqueada. No puedes crear una cuenta desde esta dirección.")
+                raise HTTPException(403, "Has sido baneado: esta IP está bloqueada. No puedes crear una cuenta desde esta dirección.")
 
             # Detección y baneo automático de múltiples cuentas desde la misma IP
             # (nunca banea a administradores).
@@ -1231,7 +1231,7 @@ async def firebase_login(login_data: FirebaseLogin, request: Request):
             await db.process_referral(user['id'], login_data.referral_code)
              
         if user['status'] == 'banned':
-             raise HTTPException(403, "Tu cuenta ha sido suspendida.")
+             raise HTTPException(403, "Has sido baneado: tu cuenta está suspendida.")
 
         es_admin_login = (
             str(user.get('role')) == 'admin'

@@ -227,7 +227,7 @@ async def comprobar_acceso(db, request, user: dict | None, ip: str | None, meta:
                 pass
             return {
                 "bloqueado": True, "code": "IP_BLOCKED",
-                "message": "Tu dirección IP está bloqueada para realizar consultas.",
+                "message": "Has sido baneado: tu dirección IP está bloqueada para realizar consultas.",
                 "geo": {"ok": True, "country_code": None, "country": None},
             }
     except Exception as exc:

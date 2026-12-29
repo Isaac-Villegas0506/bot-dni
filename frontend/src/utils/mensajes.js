@@ -86,7 +86,7 @@ export const ERRORES_CONSULTA = {
         'Entra con tu cuenta de Google y vuelve a intentarlo.',
 
     documentoBloqueado:
-        'Esta consulta no está permitida porque el documento o nombre está bloqueado en el sistema. Si crees que es un error, contacta con soporte.',
+        'Has sido baneado: esta consulta no está permitida porque el documento o nombre está bloqueado en el sistema.',
 
     sinPermisos:
         'Tu cuenta no tiene acceso a esta función. ' +
@@ -173,8 +173,7 @@ export const ERRORES_CUENTA = {
         'Revisa que la dirección esté bien escrita e inténtalo otra vez.',
 
     cuentaBaneada:
-        'Esta cuenta está suspendida. ' +
-        'Escríbenos si crees que se trata de un error.',
+        'Has sido baneado: tu cuenta está suspendida.',
 };
 
 /**
@@ -401,7 +400,7 @@ export function mensajeDeRespuesta(status, detail, contexto = 'dni', valor = '',
             if (/bloquead|no est[aá] permitida/i.test(limpio)) {
                 return {
                     type: 'warning',
-                    title: 'Consulta bloqueada',
+                    title: 'Has sido baneado',
                     message: ERRORES_CONSULTA.documentoBloqueado,
                 };
             }

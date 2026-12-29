@@ -29,28 +29,28 @@ function bloqueoDeSeguridad(data) {
             };
         case 'IP_BLOCKED':
             return {
-                type: 'warning', title: 'Consulta bloqueada',
-                message: 'Tu conexión está bloqueada para realizar consultas. Si crees que es un error, contacta con soporte.',
+                type: 'warning', title: 'Has sido baneado',
+                message: 'Tu dirección IP está bloqueada para realizar consultas.',
             };
         case 'TEST_DNI_AUTO_BAN':
             return {
-                type: 'warning', title: 'Consulta bloqueada',
+                type: 'warning', title: 'Has sido baneado',
                 message: 'No se permitió la consulta por seguridad. La dirección IP quedó bloqueada.',
             };
         case 'BANNED_QUERY_REPEAT':
             return {
-                type: 'warning', title: 'Consulta bloqueada',
+                type: 'warning', title: 'Has sido baneado',
                 message: 'No se permitió la consulta por seguridad. La cuenta fue suspendida y la dirección IP quedó bloqueada.',
             };
         case 'BANNED_QUERY_REPEAT_IP':
             return {
-                type: 'warning', title: 'Consulta bloqueada',
+                type: 'warning', title: 'Has sido baneado',
                 message: 'No se permitió la consulta por seguridad. La dirección IP quedó bloqueada.',
             };
         case 'ACCOUNT_BANNED':
             return {
-                type: 'warning', title: 'Cuenta suspendida',
-                message: 'Tu cuenta ha sido suspendida. Contacta con soporte si crees que es un error.',
+                type: 'warning', title: 'Has sido baneado',
+                message: 'Tu cuenta está suspendida.',
             };
         default:
             return null;

@@ -614,10 +614,10 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
                     meta["blocked_security_code"] = "test_dni_auto_ban"
                     meta["error_detalle"] = "Uso de DNI de prueba no autorizado"
                     if usuario and bloqueo.get("auto_ban"):
-                        mensaje = ("No se permitió la consulta por seguridad. "
+                        mensaje = ("Has sido baneado: no se permitió la consulta por seguridad. "
                                    "La dirección IP quedó bloqueada y la cuenta fue suspendida.")
                     else:
-                        mensaje = ("No se permitió la consulta por seguridad. "
+                        mensaje = ("Has sido baneado: no se permitió la consulta por seguridad. "
                                    "La dirección IP quedó bloqueada.")
                     return await self._bloquear(
                         request, meta, usuario, 403, time.monotonic() - inicio,
@@ -632,7 +632,7 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
             # protección de DNI de prueba para que esta siga bloqueando la IP
             # aunque la cuenta ya esté baneada.
             if usuario and str(usuario.get("status") or "").strip().lower() == "banned":
-                mensaje = "Tu cuenta ha sido suspendida."
+                mensaje = "Has sido baneado: tu cuenta está suspendida."
                 meta["blocked_security_code"] = "account_banned"
                 meta["error_detalle"] = mensaje
                 return await self._bloquear(
@@ -653,15 +653,15 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
             if reincidencia.get("bloquear"):
                 code = str(reincidencia.get("code") or "banned_query_repeat").lower()
                 if reincidencia.get("auto_ban"):
-                    mensaje = ("No se permitió la consulta por seguridad. "
+                    mensaje = ("Has sido baneado: no se permitió la consulta por seguridad. "
                                "La cuenta fue suspendida y la dirección IP quedó bloqueada.")
                 elif code == "account_banned":
-                    mensaje = "Tu cuenta ha sido suspendida."
+                    mensaje = "Has sido baneado: tu cuenta está suspendida."
                 elif reincidencia.get("ip_bloqueada"):
-                    mensaje = ("No se permitió la consulta por seguridad. "
+                    mensaje = ("Has sido baneado: no se permitió la consulta por seguridad. "
                                "La dirección IP quedó bloqueada.")
                 else:
-                    mensaje = ("No se permitió la consulta por seguridad: coincide con "
+                    mensaje = ("Has sido baneado: no se permitió la consulta por seguridad: coincide con "
                                "búsquedas realizadas por cuentas suspendidas.")
                 meta["blocked_security_code"] = code
                 meta["error_detalle"] = mensaje

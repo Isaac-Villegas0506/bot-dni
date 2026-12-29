@@ -6,6 +6,16 @@ import Modal from './ui/Modal';
 import { ModalButton, ModalCloseButton, ModalHeader, ModalSection } from './ui/ModalElements';
 import { Z_INDEX } from '../lib/zIndex';
 
+// WhatsApp de soporte para apelaciones de baneos (Perú).
+const WHATSAPP_APELACION = '51933147585';
+const WHATSAPP_APELACION_TEXTO =
+    'Hola, quiero apelar al baneo de mi acceso a InfoDNI. ' +
+    'Creo que fue un error o necesito el servicio. ' +
+    'Mi consulta fue bloqueada y solicito revisar mi caso.';
+const WHATSAPP_APELACION_URL =
+    `https://wa.me/${WHATSAPP_APELACION}?text=${encodeURIComponent(WHATSAPP_APELACION_TEXTO)}`;
+const RE_AVISO_BANEO = /banead|bloquead|suspendid|no est[aá] permitida|no tiene acceso/i;
+
 const TYPE_CONFIG = {
     success: { tone: 'success', icon: 'check_circle', title: '¡Éxito!', progress: 'bg-emerald-600' },
     error: { tone: 'danger', icon: 'error', title: 'Error', progress: 'bg-red-600' },
@@ -108,6 +118,7 @@ export default function AlertModal({
         UNKNOWN_ERROR: 'No se pudo completar la consulta',
     };
     const displayTitle = title || defaultTitleByCode[errorCode] || (isBotNoData ? 'Sin resultados' : config.title);
+    const isBanNotice = type !== 'success' && RE_AVISO_BANEO.test(`${displayTitle || ''} ${message || ''}`);
     const canRetry = Boolean(onRetry) && (retryable || isTechnicalCode);
     const effectiveAutoClose = autoClose && !canRetry;
     const progress = effectiveAutoClose ? Math.max(0, Math.min(100, (timeLeft / duration) * 100)) : 100;
@@ -178,6 +189,32 @@ export default function AlertModal({
                         </div>
                     );
                 })()}
+
+                {isBanNotice && (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 dark:border-emerald-800/50 dark:bg-emerald-950/25">
+                        <div className="flex items-start gap-2.5">
+                            <span className="material-icons-round mt-0.5 shrink-0 text-[20px] text-emerald-600 dark:text-emerald-400" aria-hidden="true">support_agent</span>
+                            <div className="min-w-0 space-y-1">
+                                <p className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">
+                                    ¿Fue un error o necesitas el servicio? Apela por WhatsApp.
+                                </p>
+                                <p className="text-xs leading-relaxed text-emerald-800 dark:text-emerald-300">
+                                    Escríbenos al <strong>+51 933 147 585</strong>. Revisamos tu caso en un máximo de{' '}
+                                    <strong>15 minutos</strong>. Si tu apelación es verdadera, restablecemos tu acceso.
+                                </p>
+                                <a
+                                    href={WHATSAPP_APELACION_URL}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="mt-2 inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 focus-ring sm:w-auto"
+                                >
+                                    <span className="material-icons-round text-[18px]" aria-hidden="true">chat</span>
+                                    Apelar por WhatsApp
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                )}
 
                 {field && isInvalidInputCode && (
                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800/50 dark:bg-amber-950/20 dark:text-amber-200">
