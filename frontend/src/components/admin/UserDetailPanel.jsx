@@ -321,6 +321,24 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                         <p className="text-center text-slate-400 py-12">No se pudo cargar el usuario.</p>
                     ) : (
                         <div className="space-y-5">
+                            {(detail.status === 'banned' || detail.ip_banned) && (
+                                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+                                    <span className="material-icons-round text-[18px]">gpp_bad</span>
+                                    <span>
+                                        {detail.status === 'banned' && detail.ip_banned
+                                            ? 'Cuenta baneada e IP bloqueada permanentemente.'
+                                            : detail.status === 'banned'
+                                                ? 'Esta cuenta está baneada.'
+                                                : 'La IP de esta cuenta está bloqueada permanentemente.'}
+                                    </span>
+                                    {detail.ip_banned && detail.ip_ban_reason && (
+                                        <span className="w-full text-[11px] font-normal opacity-90">
+                                            Motivo IP: {detail.ip_ban_reason}
+                                            {detail.ip_banned_at ? ` · ${formatLimaDate(detail.ip_banned_at)} ${formatLimaTime(detail.ip_banned_at)}` : ''}
+                                        </span>
+                                    )}
+                                </div>
+                            )}
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                                 {/* User Info */}
                                 <div className="md:order-2 bg-slate-50 dark:bg-slate-800 rounded-xl p-4 border border-slate-200 dark:border-slate-700 space-y-4">
@@ -391,13 +409,33 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                                             <div className="min-w-0">
                                                 <p className="text-[10px] text-slate-400 mb-1">Última IP</p>
-                                                <code className="text-sm font-mono font-bold text-slate-800 dark:text-slate-200 break-all">{detail.last_ip || '—'}</code>
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <code className="text-sm font-mono font-bold text-slate-800 dark:text-slate-200 break-all">{detail.last_ip || '—'}</code>
+                                                    {detail.ip_banned && (
+                                                        <span className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700 dark:bg-red-500/15 dark:text-red-300">
+                                                            <span className="material-icons-round text-[12px]">block</span>
+                                                            IP bloqueada
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {detail.ip_banned && detail.ip_ban_reason && (
+                                                    <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+                                                        {detail.ip_ban_reason}
+                                                        {detail.ip_banned_at ? ` · ${formatLimaDate(detail.ip_banned_at)}` : ''}
+                                                    </p>
+                                                )}
                                             </div>
-                                            {detail.last_ip && (
-                                                <button onClick={() => setBanOtpOpen(true)} disabled={banIpLoading} className="w-full sm:w-auto justify-center px-3 py-2 bg-red-600 hover:bg-red-600 text-white rounded-xl text-xs font-bold transition-colors active:scale-95 disabled:opacity-50 flex items-center gap-1.5 shrink-0">
+                                            {detail.last_ip && !detail.ip_banned && (
+                                                <button onClick={() => setBanOtpOpen(true)} disabled={banIpLoading} className="w-full sm:w-auto justify-center px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition-colors active:scale-95 disabled:opacity-50 flex items-center gap-1.5 shrink-0">
                                                     <span className="material-icons-round text-[14px]">block</span>
                                                     {banIpLoading ? 'Baneando...' : 'Banear IP'}
                                                 </button>
+                                            )}
+                                            {detail.last_ip && detail.ip_banned && (
+                                                <span className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 shrink-0">
+                                                    <span className="material-icons-round text-[14px]">verified_user</span>
+                                                    Ya bloqueada
+                                                </span>
                                             )}
                                         </div>
                                     </div>

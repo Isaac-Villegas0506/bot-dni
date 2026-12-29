@@ -3724,6 +3724,27 @@ class Database:
                     user[f] = iso(user[f])
             user['credit_log'] = await self.get_credit_log(user_id, limit=50)
             user['search_history'] = await self.get_user_history(user_id, limit=100)
+            user['ip_banned'] = False
+            user['ip_ban_reason'] = None
+            user['ip_banned_at'] = None
+            if user.get('last_ip'):
+                try:
+                    ban_cursor = self.conn.cursor(cursor_factory=RealDictCursor)
+                    ban_cursor.execute(
+                        "SELECT reason, banned_at FROM banned_ips WHERE ip_address = %s LIMIT 1",
+                        (user['last_ip'],),
+                    )
+                    ban_row = ban_cursor.fetchone()
+                    ban_cursor.close()
+                    if ban_row:
+                        user['ip_banned'] = True
+                        user['ip_ban_reason'] = ban_row.get('reason')
+                        if isinstance(ban_row.get('banned_at'), datetime):
+                            user['ip_banned_at'] = iso(ban_row['banned_at'])
+                        else:
+                            user['ip_banned_at'] = ban_row.get('banned_at')
+                except Exception as ex:
+                    print(f"Error checking banned IP in get_user_detail: {ex}")
             return user
         except Exception as e:
             print(f"Error get_user_detail: {e}")
