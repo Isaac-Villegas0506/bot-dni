@@ -196,15 +196,16 @@ export default function QueryConfirmModal({
     listaCampos.forEach((campo, i) => {
       const key = campo.key || `field-${i}`;
       const valor = String(campo.value ?? '').trim();
+      const etiqueta = campo.label || campo.key || 'dato';
       if (!valor) {
-        siguientes[key] = 'Completa este campo.';
+        siguientes[key] = `Completa el campo «${etiqueta}» para continuar.`;
         return;
       }
       const exigeLongitud = typeof campo.autoSearch === 'function'
         || (campo.numeric && [6, 8, 11].includes(campo.maxLength))
         || (campo.uppercase && campo.maxLength === 6);
       if (exigeLongitud && campo.maxLength && valor.length !== campo.maxLength) {
-        siguientes[key] = `Ingresa ${campo.maxLength} ${campo.numeric ? 'dígitos' : 'caracteres'}.`;
+        siguientes[key] = `El campo «${etiqueta}» debe tener ${campo.maxLength} ${campo.numeric ? 'números' : 'caracteres'}. Ahora tiene ${valor.length}.`;
       }
     });
     return siguientes;

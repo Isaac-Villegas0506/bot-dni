@@ -529,6 +529,7 @@ export default function CertificadosPoliciales() {
       {createPortal(
         <AlertModal
           isOpen={alert.isOpen}
+          title={alert.title}
           type={alert.type}
           message={alert.message}
           onClose={() => setAlert({ ...alert, isOpen: false })}

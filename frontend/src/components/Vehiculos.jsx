@@ -580,6 +580,7 @@ export default function Vehiculos() {
 
       <AlertModal
         isOpen={alert.isOpen}
+        title={alert.title}
         onClose={() => setAlert({ ...alert, isOpen: false })}
         type={alert.type}
         message={alert.message}

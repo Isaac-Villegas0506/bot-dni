@@ -577,7 +577,7 @@ export default function FamiliaresDNI() {
         onCancel={() => setShowInputModal(false)}
         onGenerate={handleGenerate}
       />
-      <AlertModal isOpen={alert.isOpen} type={alert.type} message={alert.message}
+      <AlertModal isOpen={alert.isOpen} title={alert.title} type={alert.type} message={alert.message}
         onClose={() => setAlert(a => ({ ...a, isOpen: false }))} autoClose duration={10000}
                 errorCode={alert.errorCode || null}
                 field={alert.field || null}
@@ -849,7 +849,7 @@ export default function FamiliaresDNI() {
           onExit={resetView}
       />
 
-      <AlertModal isOpen={alert.isOpen} type={alert.type} message={alert.message}
+      <AlertModal isOpen={alert.isOpen} title={alert.title} type={alert.type} message={alert.message}
         onClose={() => setAlert(a => ({ ...a, isOpen: false }))} autoClose duration={10000}
                 errorCode={alert.errorCode || null}
                 field={alert.field || null}
