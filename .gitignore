@@ -29,6 +29,10 @@ backend/serviceAccountKey.json
 *.p12
 *.key
 
+# Registros internos de errores de consultas: NUNCA al repositorio.
+backend/private/
+backend/private/error_incidents/
+
 # Sensitive local quarantine / generated private artifacts
 _quarantine_sensitive/
 backend/backend.log

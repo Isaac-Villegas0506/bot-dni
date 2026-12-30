@@ -19,7 +19,11 @@ from telegram.error_classifier import (
 )
 from config.bots import FREE_BOTS
 from bot_pool import BotsNoDisponiblesError
-from query_context import set_execution_meta
+from query_context import (
+    attempt_outcome_for_exception,
+    record_bot_attempt,
+    set_execution_meta,
+)
 from telegram.accounts import account_manager
 from telegram.free_pairs import (
     construir_pares,
@@ -318,15 +322,30 @@ async def busqueda_por_nombre(
             bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
         ):
             en_espera.append((bot, active_client))
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                outcome="skipped", attempted=False,
+                reason_discarded="bot ocupado o en espera; no se contactó",
+            )
             continue
         if not reservar_pareja(
             bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
         ):
             en_espera.append((bot, active_client))
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                outcome="skipped", attempted=False,
+                reason_discarded="no se pudo reservar la combinación bot/cuenta",
+            )
             continue
 
         marcado = False
         intentados += 1
+        inicio_intento = time.monotonic()
         try:
             set_execution_meta(
                 bot_username=bot,
@@ -337,11 +356,27 @@ async def busqueda_por_nombre(
             marcar_pareja(bot_pool, bot, active_client, "success")
             marcado = True
             await _liberar(bot_pool, bot, "success", aplicar_cooldown=False)
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome="success", attempted=True, responded=True, response_complete=True,
+            )
             return data
 
         except Exception as e:
             err_str = str(e)
             last_error = err_str
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome=attempt_outcome_for_exception(e), attempted=True,
+                response_complete=False, error_code=type(e).__name__,
+                error_message=err_str, reason_discarded=err_str,
+            )
             if _error_cuenta_fatal(err_str):
                 try:
                     await account_manager.mark_unavailable(active_client, err_str, fatal=True)

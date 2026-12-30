@@ -8,6 +8,7 @@ from typing import Optional
 import re
 import os
 import time
+import json
 from dotenv import load_dotenv
 from bot_client import BotClient, SinResultadosError
 from bot_pool import BotPool, BotsNoDisponiblesError
@@ -29,9 +30,10 @@ import unlimited_expiry
 from email_outbox import process_email_outbox, email_outbox_worker
 from query_recovery import QueryRecoveryMiddleware, respuesta_desde_fila
 from middleware.query_history import QueryHistoryMiddleware, set_query_meta
-from query_context import set_execution_meta
+from query_context import set_execution_meta, set_incident_error
 import free_search
 import bot_privacy
+import error_incidents
 from middleware.admin_audit import AdminAuditMiddleware
 import alerts
 import abuse_detection
@@ -169,6 +171,14 @@ async def _http_exception_handler(request: Request, exc: StarletteHTTPException)
     Antes el frontend tenía que adivinar el error por el status o por el texto;
     ahora el backend es la fuente de verdad con los códigos de error_classifier.
     """
+    # Si la HTTPException envuelve una excepción original (internal_server_error),
+    # se conserva el tipo, mensaje y stack trace en el incidente de la consulta.
+    try:
+        original = getattr(exc, "original_exception", None)
+        if original is not None:
+            set_incident_error(stage="endpoint", exception=original)
+    except Exception:
+        pass
     return _error_response(
         exc.status_code,
         exc.detail,
@@ -198,6 +208,13 @@ async def _validation_exception_handler(request: Request, exc: RequestValidation
         "Los datos enviados tienen un formato incorrecto. Revisa los campos e inténtalo de nuevo."
     )
     logger.info("[VALIDACION] %s %s campo=%s", request.method, request.url.path, campo)
+    try:
+        set_incident_error(
+            stage="request_validation", message=detalle,
+            server_response=json.dumps(errores, ensure_ascii=False, default=str)[:4000],
+        )
+    except Exception:
+        pass
     return _error_response(422, detalle, ERR_INVALID_INPUT, field=campo)
 
 
@@ -422,6 +439,7 @@ app.add_middleware(
  allow_credentials=True,
  allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
  allow_headers=["Authorization", "Content-Type", "X-Turnstile-Token", "X-Query-Id"],
+ expose_headers=["X-Query-Id", "X-Correlation-Id", "X-Request-Id", "X-Incident-Id", "X-Incident-Total"],
 )
 
 @app.api_route("/", methods=["GET", "HEAD"])
@@ -621,25 +639,41 @@ def internal_server_error(detail: str = (
     if exc is not None:
         if isinstance(exc, BotsNoDisponiblesError):
             reintentar = getattr(exc, "reintentar_en", 60)
-            return _http_error(
+            error = _http_error(
                 503,
                 "El servicio está ocupado porque los proveedores están atendiendo otras consultas. "
                 "No es un error de tus datos; vuelve a intentarlo en unos segundos.",
                 ERR_BOT_UNAVAILABLE,
                 headers={"Retry-After": str(reintentar)},
             )
+            try:
+                error.original_exception = exc
+            except Exception:
+                pass
+            return error
         code, msg = decode_error_tags(exc)
         if isinstance(exc, BotResponseError) or code:
             code = code or ERR_PROVIDER_ERROR
             texto = _CODE_SAFE_DETAIL.get(code) or _CODE_SAFE_DETAIL[ERR_SERVER_ERROR]
             if code == ERR_INVALID_INPUT and msg and len(msg) < 180 and "\n" not in msg:
                 texto = msg
-            return _http_error(
+            error = _http_error(
                 _CODE_HTTP_STATUS.get(code, 500),
                 texto,
                 code,
             )
-    return _http_error(500, detail, ERR_SERVER_ERROR)
+            try:
+                error.original_exception = exc
+            except Exception:
+                pass
+            return error
+    error = _http_error(500, detail, ERR_SERVER_ERROR)
+    if exc is not None:
+        try:
+            error.original_exception = exc
+        except Exception:
+            pass
+    return error
 
 async def _get_user_from_token(token: Optional[str]):
     if not token:
@@ -864,6 +898,10 @@ async def cleanup_loop():
             if now.hour == 0 and now.minute == 0:
                 logger.info("🕛 Medianoche detectada. Iniciando limpieza automática...")
                 await clean_static_files()
+                try:
+                    await error_incidents.purge_incidents(db)
+                except Exception:
+                    logger.warning("[ERROR_INCIDENTS] purga diaria omitida", exc_info=True)
                 # Esperar 60 segundos para evitar que se ejecute más de una vez durante el mismo minuto
                 await asyncio.sleep(60)
             else:
@@ -1084,6 +1122,12 @@ async def startup_event():
         # conexiones que ya no se usan para consultar).
         await bot_client.start()
     except Exception as e: logger.error(f"❌ Error DB: {e}")
+
+    # Política de conservación de incidentes: limpia lo antiguo al arrancar.
+    try:
+        await error_incidents.purge_incidents(db)
+    except Exception:
+        logger.warning("[ERROR_INCIDENTS] purga inicial omitida", exc_info=True)
 
     # Iniciar tarea de limpieza en background
     asyncio.create_task(cleanup_loop())
@@ -2872,6 +2916,147 @@ async def get_all_history(
         search_types=lista_tipos or None, tipo_usuario=tipo_usuario,
     )
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+class ClientErrorReport(BaseModel):
+    """Fallo detectado en el navegador (red, timeout o cancelación)."""
+    query_id: Optional[str] = None
+    module: Optional[str] = "frontend"
+    query_type: Optional[str] = "consulta"
+    error_name: Optional[str] = None
+    error_code: Optional[str] = None
+    message: Optional[str] = None
+    status: Optional[int] = None
+    stage: Optional[str] = None
+    url_path: Optional[str] = "/"
+    duration_ms: Optional[int] = 0
+    details: Optional[dict] = None
+    user_message: Optional[str] = None
+    received: Optional[str] = None
+    cancelled: Optional[bool] = False
+    device: Optional[str] = None
+    browser: Optional[str] = None
+    os: Optional[str] = None
+
+
+@app.post("/api/error-incidents/client")
+async def report_client_error(
+    body: ClientErrorReport,
+    request: Request,
+    current_user: Optional[dict] = Depends(get_optional_user),
+):
+    """Recibe un fallo del frontend para correlacionarlo con la consulta.
+
+    Es un endpoint de solo escritura: nunca devuelve ni expone registros
+    guardados. Un fallo al guardar no afecta al navegador.
+    """
+    incident_id = None
+    try:
+        payload = body.model_dump()
+        payload["device"] = payload.get("device") or parse_user_agent(request.headers.get("user-agent", ""))["device"]
+        payload["browser"] = payload.get("browser") or parse_user_agent(request.headers.get("user-agent", ""))["browser"]
+        payload["os"] = payload.get("os") or parse_user_agent(request.headers.get("user-agent", ""))["os"]
+        payload["user_agent"] = (request.headers.get("user-agent") or "")[:300]
+        record = error_incidents.build_client_incident(
+            payload=payload, request=request, usuario=current_user,
+            ip=ip_del_cliente(request),
+        )
+        incident_id = record.get("incident_id")
+        await error_incidents.save_incident(db, record)
+    except Exception:
+        logger.exception("[ERROR_INCIDENTS] no se pudo registrar el fallo del frontend")
+    return JSONResponse(
+        status_code=200,
+        content={"ok": True, "incident_id": incident_id},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def _incident_filters(desde=None, hasta=None, module=None, query_type=None, bot=None,
+                      source=None, outcome=None, status=None, q=None) -> dict:
+    return {
+        "desde": desde, "hasta": hasta, "module": (module or "").strip() or None,
+        "query_type": (query_type or "").strip() or None,
+        "bot": (bot or "").strip() or None,
+        "source": (source or "").strip() or None,
+        "outcome": (outcome or "").strip() or None,
+        "status": status,
+        "q": (q or "").strip() or None,
+    }
+
+
+@app.get("/api/admin/error-incidents")
+async def admin_error_incidents(
+    desde: Optional[str] = None,
+    hasta: Optional[str] = None,
+    module: Optional[str] = None,
+    query_type: Optional[str] = None,
+    bot: Optional[str] = None,
+    source: Optional[str] = None,
+    outcome: Optional[str] = None,
+    status: Optional[int] = None,
+    q: Optional[str] = None,
+    limit: int = 100,
+    offset: int = 0,
+    admin: dict = Depends(get_current_admin),
+):
+    """Lista incidentes de consultas (solo administradores autenticados)."""
+    limit = max(1, min(int(limit or 100), 500))
+    offset = max(0, int(offset or 0))
+    filtros = _incident_filters(desde, hasta, module, query_type, bot, source, outcome, status, q)
+    items, total = await error_incidents.query_incidents(db, filtros, limit=limit, offset=offset)
+    return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@app.get("/api/admin/error-incidents/export")
+async def admin_export_error_incidents(
+    desde: Optional[str] = None,
+    hasta: Optional[str] = None,
+    module: Optional[str] = None,
+    query_type: Optional[str] = None,
+    bot: Optional[str] = None,
+    source: Optional[str] = None,
+    outcome: Optional[str] = None,
+    status: Optional[int] = None,
+    q: Optional[str] = None,
+    format: str = "jsonl",
+    admin: dict = Depends(get_current_admin),
+):
+    """Exporta los incidentes filtrados para entregarlos a una IA.
+
+    Por defecto JSONL (un incidente por línea). `format=json` devuelve un
+    arreglo JSON. Solo administradores autenticados.
+    """
+    filtros = _incident_filters(desde, hasta, module, query_type, bot, source, outcome, status, q)
+    items = await error_incidents.export_incidents(db, filtros)
+    fmt = (format or "jsonl").strip().lower()
+    if fmt == "json":
+        cuerpo = json.dumps(items, ensure_ascii=False, default=str, indent=2)
+        media = "application/json"
+        ext = "json"
+    else:
+        cuerpo = "".join(json.dumps(x, ensure_ascii=False, default=str) + "\n" for x in items)
+        media = "application/x-ndjson"
+        ext = "jsonl"
+    sello = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return Response(
+        content=cuerpo,
+        media_type=media,
+        headers={
+            "Content-Disposition": f'attachment; filename="incidentes-errores-{sello}.{ext}"',
+            "Cache-Control": "no-store",
+            "X-Incident-Total": str(len(items)),
+        },
+    )
+
+
+@app.post("/api/admin/error-incidents/purge")
+async def admin_purge_error_incidents(
+    days: Optional[int] = None,
+    admin: dict = Depends(get_current_admin),
+):
+    """Aplica manualmente la política de conservación de incidentes."""
+    return await error_incidents.purge_incidents(db, days)
+
 
 @app.get("/api/admin/announcements")
 async def get_all_announcements_admin(admin: dict = Depends(get_current_admin)):

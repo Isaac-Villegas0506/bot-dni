@@ -20,7 +20,11 @@ from telegram.guards import is_sin_resultados, check_antispam
 from config.bots import DNI_FREE_BOTS
 from bot_pool import BotsNoDisponiblesError
 from bot_commands import default_command_template, format_command
-from query_context import set_execution_meta
+from query_context import (
+    attempt_outcome_for_exception,
+    record_bot_attempt,
+    set_execution_meta,
+)
 from telegram.accounts import account_manager
 from telegram.free_pairs import (
     construir_pares as _construir_pares,
@@ -566,6 +570,13 @@ async def query_dni_gratis(
             bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
         ):
             en_espera.append((bot, active_client))
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                outcome="skipped", attempted=False,
+                reason_discarded="bot ocupado o en espera; no se contactó",
+            )
             print(
                 f"[POOL] {bot} con {account_manager.label_of(active_client)} en espera; "
                 "se prueba otra combinación."
@@ -575,10 +586,18 @@ async def query_dni_gratis(
             bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
         ):
             en_espera.append((bot, active_client))
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                outcome="skipped", attempted=False,
+                reason_discarded="no se pudo reservar la combinación bot/cuenta",
+            )
             continue
 
         reservado_par = True
         marcado = False
+        inicio_intento = time.monotonic()
         try:
             intentados.append(bot)
             set_execution_meta(
@@ -594,9 +613,24 @@ async def query_dni_gratis(
             _marcar_pareja(bot_pool, bot, active_client, "success")
             marcado = True
             await _liberar(bot_pool, bot, "success", aplicar_cooldown=False)
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome="success", attempted=True, responded=True, response_complete=True,
+            )
             return texto, img
 
-        except SinResultadosError:
+        except SinResultadosError as e:
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome="no_results", attempted=True, responded=True,
+                response_complete=True, error_message=str(e),
+            )
             _marcar_pareja(bot_pool, bot, active_client, "sin_resultados")
             marcado = True
             await _liberar(bot_pool, bot, "sin_resultados", aplicar_cooldown=False)
@@ -604,6 +638,18 @@ async def query_dni_gratis(
         except BotResponseError as e:
             print(f"⚠️ Error clasificado {bot}: {e.code}: {e}")
             msg = str(e)
+            outcome = attempt_outcome_for_exception(e)
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome=outcome, attempted=True,
+                responded=outcome not in ("no_response", "timeout", "unavailable"),
+                response_complete=False,
+                error_code=getattr(e, "code", None), error_message=msg,
+                reason_discarded=None if e.code == INVALID_INPUT else f"{e.code}: {msg}",
+            )
             if e.code == INVALID_INPUT:
                 # Error de formato del usuario: no penaliza al bot ni rota.
                 _marcar_pareja(bot_pool, bot, active_client, "sin_resultados")
@@ -624,6 +670,18 @@ async def query_dni_gratis(
         except Exception as e:
             print(f"⚠️ Err {bot}: {e}")
             msg = str(e)
+            outcome = attempt_outcome_for_exception(e)
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome=outcome, attempted=True,
+                responded=outcome not in ("no_response", "timeout", "unavailable", "connection_error"),
+                response_complete=False,
+                error_code=type(e).__name__, error_message=msg,
+                reason_discarded=msg,
+            )
             if active_client is not None and _error_cuenta_fatal(msg):
                 try:
                     await account_manager.mark_unavailable(active_client, msg, fatal=True)

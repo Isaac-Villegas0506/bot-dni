@@ -20,7 +20,11 @@ from telegram.error_classifier import (
 )
 from telegram.guards import is_sin_resultados, check_antispam
 from config.bots import FREE_BOTS
-from query_context import set_execution_meta
+from query_context import (
+    attempt_outcome_for_exception,
+    record_bot_attempt,
+    set_execution_meta,
+)
 from telegram.accounts import account_manager
 from telegram.free_pairs import (
     construir_pares,
@@ -241,15 +245,30 @@ async def query_operadora(
             bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
         ):
             en_espera.append((bot, active_client))
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                outcome="skipped", attempted=False,
+                reason_discarded="bot ocupado o en espera; no se contactó",
+            )
             continue
         if not reservar_pareja(
             bot_pool, bot, active_client, ignorar_cooldown=bool(solo_bot)
         ):
             en_espera.append((bot, active_client))
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                outcome="skipped", attempted=False,
+                reason_discarded="no se pudo reservar la combinación bot/cuenta",
+            )
             continue
 
         marcado = False
         intentados += 1
+        inicio_intento = time.monotonic()
         try:
             set_execution_meta(
                 bot_username=bot,
@@ -260,9 +279,24 @@ async def query_operadora(
             marcar_pareja(bot_pool, bot, active_client, "success")
             marcado = True
             await _liberar(bot_pool, bot, "success", aplicar_cooldown=False)
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome="success", attempted=True, responded=True, response_complete=True,
+            )
             return data
 
-        except SinResultadosError:
+        except SinResultadosError as e:
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome="no_results", attempted=True, responded=True,
+                response_complete=True, error_message=str(e),
+            )
             marcar_pareja(bot_pool, bot, active_client, "sin_resultados")
             marcado = True
             await _liberar(bot_pool, bot, "sin_resultados", aplicar_cooldown=False)
@@ -270,6 +304,18 @@ async def query_operadora(
         except BotResponseError as e:
             msg = str(e)
             print(f"⚠️ Error {bot}: {msg}")
+            outcome = attempt_outcome_for_exception(e)
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome=outcome, attempted=True,
+                responded=outcome not in ("no_response", "timeout", "unavailable"),
+                response_complete=False, error_code=getattr(e, "code", None),
+                error_message=msg,
+                reason_discarded=None if e.code == INVALID_INPUT else msg,
+            )
             if e.code == INVALID_INPUT:
                 # Formato inválido: no se penaliza al bot ni se rota.
                 marcar_pareja(bot_pool, bot, active_client, "sin_resultados")
@@ -284,6 +330,15 @@ async def query_operadora(
         except Exception as e:
             print(f"⚠️ Error {bot}: {e}")
             msg = str(e)
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(active_client),
+                account_label=account_manager.label_of(active_client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome=attempt_outcome_for_exception(e), attempted=True,
+                response_complete=False, error_code=type(e).__name__,
+                error_message=msg, reason_discarded=msg,
+            )
             if "POR FAVOR ESPERA" in msg:
                 segundos = _segundos(msg)
                 marcar_pareja(

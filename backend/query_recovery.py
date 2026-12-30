@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
 import bot_privacy
+from query_context import mark_incident_cancelled, set_incident_error
 
 logger = logging.getLogger(__name__)
 
@@ -281,9 +282,16 @@ class QueryRecoveryMiddleware(BaseHTTPMiddleware):
         except asyncio.CancelledError:
             # El cliente se fue; se deja terminar el trabajo para que el
             # resultado quede recuperable, y después se propaga la cancelación.
+            mark_incident_cancelled(
+                "El cliente canceló o se desconectó antes de recibir la respuesta."
+            )
             try:
                 response = await tarea
-            except Exception:
+            except Exception as exc:
+                set_incident_error(
+                    stage="query_recovery", exception=exc,
+                    message="La tarea de la consulta se canceló o falló.",
+                )
                 await self.db.fail_query_operation(query_id, 'La tarea se canceló.')
                 raise
         body_iterator = getattr(response, 'body_iterator', None)
@@ -296,8 +304,10 @@ class QueryRecoveryMiddleware(BaseHTTPMiddleware):
             self._en_curso.pop(query_id, None)
         try:
             cuerpo, response_original, codigo = await _consumir_respuesta(response)
-        except Exception:
+        except Exception as exc:
             logger.warning('No se pudo leer la respuesta de la consulta', exc_info=True)
+            set_incident_error(stage="query_recovery", exception=exc,
+                               message='No se pudo leer la respuesta de la consulta.')
             await self.db.fail_query_operation(query_id, 'No se pudo leer la respuesta.')
             return response
 

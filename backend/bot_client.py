@@ -19,12 +19,13 @@ La migración a BitxData se hizo el 2026-11-26 porque @Infordata1_bot
 """
 
 import os
+import time
 from pathlib import Path
 from telethon import TelegramClient
 from telethon.sessions import StringSession
 
 # ── Re-exportar SinResultadosError para compatibilidad con main.py ─────────
-from telegram.exceptions import SinResultadosError   # noqa: F401 — usado por main.py
+from telegram.exceptions import SinResultadosError, BotResponseError   # noqa: F401 — usado por main.py
 
 # ── Cliente PREMIUM (BitxData) ─────────────────────────────────────────────
 from telegram.bitx_client import run_command as _bitx_run
@@ -47,7 +48,7 @@ from telegram.bots.vehiculos.vehiculos import (
     query_record as _query_record, TARGET_BOT as VEHICLE_BOT,
 )
 from config.bots import FISCALIA_BOT
-from query_context import set_execution_meta
+from query_context import record_bot_attempt, set_execution_meta
 
 
 def _static_dir() -> Path:
@@ -230,18 +231,68 @@ class BotClient:
         premium = self._premium_client(command_key)
         if premium is None:
             raise Exception("No hay ninguna cuenta de Telegram habilitada para consultas premium.")
+        etiqueta_cuenta = self.accounts.label_of(premium)
+        cuenta_id = self.accounts.id_of(premium)
         set_execution_meta(
             bot_username=self.premium_bot,
-            account_label=self.accounts.label_of(premium),
-            account_id=self.accounts.id_of(premium),
+            account_label=etiqueta_cuenta,
+            account_id=cuenta_id,
+            service="telegram_bitx",
         )
-        result = await _bitx_run(
-            premium,
-            command_key,
-            argument,
-            _static_dir(),
-            bot_username=self.premium_bot,
-            file_path=file_path,
+        inicio = time.monotonic()
+        try:
+            result = await _bitx_run(
+                premium,
+                command_key,
+                argument,
+                _static_dir(),
+                bot_username=self.premium_bot,
+                file_path=file_path,
+            )
+        except SinResultadosError as exc:
+            record_bot_attempt(
+                bot=self.premium_bot, service="telegram_bitx",
+                account_id=cuenta_id, account_label=etiqueta_cuenta,
+                command=command_key, duration_ms=(time.monotonic() - inicio) * 1000,
+                outcome="no_results", attempted=True, responded=True,
+                response_complete=True, error_message=str(exc),
+            )
+            raise
+        except BotResponseError as exc:
+            code = str(getattr(exc, "code", "") or "")
+            outcome = {
+                "BOT_NO_RESPONSE": "no_response",
+                "BOT_UNAVAILABLE": "unavailable",
+                "INVALID_INPUT": "invalid_input",
+                "PROVIDER_ERROR": "provider_error",
+                "UNKNOWN_ERROR": "unexpected_response",
+                "SERVER_TIMEOUT": "timeout",
+            }.get(code.upper(), "provider_error")
+            record_bot_attempt(
+                bot=self.premium_bot, service="telegram_bitx",
+                account_id=cuenta_id, account_label=etiqueta_cuenta,
+                command=command_key, duration_ms=(time.monotonic() - inicio) * 1000,
+                outcome=outcome, attempted=True, responded=outcome not in ("no_response", "timeout"),
+                response_complete=False, error_code=code or None,
+                error_message=str(exc), reason_discarded=str(exc),
+            )
+            raise
+        except Exception as exc:
+            record_bot_attempt(
+                bot=self.premium_bot, service="telegram_bitx",
+                account_id=cuenta_id, account_label=etiqueta_cuenta,
+                command=command_key, duration_ms=(time.monotonic() - inicio) * 1000,
+                outcome="timeout" if "timeout" in str(exc).lower() else "connection_error",
+                attempted=True, responded=False, response_complete=False,
+                error_code=type(exc).__name__, error_message=str(exc),
+                reason_discarded=str(exc),
+            )
+            raise
+        record_bot_attempt(
+            bot=self.premium_bot, service="telegram_bitx",
+            account_id=cuenta_id, account_label=etiqueta_cuenta,
+            command=command_key, duration_ms=(time.monotonic() - inicio) * 1000,
+            outcome="success", attempted=True, responded=True, response_complete=True,
         )
         return result.to_dict()
 

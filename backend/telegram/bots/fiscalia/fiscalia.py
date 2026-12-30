@@ -13,7 +13,11 @@ from pathlib import Path
 from telegram.exceptions import SinResultadosError
 from telegram.guards import is_sin_resultados
 from config.bots import FISCALIA_BOT
-from query_context import set_execution_meta
+from query_context import (
+    attempt_outcome_for_exception,
+    record_bot_attempt,
+    set_execution_meta,
+)
 from telegram.accounts import account_manager
 from telegram.free_pairs import (
     construir_pares,
@@ -166,13 +170,28 @@ async def query_fiscalia(
     for bot, client in pares:
         if not par_disponible(bot_pool, bot, client):
             en_espera.append((bot, client))
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(client),
+                account_label=account_manager.label_of(client),
+                outcome="skipped", attempted=False,
+                reason_discarded="bot ocupado o en espera; no se contactó",
+            )
             continue
         if not reservar_pareja(bot_pool, bot, client):
             en_espera.append((bot, client))
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(client),
+                account_label=account_manager.label_of(client),
+                outcome="skipped", attempted=False,
+                reason_discarded="no se pudo reservar la combinación bot/cuenta",
+            )
             continue
 
         marcado = False
         intentados += 1
+        inicio_intento = time.monotonic()
         try:
             set_execution_meta(
                 bot_username=bot,
@@ -184,14 +203,38 @@ async def query_fiscalia(
             )
             marcar_pareja(bot_pool, bot, client, "success")
             marcado = True
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(client),
+                account_label=account_manager.label_of(client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome="success", attempted=True, responded=True, response_complete=True,
+            )
             return result
-        except SinResultadosError:
+        except SinResultadosError as e:
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(client),
+                account_label=account_manager.label_of(client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome="no_results", attempted=True, responded=True,
+                response_complete=True, error_message=str(e),
+            )
             marcar_pareja(bot_pool, bot, client, "sin_resultados")
             marcado = True
             raise
         except Exception as e:
             msg = str(e)
             last_err = msg
+            record_bot_attempt(
+                bot=bot, service="telegram",
+                account_id=account_manager.id_of(client),
+                account_label=account_manager.label_of(client),
+                duration_ms=(time.monotonic() - inicio_intento) * 1000,
+                outcome=attempt_outcome_for_exception(e), attempted=True,
+                response_complete=False, error_code=type(e).__name__,
+                error_message=msg, reason_discarded=msg,
+            )
             if "POR FAVOR ESPERA" in msg:
                 marcar_pareja(
                     bot_pool, bot, client, "antispam",

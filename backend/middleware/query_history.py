@@ -26,10 +26,16 @@ from starlette.middleware.base import BaseHTTPMiddleware
 import abuse_detection
 import alerts
 import bot_privacy
+import error_incidents
 import free_search
 import geoip
 from history_alerts import build_consultation_payload
-from query_context import QUERY_META, set_execution_meta
+from query_context import (
+    QUERY_META,
+    mark_incident_cancelled,
+    set_execution_meta,
+    set_incident_error,
+)
 from query_recovery import es_ruta_recuperable, _uuid_valido
 from security import audit
 
@@ -239,7 +245,7 @@ def _detalle_respuesta(parsed: Any) -> tuple[str | None, str | None]:
     if not isinstance(parsed, dict):
         return None, None
     detail = parsed.get("detail")
-    code = parsed.get("code")
+    code = parsed.get("code") or parsed.get("error_code")
     if isinstance(detail, dict):
         code = detail.get("code") or code
         msg = detail.get("message")
@@ -386,7 +392,8 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
         return JSONResponse(status_code=status_code, content={"detail": message, "code": code.upper()})
 
     async def _registrar(self, request, meta, usuario, status_code, duracion,
-                         error_detalle=None, response=None, parsed_json=None, raw_body=None):
+                         error_detalle=None, response=None, parsed_json=None, raw_body=None,
+                         content_type=None):
         if meta.get("logged"):
             return
         meta["logged"] = True
@@ -564,6 +571,63 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
                 "operation_id": str(meta.get("operation_id")),
             }, event_id=f"error_{meta.get('operation_id')}")
 
+        await self._registrar_incidente(
+            request, meta, usuario, status_code, duracion, estado,
+            meta.get("error_code") or error_code, detail_code,
+            error_detalle or detail_msg, parsed_json, raw_body, content_type,
+        )
+
+    async def _registrar_incidente(self, request, meta, usuario, status_code, duracion,
+                                   estado, error_code, detail_code, error_message,
+                                   parsed_json, raw_body, content_type):
+        """Guarda el incidente detallado solo si la consulta NO fue exitosa."""
+        if meta.get("incident_logged") or meta.get("incident_skip"):
+            return
+        code_u = str(detail_code or error_code or "").upper()
+        if code_u in ("QUERY_FAILED", "QUERY_IN_PROGRESS"):
+            # Reintento/replay de una operación ya registrada: no duplicar.
+            return
+        ct = (content_type or "").lower()
+        issue = error_incidents.describe_response_issue(
+            status_code, parsed_json, raw_body, content_type=ct or None,
+        )
+        cancelled = bool(meta.get("cancelled"))
+        es_exito = (
+            200 <= status_code < 300
+            and estado == "completed"
+            and not _resultado_vacio(meta.get("result"))
+            and not issue.get("motivo")
+            and not cancelled
+            and not meta.get("incident_force")
+        )
+        meta["incident_logged"] = True
+        if es_exito:
+            return
+        mensaje = error_message or meta.get("error_detalle")
+        if not mensaje and issue.get("motivo"):
+            mensaje = f"Respuesta inesperada del servidor: {issue.get('motivo')}"
+        try:
+            record = error_incidents.build_incident(
+                meta=meta,
+                request=request,
+                usuario=usuario,
+                status_code=status_code,
+                duration_ms=int(duracion * 1000),
+                estado=estado,
+                error_code=detail_code or error_code,
+                error_message=mensaje,
+                parsed_json=parsed_json,
+                raw_body=raw_body,
+                content_type=ct or None,
+                cancelled=cancelled,
+                stack_trace=(meta.get("incident_error") or {}).get("stack_trace"),
+            )
+            await error_incidents.save_incident(self.db, record)
+            meta["last_incident_id"] = record.get("incident_id")
+        except Exception:
+            # Un fallo al guardar un incidente nunca debe tumbar la consulta.
+            logger.exception("[ERROR_INCIDENTS] no se pudo registrar el incidente")
+
     async def dispatch(self, request: Request, call_next):
         path = request.url.path
         if not es_ruta_recuperable(path, request.method):
@@ -684,17 +748,50 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
 
             try:
                 response = await call_next(request)
+            except asyncio.CancelledError:
+                duracion = time.monotonic() - inicio
+                try:
+                    mark_incident_cancelled(
+                        "El cliente canceló o se desconectó antes de recibir la respuesta."
+                    )
+                    meta["incident_force"] = True
+                    if not meta.get("incident_logged"):
+                        meta["incident_logged"] = True
+                        record = error_incidents.build_incident(
+                            meta=meta, request=request, usuario=usuario,
+                            status_code=499, duration_ms=int(duracion * 1000),
+                            estado="failed", error_code="CANCELLED",
+                            error_message="Solicitud cancelada por el cliente.",
+                            cancelled=True,
+                        )
+                        # Ruta de cancelación: escritura síncrona para no
+                        # perder el registro si la tarea se interrumpe.
+                        error_incidents.append_jsonl(record)
+                except Exception:
+                    logger.exception("[ERROR_INCIDENTS] no se pudo registrar la cancelación")
+                raise
             except Exception as exc:
                 duracion = time.monotonic() - inicio
+                set_incident_error(stage="endpoint", exception=exc)
                 await self._registrar(request, meta, usuario, 500, duracion,
                                       error_detalle=type(exc).__name__)
                 raise
 
             duracion = time.monotonic() - inicio
+            content_type = (response.headers.get("content-type") or "") if response is not None else ""
             respuesta_cliente, parsed_json, raw_body, sin_leer = await _materializar_respuesta(response)
             await self._registrar(request, meta, usuario, response.status_code, duracion,
-                                  parsed_json=parsed_json, raw_body=raw_body)
-            return respuesta_cliente if respuesta_cliente is not None else response
+                                  parsed_json=parsed_json, raw_body=raw_body,
+                                  content_type=content_type)
+            salida = respuesta_cliente if respuesta_cliente is not None else response
+            try:
+                salida.headers.setdefault("X-Correlation-Id", str(meta.get("operation_id") or qid))
+                salida.headers.setdefault("X-Request-Id", request_id)
+                if meta.get("last_incident_id"):
+                    salida.headers.setdefault("X-Incident-Id", str(meta["last_incident_id"]))
+            except Exception:
+                pass
+            return salida
         finally:
             QUERY_META.reset(token)
 

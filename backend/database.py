@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 import os
 import json
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import pytz
 from time_utils import iso, iso_lista
 from price_catalog import (
@@ -647,6 +647,42 @@ class Database:
             cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_query_operations_created
             ON query_operations (created_at)
+            """)
+
+            # 9e. Incidentes de consultas (registro centralizado de errores).
+            # El payload guarda el registro estructurado completo; las columnas
+            # desnormalizadas permiten filtrar y exportar con rapidez.
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS error_incidents (
+            incident_id UUID PRIMARY KEY,
+            dedupe_key TEXT NOT NULL UNIQUE,
+            created_at TIMESTAMPTZ NOT NULL,
+            correlation_id TEXT NULL,
+            module VARCHAR(64) NULL,
+            query_type VARCHAR(64) NULL,
+            bot VARCHAR(120) NULL,
+            source VARCHAR(40) NULL,
+            outcome VARCHAR(40) NULL,
+            status_code INTEGER NULL,
+            payload JSONB NOT NULL,
+            created_row TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """)
+            cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_error_incidents_created
+            ON error_incidents (created_at DESC)
+            """)
+            cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_error_incidents_module
+            ON error_incidents (module, query_type)
+            """)
+            cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_error_incidents_source
+            ON error_incidents (source, outcome)
+            """)
+            cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_error_incidents_correlation
+            ON error_incidents (correlation_id)
             """)
 
  # 10. Credit Packages (purchase plans shown in shop)
@@ -1938,6 +1974,126 @@ class Database:
                 pass
             print(f"[HISTORIAL] no se pudo guardar consulta user_id={user_id} tipo={type}: {e}")
             return None
+        finally:
+            if cursor:
+                cursor.close()
+
+    # --- Incidentes de consultas (error_incidents) ---
+    async def save_error_incident(self, record: dict) -> bool:
+        """Guarda un incidente estructurado. Un duplicado (dedupe_key) se ignora."""
+        await self._ensure_connection()
+        cursor = None
+        try:
+            payload = json.dumps(record, default=str, ensure_ascii=False)
+            req = record.get('request') or {}
+            bots = record.get('bots') or {}
+            err = record.get('error') or {}
+            res = record.get('resultado') or {}
+            flags = res.get('flags') or {}
+            outcome = 'no_results' if flags.get('no_results') else (
+                'cancelled' if flags.get('cancelled') else (
+                    'unexpected_response' if flags.get('unexpected_response') else (
+                        'blocked' if flags.get('blocked') else (
+                            'invalid_input' if flags.get('invalid_input') else (
+                                'technical_failure' if flags.get('technical_failure') else 'other'
+                            )
+                        )
+                    )
+                )
+            )
+            created = record.get('timestamp')
+            try:
+                created_dt = datetime.fromisoformat(str(created).replace('Z', '+00:00'))
+            except Exception:
+                created_dt = datetime.now(timezone.utc)
+            dedupe_key = str(record.get('dedupe_key') or record.get('incident_id') or '')[:500]
+            incident_id = str(record.get('incident_id'))
+            cursor = self.conn.cursor()
+            cursor.execute("""
+                INSERT INTO error_incidents
+                    (incident_id, dedupe_key, created_at, correlation_id, module,
+                     query_type, bot, source, outcome, status_code, payload)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+                ON CONFLICT (dedupe_key) DO NOTHING
+                RETURNING incident_id
+            """, (
+                incident_id, dedupe_key, created_dt,
+                str(record.get('correlation_id') or '')[:160] or None,
+                str(req.get('modulo') or '')[:64] or None,
+                str(req.get('tipo_consulta') or '')[:64] or None,
+                str(bots.get('bot_final') or bots.get('servicio') or '')[:120] or None,
+                str(err.get('generado_por') or '')[:40] or None,
+                outcome[:40],
+                err.get('http_status'),
+                payload,
+            ))
+            cursor.fetchone()
+            return True
+        except Exception as e:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            print(f"[ERROR_INCIDENTS] no se pudo guardar en BD: {e}")
+            return False
+        finally:
+            if cursor:
+                cursor.close()
+
+    async def fetch_error_incidents(self, desde=None, hasta=None, limit=None, offset=None):
+        """Devuelve los payloads de incidentes en orden descendente."""
+        await self._ensure_connection()
+        cursor = None
+        try:
+            condiciones = []
+            params = []
+            if desde is not None:
+                condiciones.append("created_at >= %s")
+                params.append(desde)
+            if hasta is not None:
+                condiciones.append("created_at <= %s")
+                params.append(hasta)
+            where = ("WHERE " + " AND ".join(condiciones)) if condiciones else ""
+            sql = f"SELECT payload FROM error_incidents {where} ORDER BY created_at DESC"
+            if limit is not None:
+                sql += " LIMIT %s OFFSET %s"
+                params.extend([int(limit), int(offset or 0)])
+            cursor = self.conn.cursor()
+            cursor.execute(sql, tuple(params))
+            filas = cursor.fetchall() or []
+            salida = []
+            for fila in filas:
+                valor = fila[0]
+                if isinstance(valor, dict):
+                    salida.append(valor)
+                elif isinstance(valor, str):
+                    try:
+                        salida.append(json.loads(valor))
+                    except Exception:
+                        continue
+            return salida
+        except Exception as e:
+            print(f"[ERROR_INCIDENTS] no se pudo leer de BD: {e}")
+            return []
+        finally:
+            if cursor:
+                cursor.close()
+
+    async def delete_error_incidents_before(self, cutoff) -> int:
+        """Borra incidentes anteriores al corte. Devuelve filas eliminadas."""
+        await self._ensure_connection()
+        cursor = None
+        try:
+            cursor = self.conn.cursor()
+            cursor.execute("DELETE FROM error_incidents WHERE created_at < %s", (cutoff,))
+            return int(cursor.rowcount or 0)
+        except Exception as e:
+            try:
+                self.conn.rollback()
+            except Exception:
+                pass
+            print(f"[ERROR_INCIDENTS] no se pudo purgar la BD: {e}")
+            return 0
         finally:
             if cursor:
                 cursor.close()

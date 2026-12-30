@@ -144,6 +144,25 @@ function authHeader() {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+/**
+ * Avisa al backend de un fallo de red/timeout/cancelación del navegador para
+ * correlacionarlo con la consulta (mismo X-Query-Id). Es best-effort: nunca
+ * lanza ni bloquea la consulta ni envía tokens/contraseñas.
+ */
+function reportClientFailure(payload) {
+  try {
+    const url = getApiUrl('/api/error-incidents/client');
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeader() },
+      body: JSON.stringify(payload || {}),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {
+    // Un fallo al reportar no debe afectar a la consulta.
+  }
+}
+
 function withQueryId(options, queryId) {
   const headers = new Headers(options.headers || {});
   headers.set('X-Query-Id', queryId);
@@ -260,7 +279,24 @@ export async function queryFetch(url, options = {}, { timeoutMs = QUERY_TIMEOUTS
     res = await fetchTimed(url, withQueryId({ ...options, signal: controller.signal }, queryId), timeoutMs);
   } catch (err) {
     if (err?.name === 'AbortError' && controller.signal.aborted) {
-      // Cancelación explícita del usuario: no se presenta como fallo de red.
+      // Cancelación explícita del usuario: no se presenta como fallo de red,
+      // pero queda registrada como consulta cancelada.
+      reportClientFailure({
+        query_id: queryId,
+        module: 'frontend',
+        query_type: 'consulta',
+        error_name: 'AbortError',
+        error_code: 'CLIENT_CANCELLED',
+        message: err?.message || 'Consulta cancelada por el usuario',
+        status: 0,
+        stage: 'queryFetch',
+        url_path: typeof url === 'string' ? url : '',
+        duration_ms: Date.now() - record.createdAt,
+        user_message: getQueryErrorMessage(err),
+        received: 'cancelada antes de recibir respuesta',
+        cancelled: true,
+        details: { url, method: options.method || 'GET' },
+      });
       throw err;
     }
     // Puede que el backend haya terminado aunque el navegador no recibiera la
@@ -269,6 +305,22 @@ export async function queryFetch(url, options = {}, { timeoutMs = QUERY_TIMEOUTS
     try {
       return await waitForResult(queryId, deadline);
     } catch (recoveryError) {
+      reportClientFailure({
+        query_id: queryId,
+        module: 'frontend',
+        query_type: 'consulta',
+        error_name: err?.name || 'NetworkError',
+        error_code: recoveryError?.name || err?.name || 'CLIENT_QUERY_ERROR',
+        message: err?.message || String(err),
+        status: recoveryError instanceof QueryFailedError ? 409 : 0,
+        stage: 'queryFetch',
+        url_path: typeof url === 'string' ? url : '',
+        duration_ms: Date.now() - record.createdAt,
+        user_message: getQueryErrorMessage(recoveryError),
+        received: 'sin respuesta del servidor',
+        cancelled: false,
+        details: { url, method: options.method || 'GET' },
+      });
       if (recoveryError instanceof QueryPendingError || recoveryError instanceof QueryFailedError) {
         throw recoveryError;
       }
@@ -278,9 +330,29 @@ export async function queryFetch(url, options = {}, { timeoutMs = QUERY_TIMEOUTS
 
   if (res.status === 202) {
     const deadline = Date.now() + timeoutMs + 120_000;
-    const recovered = await waitForResult(queryId, deadline);
-    writeRecord(key, { ...record, completedAt: Date.now() });
-    return recovered;
+    try {
+      const recovered = await waitForResult(queryId, deadline);
+      writeRecord(key, { ...record, completedAt: Date.now() });
+      return recovered;
+    } catch (recoveryError) {
+      reportClientFailure({
+        query_id: queryId,
+        module: 'frontend',
+        query_type: 'consulta',
+        error_name: recoveryError?.name || 'QueryPendingError',
+        error_code: recoveryError?.name || 'QUERY_RECOVERY_ERROR',
+        message: recoveryError?.message || 'No se pudo recuperar la consulta',
+        status: 202,
+        stage: 'waitForResult',
+        url_path: typeof url === 'string' ? url : '',
+        duration_ms: Date.now() - record.createdAt,
+        user_message: getQueryErrorMessage(recoveryError),
+        received: 'la consulta quedó pendiente en el servidor',
+        cancelled: false,
+        details: { url, method: options.method || 'GET' },
+      });
+      throw recoveryError;
+    }
   }
 
   if (res.status === 401 || res.status === 403) {
