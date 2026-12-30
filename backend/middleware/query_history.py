@@ -520,6 +520,17 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
             except Exception:
                 logger.exception("[HISTORIAL] fallo en detección de abuso")
 
+        # Liberar las reservas de crédito de esta petición que no llegaron a
+        # cobrarse. Un fallo/rechazo no debe dejar el saldo bloqueado 240 s.
+        for item in (meta.get("credit_reservations") or []):
+            try:
+                uid, rid = item[0], item[1]
+                liberar = getattr(self.db, "liberar_reserva", None)
+                if callable(liberar):
+                    liberar(int(uid), str(rid))
+            except Exception:
+                logger.exception("[CUOTA] no se pudo liberar la reserva de crédito")
+
         if not fila_id:
             logger.error(
                 "[HISTORIAL] consulta no guardada: user=%s tipo=%s status=%s",
@@ -632,7 +643,8 @@ class QueryHistoryMiddleware(BaseHTTPMiddleware):
             # protección de DNI de prueba para que esta siga bloqueando la IP
             # aunque la cuenta ya esté baneada.
             if usuario and str(usuario.get("status") or "").strip().lower() == "banned":
-                mensaje = "Has sido baneado: tu cuenta está suspendida."
+                mensaje = ("Has sido baneado: tu cuenta está suspendida. "
+                           "Si crees que fue un error, contáctanos por WhatsApp.")
                 meta["blocked_security_code"] = "account_banned"
                 meta["error_detalle"] = mensaje
                 return await self._bloquear(

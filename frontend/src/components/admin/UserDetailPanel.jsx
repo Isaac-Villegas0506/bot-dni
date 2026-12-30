@@ -243,7 +243,6 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
     const [histFilter, setHistFilter] = useState(null);
     const [showCreditModal, setShowCreditModal] = useState(false);
     const [showManageModal, setShowManageModal] = useState(false);
-    const [banOtpOpen, setBanOtpOpen] = useState(false);
     const [alert, setAlert] = useState({ isOpen: false, type: 'info', title: '', message: '' });
 
     const loadDetail = async () => {
@@ -268,7 +267,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
         try {
             const res = await fetch(getApiUrl(`/api/admin/users/${userId}/ban-ip`), { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'Admin ban', also_ban_account: true, otp: codigo }) });
             const data = await res.json();
-            if (res.ok) { setBanOtpOpen(false); setAlert({ isOpen: true, type: 'success', title: '🚫 IP Baneada', message: `IP ${data.ip} bloqueada.` }); loadDetail(); onUpdate(); return { ok: true }; }
+            if (res.ok) { setAlert({ isOpen: true, type: 'success', title: '🚫 IP Baneada', message: `IP ${data.ip} bloqueada.` }); loadDetail(); onUpdate(); return { ok: true }; }
             const msg = data.detail || 'Error al banear.';
             if (!codigo) setAlert({ isOpen: true, type: 'error', title: 'Error', message: msg });
             return { error: msg };
@@ -430,9 +429,9 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                                                 )}
                                             </div>
                                             {detail.last_ip && !detail.ip_banned && (
-                                                <button onClick={() => setBanOtpOpen(true)} disabled={banIpLoading} className="w-full sm:w-auto justify-center px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition-colors active:scale-95 disabled:opacity-50 flex items-center gap-1.5 shrink-0">
+                                                <button onClick={async () => { const res = await handleBanIP(''); if (res?.ok) { setAlert({ isOpen: true, type: 'success', title: 'Cuenta e IP baneadas', message: `IP ${detail.last_ip} bloqueada y cuenta suspendida.` }); } }} disabled={banIpLoading} className="w-full sm:w-auto justify-center px-3 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold transition-colors active:scale-95 disabled:opacity-50 flex items-center gap-1.5 shrink-0">
                                                     <span className="material-icons-round text-[14px]">block</span>
-                                                    {banIpLoading ? 'Baneando...' : 'Banear IP'}
+                                                    {banIpLoading ? 'Baneando...' : 'Banear IP y cuenta'}
                                                 </button>
                                             )}
                                             {detail.last_ip && detail.ip_banned && (
@@ -507,17 +506,7 @@ export default function UserDetailPanel({ userId, onClose, onUpdate }) {
                     )}
                 </AnimatePresence>
 
-                <OtpPrompt
-                    abierto={banOtpOpen}
-                    titulo={`Banear IP de ${detail?.email || 'este usuario'}`}
-                    detalle={detail?.last_ip ? `IP: ${detail.last_ip}. Se aplicará también el baneo de la cuenta si corresponde.` : 'Sin IP registrada.'}
-                    onCancelar={() => setBanOtpOpen(false)}
-                    onVerificar={async (codigo) => {
-                        const res = await handleBanIP(codigo);
-                        if (res?.ok) setBanOtpOpen(false);
-                        return res;
-                    }}
-                />
+
             </motion.div>
         </div>
     );

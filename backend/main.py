@@ -792,8 +792,16 @@ async def get_optional_user(token: str = Depends(oauth2_scheme)):
         logger.warning("No se pudo resolver usuario opcional", exc_info=True)
         return None
 
-    if not user or str(user.get("status", "")).lower() == "banned":
+    if not user:
         return None
+    if str(user.get("status", "")).lower() == "banned":
+        # Un token de cuenta baneada no debe degradarse a visitante anónimo
+        # (podía seguir usando búsquedas gratuitas). Se rechaza siempre.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=("Has sido baneado: tu cuenta está suspendida. "
+                    "Si crees que fue un error, contáctanos por WhatsApp."),
+        )
     user = await _resolver_vencimiento_ilimitado(user)
     user.pop('_token_role', None)
     return user
@@ -1847,8 +1855,11 @@ async def update_user_status(user_id: int, status_update: UserStatusUpdate, requ
         raise HTTPException(403, "La cuenta del propietario está protegida: no puede modificarse desde aquí.")
     if not objetivo:
         raise HTTPException(404, "Usuario no encontrado")
-    # La operación (baneo/desbaneo/suspensión) exige OTP antes de tocar la BD.
-    await _verificar_totp_obligatorio(admin, status_update.otp, request, "cambio_estado_usuario")
+    # Banear/retirar acceso NO pide OTP (así el panel puede cortar un abuso en
+    # el momento). Desbanear/activar y suspender sí exigen segundo factor.
+    requiere_otp = estado != 'banned'
+    if requiere_otp:
+        await _verificar_totp_obligatorio(admin, status_update.otp, request, "cambio_estado_usuario")
     antes = (objetivo or {}).get('status') or 'active'
     if estado == 'active':
         accion = (audit.Accion.USUARIO_DESBANEADO
@@ -1860,19 +1871,23 @@ async def update_user_status(user_id: int, status_update: UserStatusUpdate, requ
     motivo = (status_update.reason or f"Cambio de estado a «{estado}» desde el panel").strip()[:200]
     res = await db.admin_cambiar_estado(
         admin, user_id, estado, motivo, accion=accion,
-        otp_proposito="cambio_estado_usuario", **_ctx_auditoria(request),
+        otp_proposito=("cambio_estado_usuario" if requiere_otp else None),
+        **_ctx_auditoria(request),
     )
     if not res.get('ok'):
         raise HTTPException(int(res.get('status') or 400), res.get('error') or "No se pudo cambiar el estado")
     abuse_detection.invalidar_cache_consultas_baneadas()
+    ips_baneadas = res.get('ips_baneadas') or []
     await alerts.emit(db, "ADMIN_SECURITY_CHANGE", {
         "user_id": user_id, "user_email": res.get('email'),
         "change": f"Estado de cuenta: {res.get('antes')} → {res.get('despues')}",
         "reason": motivo, "result": "Aplicado",
-        "detail": f"Realizado por {admin.get('email')}",
+        "detail": (f"Realizado por {admin.get('email')}"
+                   + (f" · IPs bloqueadas: {len(ips_baneadas)}" if ips_baneadas else "")),
     }, event_id=f"admin_status_{audit.id_peticion(request)}")
     return {"message": "User status updated", "status": res.get('despues'),
-            "before": res.get('antes'), "after": res.get('despues')}
+            "before": res.get('antes'), "after": res.get('despues'),
+            "ips_baneadas": ips_baneadas}
 
 def _prohibir_autobeneficio(user_id: int, admin: dict, que: str):
     """Un admin no puede darse créditos/Premium/ilimitado a sí mismo.
@@ -1995,10 +2010,10 @@ async def ban_user_ip(user_id: int, body: BanIPByUserRequest, request: Request,
         raise HTTPException(404, "Usuario no encontrado")
     if admin_auth.proteger_propietario(objetivo, admin) is not None:
         raise HTTPException(403, "La cuenta del propietario está protegida.")
-    await _verificar_totp_obligatorio(admin, body.otp, request, "baneo_ip_usuario")
+    # Banear no pide OTP; desbanear sí (ver endpoint de desbaneo).
     res = await db.admin_banear_ip(
         admin, "", body.reason, tambien_cuenta_id=user_id,
-        otp_proposito="baneo_ip_usuario", **_ctx_auditoria(request),
+        otp_proposito=None, **_ctx_auditoria(request),
     )
     if not res.get('ok'):
         raise HTTPException(int(res.get('status') or 400), res.get('error') or "No se pudo banear la IP")
@@ -2018,10 +2033,9 @@ MAINTENANCE_MODE = False
 
 @app.post("/api/admin/ban_ip")
 async def ban_ip(ban_req: BanIPRequest, request: Request, admin: dict = Depends(get_current_admin)):
-    await _verificar_totp_obligatorio(admin, ban_req.otp, request, "baneo_ip")
     res = await db.admin_banear_ip(
         admin, ban_req.ip_address, ban_req.reason,
-        otp_proposito="baneo_ip", **_ctx_auditoria(request),
+        otp_proposito=None, **_ctx_auditoria(request),
     )
     if not res.get('ok'):
         raise HTTPException(int(res.get('status') or 500), res.get('error') or "Error banning IP")
@@ -2149,7 +2163,6 @@ async def admin_listar_ips_multicuenta(min_accounts: int = 2, hours: int = 0,
 @app.post("/api/admin/security/ips/ban-multi-accounts")
 async def admin_banear_multicuenta_por_ip(body: MultiAccountBanBody, request: Request,
                                           admin: dict = Depends(get_current_admin)):
-    await _verificar_totp_obligatorio(admin, body.otp, request, "baneo_multicuenta_ip")
     horas = int(body.hours) if body.hours and int(body.hours) > 0 else None
     motivo = (body.reason or "Demasiadas cuentas creadas desde la misma IP").strip()[:200]
     if body.ip_address and body.ip_address.strip():
@@ -2169,7 +2182,7 @@ async def admin_banear_multicuenta_por_ip(body: MultiAccountBanBody, request: Re
             admin, target_ip, motivo,
             banear_ip=bool(body.ban_ip),
             horas=horas,
-            otp_proposito="baneo_multicuenta_ip",
+            otp_proposito=None,
             **_ctx_auditoria(request),
         )
         if res.get("ok"):

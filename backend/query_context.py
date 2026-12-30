@@ -76,6 +76,23 @@ def set_execution_meta(
     return True
 
 
+def registrar_reserva_credito(user_id, reserva_id) -> bool:
+    """Anota la reserva de crédito de esta petición para liberarla al terminar.
+
+    Si la consulta falla o se rechaza antes de cobrar, el middleware libera
+    exactamente esta reserva. Sin esto, un fallo dejaba el crédito bloqueado
+    4 minutos y otro intento con 1 crédito respondía «necesitas 1 y tienes 1».
+    """
+    meta = QUERY_META.get()
+    if meta is None:
+        return False
+    try:
+        meta.setdefault("credit_reservations", []).append([int(user_id), str(reserva_id)])
+    except Exception:
+        return False
+    return True
+
+
 def set_quota_meta(
     *,
     reservation: dict | None = None,

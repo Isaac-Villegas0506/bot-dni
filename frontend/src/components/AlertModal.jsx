@@ -125,7 +125,9 @@ export default function AlertModal({
     const displayTitle = title || defaultTitleByCode[errorCode] || (isBotNoData ? 'Sin resultados' : config.title);
     const isBanNotice = type !== 'success' && RE_AVISO_BANEO.test(`${displayTitle || ''} ${message || ''}`);
     const canRetry = Boolean(onRetry) && (retryable || isTechnicalCode);
-    const effectiveAutoClose = autoClose && !canRetry;
+    // Un aviso de baneo nunca se cierra solo: el botón de WhatsApp debe quedar
+    // visible hasta que la persona lo cierre.
+    const effectiveAutoClose = autoClose && !canRetry && !isBanNotice;
     const progress = effectiveAutoClose ? Math.max(0, Math.min(100, (timeLeft / duration) * 100)) : 100;
     const secondsLeft = Math.ceil(timeLeft / 1000);
 

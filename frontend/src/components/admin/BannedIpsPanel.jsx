@@ -88,18 +88,34 @@ export default function BannedIpsPanel() {
         );
     }, [ipsBaneadas, busquedaIp]);
 
-    const manejarSubmitManual = (e) => {
+    const manejarSubmitManual = async (e) => {
         e.preventDefault();
         const ip = nuevaIp.trim();
         if (!ip) {
             setAviso({ tipo: 'error', texto: 'Ingresa una dirección IP válida.' });
             return;
         }
-        setOtpPendiente({
-            tipo: 'ban_ip',
-            ip,
-            reason: nuevoMotivo.trim() || 'Bloqueo manual permanente desde el panel',
-        });
+        // Banear no pide OTP (desbanear sí).
+        try {
+            const res = await apiFetch('/api/admin/ban_ip', {
+                method: 'POST',
+                body: JSON.stringify({
+                    ip_address: ip,
+                    reason: nuevoMotivo.trim() || 'Bloqueo manual permanente desde el panel',
+                }),
+            });
+            const datos = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                setAviso({ tipo: 'error', texto: datos.detail || datos.error || 'No se pudo banear la IP.' });
+                return;
+            }
+            setNuevaIp('');
+            setNuevoMotivo('');
+            setAviso({ tipo: 'ok', texto: `IP ${datos.ip || ip} baneada permanentemente.` });
+            await cargar();
+        } catch {
+            setAviso({ tipo: 'error', texto: 'Error de red al banear la IP.' });
+        }
     };
 
     const confirmarOtp = async (codigo) => {

@@ -517,6 +517,16 @@ class Database:
                 "INSERT INTO credit_costs (option_id, cost, label) VALUES (%s, %s, %s) ON CONFLICT (option_id) DO NOTHING",
                 defaults
             )
+            # Regla fija: toda consulta de pago cuesta exactamente 1 crédito.
+            # Las gratuitas siguen en 0 y `daily_reward` conserva su valor.
+            paid_ids = [k for k, v in PRICE_CATALOG.items()
+                        if not v.get("free") and k not in SYSTEM_OPTION_IDS]
+            if paid_ids:
+                cursor.execute(
+                    "UPDATE credit_costs SET cost = 1 "
+                    "WHERE option_id = ANY(%s) AND cost <> 1",
+                    (paid_ids,),
+                )
 
             # 8. Credit Log
             cursor.execute("""
@@ -3807,6 +3817,9 @@ class Database:
         option_id = canonical_option_id(option_id)
         if option_id in FREE_OPTION_IDS:
             return 0
+        # Regla fija: toda consulta de pago cuesta 1 crédito.
+        if option_id in PRICE_CATALOG and option_id not in SYSTEM_OPTION_IDS:
+            return 1
         costs = await self.get_credit_costs()
         if option_id in costs:
             return costs[option_id].get('cost', default)
@@ -3829,7 +3842,27 @@ class Database:
 
     def _reservar(self, user_id, coste):
         if coste and coste > 0:
-            self._reservas.setdefault(user_id, []).append([float(coste), time.monotonic()])
+            import uuid as _uuid
+            rid = _uuid.uuid4().hex
+            self._reservas.setdefault(user_id, []).append([float(coste), time.monotonic(), rid])
+            return rid
+        return None
+
+    def liberar_reserva(self, user_id, rid=None):
+        """Libera una reserva concreta (o todas si no se indica id)."""
+        try:
+            user_id = int(user_id)
+        except (TypeError, ValueError):
+            return
+        if rid is None:
+            self._reservas.pop(user_id, None)
+            return
+        pendientes = self._reservas.get(user_id) or []
+        nuevas = [r for r in pendientes if len(r) < 3 or r[2] != rid]
+        if nuevas:
+            self._reservas[user_id] = nuevas
+        else:
+            self._reservas.pop(user_id, None)
 
     def _consumir_reserva(self, user_id, coste):
         """Quita la reserva más antigua al cobrar la consulta."""
@@ -3913,7 +3946,13 @@ class Database:
             disponibles = credits - self._reservas_vigentes(user_id)
             if disponibles < required_cost:
                 return False, credits
-            self._reservar(user_id, required_cost)
+            rid = self._reservar(user_id, required_cost)
+            if rid:
+                try:
+                    from query_context import registrar_reserva_credito
+                    registrar_reserva_credito(user_id, rid)
+                except Exception:
+                    pass
             return True, credits
         except Exception as e:
             return False, 0
@@ -5541,7 +5580,7 @@ class Database:
         try:
             async with self._admin_transaction() as cursor:
                 cursor.execute(
-                    "SELECT id, email, full_name, credits, status, role FROM users "
+                    "SELECT id, email, full_name, credits, status, role, last_ip FROM users "
                     "WHERE id = %s FOR UPDATE",
                     (int(user_id),),
                 )
@@ -5554,6 +5593,39 @@ class Database:
                 if antes == estado:
                     return {"ok": False, "error": f"La cuenta ya está en estado {estado}", "status": 400}
                 cursor.execute("UPDATE users SET status = %s WHERE id = %s", (estado, int(user_id)))
+                ips_baneadas = []
+                # Al banear una cuenta se bloquean también sus IP (última IP e
+                # IP recientes de su historial) para que no siga consultando
+                # como visitante anónimo las búsquedas gratuitas.
+                if estado == "banned":
+                    ips = set()
+                    if (objetivo.get("last_ip") or "").strip():
+                        ips.add(objetivo["last_ip"].strip()[:45])
+                    for consulta in (
+                        "SELECT DISTINCT ip_address FROM search_history "
+                        "WHERE user_id = %s AND ip_address IS NOT NULL "
+                        "AND btrim(ip_address) <> '' AND btrim(ip_address) <> 'unknown' "
+                        "ORDER BY ip_address LIMIT 50",
+                        "SELECT DISTINCT ip_address FROM ip_account_links "
+                        "WHERE user_id = %s AND ip_address IS NOT NULL "
+                        "AND btrim(ip_address) <> '' AND btrim(ip_address) <> 'unknown' "
+                        "ORDER BY ip_address LIMIT 50",
+                    ):
+                        try:
+                            cursor.execute(consulta, (int(user_id),))
+                            for fila in cursor.fetchall() or []:
+                                ip_val = str(fila.get("ip_address") or "").strip()[:45]
+                                if ip_val:
+                                    ips.add(ip_val)
+                        except Exception:
+                            pass
+                    for ip_val in sorted(ips):
+                        cursor.execute(
+                            "INSERT INTO banned_ips (ip_address, reason) VALUES (%s, %s) "
+                            "ON CONFLICT (ip_address) DO NOTHING",
+                            (ip_val, (motivo or f"Estado de cuenta cambiado a «{estado}» por admin").strip()[:200]),
+                        )
+                        ips_baneadas.append(ip_val)
                 motivo_log = (motivo or f"Estado de cuenta cambiado a «{estado}» por admin").strip()[:200]
                 cursor.execute(
                     "INSERT INTO credit_log (user_id, amount, reason, admin_email) "
@@ -5565,15 +5637,16 @@ class Database:
                     actor=actor, objetivo=objetivo,
                     detalle={
                         "estado_anterior": antes, "estado_nuevo": estado,
-                        "motivo": motivo_log, "otp_verificado": True,
+                        "motivo": motivo_log, "otp_verificado": bool(otp_proposito),
                         "otp_proposito": otp_proposito,
+                        "ips_baneadas": ips_baneadas,
                     },
                     request_id=request_id, ip=ip, user_agent=user_agent,
                 )
                 return {
                     "ok": True, "user_id": int(user_id), "email": objetivo.get("email"),
                     "antes": antes, "despues": estado, "motivo": motivo_log,
-                    "audit_id": audit_id,
+                    "audit_id": audit_id, "ips_baneadas": ips_baneadas,
                 }
         except Exception as e:
             print(f"Error admin_cambiar_estado: {e}")
@@ -5897,7 +5970,7 @@ class Database:
                     resultado=audit_mod.Resultado.OK, actor=actor, objetivo=objetivo,
                     detalle={
                         "ip": ip_address, "motivo": reason, "ya_existia": ya_existia,
-                        "otp_verificado": True, "otp_proposito": otp_proposito,
+                        "otp_verificado": bool(otp_proposito), "otp_proposito": otp_proposito,
                     },
                     request_id=request_id, ip=ip, user_agent=user_agent,
                 ))
@@ -5922,7 +5995,7 @@ class Database:
                             detalle={
                                 "estado_anterior": objetivo.get("status"),
                                 "estado_nuevo": "banned", "motivo": reason,
-                                "ip": ip_address, "otp_verificado": True,
+                                "ip": ip_address, "otp_verificado": bool(otp_proposito),
                                 "otp_proposito": otp_proposito,
                             },
                             request_id=request_id, ip=ip, user_agent=user_agent,
@@ -6280,12 +6353,15 @@ class Database:
                 SELECT sh.search_term, sh.search_type, sh.status,
                        u.id AS user_id
                   FROM search_history sh
-                  JOIN users u ON u.id = sh.user_id
-                 WHERE u.status = 'banned'
-                   AND sh.search_term IS NOT NULL
+                  LEFT JOIN users u ON u.id = sh.user_id
+                 WHERE sh.search_term IS NOT NULL
                    AND btrim(sh.search_term) <> ''
                    AND (sh.status IN ('completed', 'no_results')
                         OR (sh.attempted = TRUE AND sh.status = 'failed'))
+                   AND (
+                       u.status = 'banned'
+                       OR sh.ip_address IN (SELECT ip_address FROM banned_ips)
+                   )
                  ORDER BY sh.created_at DESC
                  LIMIT %s
                 """,
@@ -6319,7 +6395,7 @@ class Database:
         try:
             async with self._admin_transaction() as cursor:
                 cursor.execute(
-                    "SELECT id, email, full_name, credits, status, role FROM users "
+                    "SELECT id, email, full_name, credits, status, role, last_ip FROM users "
                     "WHERE id = %s FOR UPDATE",
                     (int(user_id),),
                 )
@@ -6340,6 +6416,36 @@ class Database:
                         "VALUES (%s, %s, %s, %s)",
                         (int(user_id), 0, (credit_reason or "Baneo automático")[:120],
                          "sistema:auto_ban"),
+                    )
+                # El baneo también bloquea la IP de la cuenta, incluso si la
+                # cuenta ya estaba baneada, para impedir consultas anónimas.
+                ips_auto = set()
+                for ip_val in (ip, objetivo.get("last_ip")):
+                    if ip_val and str(ip_val).strip() and str(ip_val).strip() != "unknown":
+                        ips_auto.add(str(ip_val).strip()[:45])
+                for consulta in (
+                    "SELECT DISTINCT ip_address FROM search_history "
+                    "WHERE user_id = %s AND ip_address IS NOT NULL "
+                    "AND btrim(ip_address) <> '' AND btrim(ip_address) <> 'unknown' "
+                    "ORDER BY ip_address LIMIT 50",
+                    "SELECT DISTINCT ip_address FROM ip_account_links "
+                    "WHERE user_id = %s AND ip_address IS NOT NULL "
+                    "AND btrim(ip_address) <> '' AND btrim(ip_address) <> 'unknown' "
+                    "ORDER BY ip_address LIMIT 50",
+                ):
+                    try:
+                        cursor.execute(consulta, (int(user_id),))
+                        for fila in cursor.fetchall() or []:
+                            ip_val = str(fila.get("ip_address") or "").strip()[:45]
+                            if ip_val:
+                                ips_auto.add(ip_val)
+                    except Exception:
+                        pass
+                for ip_val in sorted(ips_auto):
+                    cursor.execute(
+                        "INSERT INTO banned_ips (ip_address, reason) VALUES (%s, %s) "
+                        "ON CONFLICT (ip_address) DO NOTHING",
+                        (ip_val, (motivo or "Baneo automático")[:200]),
                     )
                 detalle_base = {
                     "motivo": motivo,
@@ -6395,6 +6501,7 @@ class Database:
                     "dni_masked": dni_masked,
                     "incident_id": incident["id"] if incident else None,
                     "incident_created": bool(incident.get("created")) if incident else False,
+                    "ips_baneadas": sorted(ips_auto),
                     "audit_ids": audit_ids,
                 }
         except Exception as e:
