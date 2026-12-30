@@ -426,22 +426,6 @@ async def cabeceras_de_seguridad(request: Request, call_next):
         headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
     return response
 
-# --- CORS ---
-# CORS se registra al final para quedar como middleware exterior. Así los
-# 429 del rate limit también incluyen cabeceras CORS y el navegador puede
-# leer la respuesta en lugar de reportar un fallo de preflight.
-if IS_PROD and not ALLOWED_ORIGINS:
- raise RuntimeError("En producción debes definir ALLOWED_ORIGINS con al menos un origen.")
-
-app.add_middleware(
- CORSMiddleware,
- allow_origins=ALLOWED_ORIGINS,
- allow_credentials=True,
- allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
- allow_headers=["Authorization", "Content-Type", "X-Turnstile-Token", "X-Query-Id"],
- expose_headers=["X-Query-Id", "X-Correlation-Id", "X-Request-Id", "X-Incident-Id", "X-Incident-Total"],
-)
-
 @app.api_route("/", methods=["GET", "HEAD"])
 async def root():
     return {"status": "online", "message": "Bot DNI API is running"}
@@ -745,6 +729,23 @@ async def _resolve_query_user(authorization: Optional[str]):
 app.add_middleware(QueryRecoveryMiddleware, db=db, resolve_user=_resolve_query_user)
 app.add_middleware(QueryHistoryMiddleware, db=db, resolve_user=_resolve_query_user)
 app.add_middleware(AdminAuditMiddleware, db=db, resolve_user=_resolve_query_user)
+
+# --- CORS ---
+# Se registra DESPUÉS de todos los middlewares para quedar como el más
+# exterior (Starlette envuelve en orden inverso). Así también los 429 del
+# rate limit y los 403 del bloqueo de IP administrativa llevan cabeceras
+# CORS, y el navegador muestra el mensaje real en lugar de "Failed to fetch".
+if IS_PROD and not ALLOWED_ORIGINS:
+    raise RuntimeError("En producción debes definir ALLOWED_ORIGINS con al menos un origen.")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Turnstile-Token", "X-Query-Id"],
+    expose_headers=["X-Query-Id", "X-Correlation-Id", "X-Request-Id", "X-Incident-Id", "X-Incident-Total"],
+)
 
 
 async def _resolver_vencimiento_ilimitado(user: dict) -> dict:
